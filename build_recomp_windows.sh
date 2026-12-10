@@ -68,6 +68,7 @@ echo " Shards  : ${SHARDS}"
 echo "=================================================================="
 
 echo "[1/4] Building ddp2_recomp & running Milestone 1-3 unit tests..."
+rm -rf "${GEN_DIR}"
 "${SCRIPT_DIR}/build_windows.sh"
 
 RECOMP_BIN="${BUILD_DIR}/ddp2_recomp.exe"
@@ -75,7 +76,6 @@ RECOMP_BIN="${BUILD_DIR}/ddp2_recomp.exe"
 
 echo ""
 echo "[2/4] Statically lifting MC68000 ROMs to native C++20..."
-rm -rf "${GEN_DIR}"
 "${RECOMP_BIN}" "${ROM_DIR}" -o "${GEN_DIR}" --shards "${SHARDS}" --no-comments "${TRACE_ARGS[@]}"
 
 echo ""

@@ -107,7 +107,8 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
     -DDDP2_BUILD_TESTS=ON \
     -DDDP2_BUILD_VIEWER=ON \
-    -DDDP2_BUILD_SHELL=ON
+    -DDDP2_BUILD_SHELL=ON \
+    -DDDP2_GENERATED_DIR=""
 
 echo "[3/4] Building targets..."
 cmake --build "${BUILD_DIR}" --parallel
