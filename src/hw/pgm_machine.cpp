@@ -1,0 +1,512 @@
+#include "ddp2/hw/pgm_machine.h"
+
+extern "C" {
+#include "m68k.h"
+}
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+
+namespace {
+
+// Active PgmMachine instance bound to Musashi's global C callbacks
+ddp2::hw::PgmMachine* g_active_machine = nullptr;
+
+int musashi_int_ack_cb(int int_level) {
+    return g_active_machine ? g_active_machine->on_m68k_int_ack(int_level) : M68K_INT_ACK_AUTOVECTOR;
+}
+
+void musashi_instr_hook_cb(unsigned int pc) {
+    if (g_active_machine) {
+        g_active_machine->on_m68k_instr_hook(static_cast<uint32_t>(pc));
+    }
+}
+
+} // namespace
+
+// Musashi C memory callbacks (linked directly by m68kcpu.c / m68kops.c / m68kdasm.c)
+extern "C" {
+
+unsigned int m68k_read_memory_8(unsigned int address) {
+    return g_active_machine ? g_active_machine->bus_read8(address) : 0;
+}
+
+unsigned int m68k_read_memory_16(unsigned int address) {
+    return g_active_machine ? g_active_machine->bus_read16(address) : 0;
+}
+
+unsigned int m68k_read_memory_32(unsigned int address) {
+    return g_active_machine ? g_active_machine->bus_read32(address) : 0;
+}
+
+void m68k_write_memory_8(unsigned int address, unsigned int value) {
+    if (g_active_machine) {
+        g_active_machine->bus_write8(address, static_cast<uint8_t>(value));
+    }
+}
+
+void m68k_write_memory_16(unsigned int address, unsigned int value) {
+    if (g_active_machine) {
+        g_active_machine->bus_write16(address, static_cast<uint16_t>(value));
+    }
+}
+
+void m68k_write_memory_32(unsigned int address, unsigned int value) {
+    if (g_active_machine) {
+        g_active_machine->bus_write32(address, static_cast<uint32_t>(value));
+    }
+}
+
+unsigned int m68k_read_disassembler_8(unsigned int address) {
+    return g_active_machine ? g_active_machine->bus_read8(address) : 0;
+}
+
+unsigned int m68k_read_disassembler_16(unsigned int address) {
+    return g_active_machine ? g_active_machine->bus_read16(address) : 0;
+}
+
+unsigned int m68k_read_disassembler_32(unsigned int address) {
+    return g_active_machine ? g_active_machine->bus_read32(address) : 0;
+}
+
+} // extern "C"
+
+namespace ddp2::hw {
+
+PgmMachine::PgmMachine() {
+    mainram_.fill(0);
+}
+
+PgmMachine::~PgmMachine() {
+    if (g_active_machine == this) {
+        g_active_machine = nullptr;
+    }
+}
+
+void PgmMachine::init(const LoadedRomSet& roms) {
+    roms_ = &roms;
+    video_.attach_roms(&roms.igs023_tiles, &roms.igs023_sprcol, &roms.igs023_sprmask);
+    sound_.attach_sample_rom(&roms.ics2115_audio);
+    prot_.load_roms(roms.prot_arm_int, roms.prot_arm_ext);
+
+    g_active_machine = this;
+    m68k_init();
+    m68k_set_cpu_type(M68K_CPU_TYPE_68000);
+    m68k_set_int_ack_callback(musashi_int_ack_cb);
+    m68k_set_instr_hook_callback(musashi_instr_hook_cb);
+
+    reset();
+}
+
+void PgmMachine::reset() {
+    g_active_machine = this;
+    mainram_.fill(0);
+    video_.reset();
+    prot_.reset();
+    sound_.reset();
+    rtc_.reset();
+    rtc_.sync_from_host_clock();
+
+    irq4_line_accum_ = 0;
+    frame_count_ = 0;
+    m68k_insns_ = 0;
+    reached_cart_code_ = false;
+    traced_pcs_.clear();
+
+    m68k_pulse_reset();
+    update_m68k_irqs();
+}
+
+bool PgmMachine::load_nvram(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    f.read(reinterpret_cast<char*>(mainram_.data()), static_cast<std::streamsize>(mainram_.size()));
+    return f.gcount() == static_cast<std::streamsize>(mainram_.size());
+}
+
+bool PgmMachine::save_nvram(const std::filesystem::path& path) const {
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    f.write(reinterpret_cast<const char*>(mainram_.data()), static_cast<std::streamsize>(mainram_.size()));
+    return f.good();
+}
+
+uint16_t PgmMachine::read_port_p1p2() const {
+    uint16_t v = 0xFFFFu;
+    if (inputs_.p1_start) v &= ~0x0001u;
+    if (inputs_.p1_up)    v &= ~0x0002u;
+    if (inputs_.p1_down)  v &= ~0x0004u;
+    if (inputs_.p1_left)  v &= ~0x0008u;
+    if (inputs_.p1_right) v &= ~0x0010u;
+    if (inputs_.p1_b1)    v &= ~0x0020u;
+    if (inputs_.p1_b2)    v &= ~0x0040u;
+    if (inputs_.p1_b3)    v &= ~0x0080u;
+
+    if (inputs_.p2_start) v &= ~0x0100u;
+    if (inputs_.p2_up)    v &= ~0x0200u;
+    if (inputs_.p2_down)  v &= ~0x0400u;
+    if (inputs_.p2_left)  v &= ~0x0800u;
+    if (inputs_.p2_right) v &= ~0x1000u;
+    if (inputs_.p2_b1)    v &= ~0x2000u;
+    if (inputs_.p2_b2)    v &= ~0x4000u;
+    if (inputs_.p2_b3)    v &= ~0x8000u;
+    return v;
+}
+
+uint16_t PgmMachine::read_port_p3p4() const {
+    return 0xFFFFu;
+}
+
+uint16_t PgmMachine::read_port_service() const {
+    uint16_t v = 0xFFFFu;
+    if (inputs_.coin1)       v &= ~0x0001u;
+    if (inputs_.coin2)       v &= ~0x0002u;
+    if (inputs_.test_btn)    v &= ~0x0010u;
+    if (inputs_.service_btn) v &= ~0x0020u;
+    if (inputs_.p1_b4)       v &= ~0x0100u;
+    if (inputs_.p2_b4)       v &= ~0x0200u;
+    return v;
+}
+
+uint16_t PgmMachine::read_port_dsw() const {
+    // Active-LOW DIP switches:
+    // bit 0: Service Mode (1=Off, 0=On)
+    // bit 1: Music (1=On, 0=Off)
+    // bit 2: Voice (1=On, 0=Off)
+    // bit 3: Free Play (1=Off, 0=On)
+    // bit 4: Stop (1=Off, 0=On)
+    // bit 7: Debug (1=Off, 0=On)
+    uint16_t v = 0xFFFFu;
+    if (inputs_.dip_service)  v &= ~0x0001u;
+    if (inputs_.dip_freeplay) v &= ~0x0008u;
+    return v;
+}
+
+// ============================================================================
+// IGS PGM 68000 Memory Bus (24-bit address space)
+// ============================================================================
+
+uint8_t PgmMachine::bus_read8(uint32_t addr) {
+    const uint32_t a = addr & 0xFFFFFFu;
+
+    // 0x000000..0x0FFFFF : PGM 68000 BIOS ROM (128 KB mirrored)
+    if (a < 0x100000u) {
+        if (roms_ && !roms_->maincpu.empty()) {
+            return roms_->maincpu[a & 0x1FFFFu];
+        }
+        return 0;
+    }
+
+    // 0x100000..0x5FFFFF : Cart 68000 Program ROM
+    if (a < 0x600000u) {
+        if (roms_ && a < roms_->maincpu.size()) {
+            return roms_->maincpu[a];
+        }
+        return 0;
+    }
+
+    // 0x800000..0x8FFFFF : 128 KB Main Work RAM (mirrored every 0x20000)
+    if (a >= 0x800000u && a < 0x900000u) {
+        return mainram_[a & 0x1FFFFu];
+    }
+
+    // 0xC00000..0xC0000F : Sound latches & V3021 RTC (odd byte lanes)
+    if (a == 0xC00003u) return sound_.m68k_latch_read(0);
+    if (a == 0xC00005u) return sound_.m68k_latch_read(1);
+    if (a == 0xC00007u) return rtc_.read();
+    if (a == 0xC0000Du) return sound_.m68k_latch_read(2);
+
+    // 0xC10000..0xC1FFFF : 64 KB Z80 RAM
+    if (a >= 0xC10000u && a < 0xC20000u) {
+        return sound_.m68k_ram_read8(static_cast<uint16_t>(a - 0xC10000u));
+    }
+
+    // All other regions are 16-bit word-mapped: read enclosing word & extract lane
+    const uint16_t w = bus_read16(a & ~1u);
+    return (a & 1u) ? static_cast<uint8_t>(w & 0xFFu) : static_cast<uint8_t>(w >> 8);
+}
+
+uint16_t PgmMachine::bus_read16(uint32_t addr) {
+    const uint32_t a = addr & 0xFFFFFEu;
+
+    // 0x000000..0x0FFFFF : BIOS ROM
+    if (a < 0x100000u) {
+        if (roms_ && roms_->maincpu.size() >= 0x20000u) {
+            const uint32_t off = a & 0x1FFFEu;
+            return (static_cast<uint16_t>(roms_->maincpu[off]) << 8) | roms_->maincpu[off + 1];
+        }
+        return 0;
+    }
+
+    // 0x100000..0x5FFFFF : Cart Program ROM
+    if (a < 0x600000u) {
+        if (roms_ && a + 1 < roms_->maincpu.size()) {
+            return (static_cast<uint16_t>(roms_->maincpu[a]) << 8) | roms_->maincpu[a + 1];
+        }
+        return 0;
+    }
+
+    // 0x800000..0x8FFFFF : 128 KB Main Work RAM
+    if (a >= 0x800000u && a < 0x900000u) {
+        const uint32_t off = a & 0x1FFFEu;
+        return (static_cast<uint16_t>(mainram_[off]) << 8) | mainram_[off + 1];
+    }
+
+    // 0x900000..0x9FFFFF : IGS023 Video RAM
+    if (a >= 0x900000u && a < 0xA00000u) {
+        return video_.videoram_read16(a - 0x900000u);
+    }
+
+    // 0xA00000..0xA013FF : Palette RAM
+    if (a >= 0xA00000u && a < 0xA01400u) {
+        return video_.palette_read16(a - 0xA00000u);
+    }
+
+    // 0xB00000..0xB0FFFF : IGS023 Video Registers
+    if (a >= 0xB00000u && a < 0xB10000u) {
+        return video_.videoregs_read16(a - 0xB00000u);
+    }
+
+    // 0xC00000..0xC0000F : Sound latches & RTC
+    if (a == 0xC00002u) return sound_.m68k_latch_read(0);
+    if (a == 0xC00004u) return sound_.m68k_latch_read(1);
+    if (a == 0xC00006u) return rtc_.read();
+    if (a == 0xC0000Cu) return sound_.m68k_latch_read(2);
+
+    // 0xC08000..0xC08007 : Input Ports
+    if (a == 0xC08000u) return read_port_p1p2();
+    if (a == 0xC08002u) return read_port_p3p4();
+    if (a == 0xC08004u) return read_port_service();
+    if (a == 0xC08006u) return read_port_dsw();
+
+    // 0xC10000..0xC1FFFF : 64 KB Z80 RAM
+    if (a >= 0xC10000u && a < 0xC20000u) {
+        const uint16_t off = static_cast<uint16_t>(a - 0xC10000u);
+        return (static_cast<uint16_t>(sound_.m68k_ram_read8(off)) << 8)
+             |  sound_.m68k_ram_read8(static_cast<uint16_t>(off + 1));
+    }
+
+    // 0xD00000..0xD0FFFF : IGS027A ARM7 Shared RAM
+    if (a >= 0xD00000u && a < 0xD10000u) {
+        return prot_.m68k_shareram_read16(a - 0xD00000u);
+    }
+
+    // 0xD10000..0xD10001 : IGS027A ARM7 Latch
+    if (a == 0xD10000u) {
+        return prot_.m68k_latch_read16();
+    }
+
+    return 0;
+}
+
+uint32_t PgmMachine::bus_read32(uint32_t addr) {
+    return (static_cast<uint32_t>(bus_read16(addr)) << 16) | bus_read16(addr + 2u);
+}
+
+void PgmMachine::bus_write8(uint32_t addr, uint8_t val) {
+    const uint32_t a = addr & 0xFFFFFFu;
+
+    // 0x800000..0x8FFFFF : Main Work RAM
+    if (a >= 0x800000u && a < 0x900000u) {
+        mainram_[a & 0x1FFFFu] = val;
+        return;
+    }
+
+    // 0xC00000..0xC0000F : Sound latches & RTC
+    if (a == 0xC00003u) { sound_.m68k_latch_write(0, val); return; }
+    if (a == 0xC00005u) { sound_.m68k_latch_write(1, val); return; }
+    if (a == 0xC00007u) { rtc_.write(val); return; }
+    if (a == 0xC0000Du) { sound_.m68k_latch_write(2, val); return; }
+
+    // 0xC10000..0xC1FFFF : Z80 RAM
+    if (a >= 0xC10000u && a < 0xC20000u) {
+        sound_.m68k_ram_write8(static_cast<uint16_t>(a - 0xC10000u), val);
+        return;
+    }
+
+    // Masked 16-bit write for word-mapped peripherals
+    const uint16_t data16 = (a & 1u) ? static_cast<uint16_t>(val) : (static_cast<uint16_t>(val) << 8);
+    const uint16_t mask16 = (a & 1u) ? 0x00FFu : 0xFF00u;
+    const uint32_t wa = a & ~1u;
+
+    if (wa >= 0x900000u && wa < 0xA00000u) {
+        video_.videoram_write16(wa - 0x900000u, data16, mask16);
+    } else if (wa >= 0xA00000u && wa < 0xA01400u) {
+        video_.palette_write16(wa - 0xA00000u, data16, mask16);
+    } else if (wa >= 0xB00000u && wa < 0xB10000u) {
+        video_.videoregs_write16(wa - 0xB00000u, data16, mask16);
+        update_m68k_irqs();
+    } else if (wa >= 0xD00000u && wa < 0xD10000u) {
+        prot_.m68k_shareram_write16(wa - 0xD00000u, data16, mask16);
+    } else if (wa == 0xD10000u) {
+        prot_.m68k_latch_write16(data16, mask16);
+    }
+}
+
+void PgmMachine::bus_write16(uint32_t addr, uint16_t val) {
+    const uint32_t a = addr & 0xFFFFFEu;
+
+    // 0x700006 : Watchdog NOP
+    if (a == 0x700006u) return;
+
+    // 0x800000..0x8FFFFF : Main Work RAM
+    if (a >= 0x800000u && a < 0x900000u) {
+        const uint32_t off = a & 0x1FFFEu;
+        mainram_[off]     = static_cast<uint8_t>(val >> 8);
+        mainram_[off + 1] = static_cast<uint8_t>(val & 0xFFu);
+        return;
+    }
+
+    // 0x900000..0x9FFFFF : IGS023 Video RAM
+    if (a >= 0x900000u && a < 0xA00000u) {
+        video_.videoram_write16(a - 0x900000u, val, 0xFFFFu);
+        return;
+    }
+
+    // 0xA00000..0xA013FF : Palette RAM
+    if (a >= 0xA00000u && a < 0xA01400u) {
+        video_.palette_write16(a - 0xA00000u, val, 0xFFFFu);
+        return;
+    }
+
+    // 0xB00000..0xB0FFFF : IGS023 Video Registers
+    if (a >= 0xB00000u && a < 0xB10000u) {
+        video_.videoregs_write16(a - 0xB00000u, val, 0xFFFFu);
+        update_m68k_irqs();
+        return;
+    }
+
+    // 0xC00000..0xC0000F : Sound latches, RTC, Z80 reset/ctrl
+    if (a == 0xC00002u) { sound_.m68k_latch_write(0, static_cast<uint8_t>(val & 0xFFu)); return; }
+    if (a == 0xC00004u) { sound_.m68k_latch_write(1, static_cast<uint8_t>(val & 0xFFu)); return; }
+    if (a == 0xC00006u) { rtc_.write(static_cast<uint8_t>(val & 0xFFu)); return; }
+    if (a == 0xC00008u) { sound_.m68k_z80_reset_write(val); return; }
+    if (a == 0xC0000Au) { sound_.m68k_z80_ctrl_write(val); return; }
+    if (a == 0xC0000Cu) { sound_.m68k_latch_write(2, static_cast<uint8_t>(val & 0xFFu)); return; }
+
+    // 0xC08006 : Coin counter (ignored)
+    if (a == 0xC08006u) return;
+
+    // 0xC10000..0xC1FFFF : Z80 RAM
+    if (a >= 0xC10000u && a < 0xC20000u) {
+        const uint16_t off = static_cast<uint16_t>(a - 0xC10000u);
+        sound_.m68k_ram_write8(off, static_cast<uint8_t>(val >> 8));
+        sound_.m68k_ram_write8(static_cast<uint16_t>(off + 1), static_cast<uint8_t>(val & 0xFFu));
+        return;
+    }
+
+    // 0xD00000..0xD0FFFF : IGS027A ARM7 Shared RAM
+    if (a >= 0xD00000u && a < 0xD10000u) {
+        prot_.m68k_shareram_write16(a - 0xD00000u, val, 0xFFFFu);
+        return;
+    }
+
+    // 0xD10000..0xD10001 : IGS027A ARM7 Latch (triggers ARM7 FIQ!)
+    if (a == 0xD10000u) {
+        prot_.m68k_latch_write16(val, 0xFFFFu);
+        return;
+    }
+}
+
+void PgmMachine::bus_write32(uint32_t addr, uint32_t val) {
+    bus_write16(addr, static_cast<uint16_t>(val >> 16));
+    bus_write16(addr + 2u, static_cast<uint16_t>(val & 0xFFFFu));
+}
+
+// ============================================================================
+// Interrupts, Hooks, and Scanline-Stepped Frame Scheduler
+// ============================================================================
+
+void PgmMachine::update_m68k_irqs() {
+    int level = 0;
+    if (video_.irq6_pending())      level = 6;
+    else if (video_.irq4_pending()) level = 4;
+    m68k_set_irq(static_cast<unsigned int>(level));
+}
+
+int PgmMachine::on_m68k_int_ack(int /*int_level*/) {
+    // Hardware keeps IRQ4/IRQ6 asserted until 68K clears enable bit in IGS023 ctrl_w.
+    return M68K_INT_ACK_AUTOVECTOR;
+}
+
+void PgmMachine::on_m68k_instr_hook(uint32_t pc) {
+    m68k_insns_++;
+    if (!reached_cart_code_ && pc >= 0x100000u && pc < 0x300000u) {
+        reached_cart_code_ = true;
+    }
+    if (trace_enabled_) {
+        traced_pcs_.insert(pc);
+    }
+}
+
+void PgmMachine::run_frame() {
+    g_active_machine = this;
+
+    // 20 MHz 68000 + 20 MHz ARM7 + 8.4672 MHz Z80 over 264 scanlines @ 59.185606 Hz
+    // Cycles per scanline:
+    //   68000 / ARM7: 20,000,000 / (59.185606 * 264) ~= 1280 cycles/line
+    //   Z80         :  8,467,200 / (59.185606 * 264) ~=  542 cycles/line
+    constexpr int kM68kCyclesPerLine = 1280;
+    constexpr int kArm7CyclesPerLine = 1280;
+    constexpr int kZ80CyclesPerLine  = 542;
+    // Interleave 68K & ARM7 in tight sub-line slices (4 slices/line = 320 cycles)
+    // so 68K <-> ARM7 FIQ latch polling completes with low latency!
+    constexpr int kSlicesPerLine = 4;
+    constexpr int kM68kSlice = kM68kCyclesPerLine / kSlicesPerLine;
+    constexpr int kArm7Slice = kArm7CyclesPerLine / kSlicesPerLine;
+
+    for (int line = 0; line < kScanlinesPerFrame; ++line) {
+        video_.set_vpos(static_cast<uint16_t>(line));
+
+        // Continuous 62-scanline IRQ4 divider
+        if (++irq4_line_accum_ >= kIrq4LinePeriod) {
+            irq4_line_accum_ -= kIrq4LinePeriod;
+            video_.trigger_irq4_tick();
+            update_m68k_irqs();
+        }
+
+        // VBlank rising edge at line 224: Sprite DMA + IRQ6
+        if (line == kVisibleScanlines) {
+            video_.on_vblank_start(mainram_.data(), mainram_.size());
+            update_m68k_irqs();
+        }
+
+        for (int s = 0; s < kSlicesPerLine; ++s) {
+            m68k_execute(kM68kSlice);
+            prot_.run_cycles(kArm7Slice);
+        }
+
+        sound_.run_z80_cycles(kZ80CyclesPerLine);
+    }
+
+    video_.render_frame();
+    frame_count_++;
+}
+
+uint32_t PgmMachine::m68k_pc() const {
+    return static_cast<uint32_t>(m68k_get_reg(nullptr, M68K_REG_PC));
+}
+
+uint32_t PgmMachine::m68k_sr() const {
+    return static_cast<uint32_t>(m68k_get_reg(nullptr, M68K_REG_SR));
+}
+
+bool PgmMachine::write_trace_file(const std::filesystem::path& path) const {
+    std::vector<uint32_t> sorted(traced_pcs_.begin(), traced_pcs_.end());
+    std::sort(sorted.begin(), sorted.end());
+
+    std::ofstream f(path);
+    if (!f) return false;
+    f << "# ddp2-recomp 68000 Execution PC Trace\n";
+    f << "# Frames: " << frame_count_ << "  Unique PCs: " << sorted.size() << "\n";
+    char buf[32];
+    for (uint32_t pc : sorted) {
+        std::snprintf(buf, sizeof(buf), "0x%06X\n", pc);
+        f << buf;
+    }
+    return f.good();
+}
+
+} // namespace ddp2::hw

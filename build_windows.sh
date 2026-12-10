@@ -9,12 +9,13 @@
 #                      mingw-w64-ucrt-x86_64-SDL2 git
 #
 # Usage:
-#   ./build_windows.sh                  # Configure, build (Release), and run unit tests
-#   ./build_windows.sh --debug          # Debug build
-#   ./build_windows.sh --clean          # Clean build/ first
-#   ./build_windows.sh --run            # Build + test + launch viewer against R:/DDP2recomp
-#   ./build_windows.sh --run "R:/path"  # Build + test + launch viewer against custom ROM dir
-#   ./build_windows.sh --verify "R:/DDP2recomp" # Build + test + CLI CRC32 verify only
+#   ./build_windows.sh                          # Configure, build (Release), and run all unit tests
+#   ./build_windows.sh --debug                  # Debug build
+#   ./build_windows.sh --clean                  # Clean build/ first
+#   ./build_windows.sh --shell [ROM_DIR]        # Build + test + launch Native PGM Shell (Milestone 2)
+#   ./build_windows.sh --boot-check [ROM_DIR]   # Build + test + 240-frame headless boot verification
+#   ./build_windows.sh --run [ROM_DIR]          # Build + test + launch IGS023 Tile/Sprite Viewer (M1)
+#   ./build_windows.sh --verify [ROM_DIR]       # Build + test + CLI CRC32 verify only
 # =============================================================================
 
 set -euo pipefail
@@ -41,23 +42,27 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --run)
-            ACTION="run"
-            if [[ $# -gt 1 && "${2}" != -* ]]; then
-                ROM_DIR="$2"
-                shift
-            fi
+            ACTION="viewer"
+            if [[ $# -gt 1 && "${2}" != -* ]]; then ROM_DIR="$2"; shift; fi
+            shift
+            ;;
+        --shell)
+            ACTION="shell"
+            if [[ $# -gt 1 && "${2}" != -* ]]; then ROM_DIR="$2"; shift; fi
+            shift
+            ;;
+        --boot-check)
+            ACTION="boot-check"
+            if [[ $# -gt 1 && "${2}" != -* ]]; then ROM_DIR="$2"; shift; fi
             shift
             ;;
         --verify)
             ACTION="verify"
-            if [[ $# -gt 1 && "${2}" != -* ]]; then
-                ROM_DIR="$2"
-                shift
-            fi
+            if [[ $# -gt 1 && "${2}" != -* ]]; then ROM_DIR="$2"; shift; fi
             shift
             ;;
         -h|--help)
-            sed -n '2,22p' "$0"
+            sed -n '2,24p' "$0"
             exit 0
             ;;
         *)
@@ -68,7 +73,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "=================================================================="
-echo " ddp2-recomp Milestone 1 Build (MSYS2 UCRT64 / Ninja / CMake)"
+echo " ddp2-recomp Build (MSYS2 UCRT64 / Ninja / CMake)"
 echo "=================================================================="
 
 if [[ -n "${MSYSTEM:-}" ]]; then
@@ -78,7 +83,7 @@ if [[ -n "${MSYSTEM:-}" ]]; then
     fi
 fi
 
-for tool in g++ cmake ninja; do
+for tool in gcc g++ cmake ninja; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         echo "Error: '${tool}' not found in PATH. Run this from MSYS2 UCRT64 shell." >&2
         exit 1
@@ -101,23 +106,25 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
     -G Ninja \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
     -DDDP2_BUILD_TESTS=ON \
-    -DDDP2_BUILD_VIEWER=ON
+    -DDDP2_BUILD_VIEWER=ON \
+    -DDDP2_BUILD_SHELL=ON
 
 echo "[3/4] Building targets..."
 cmake --build "${BUILD_DIR}" --parallel
 
-echo "[4/4] Running Milestone 1 automated unit tests..."
+echo "[4/4] Running automated unit tests (Milestone 1 + Milestone 2)..."
 ctest --test-dir "${BUILD_DIR}" --output-on-failure
 
 VIEWER_BIN="${BUILD_DIR}/ddp2_viewer.exe"
-if [[ ! -f "${VIEWER_BIN}" ]]; then
-    VIEWER_BIN="${BUILD_DIR}/ddp2_viewer"
-fi
+[[ -f "${VIEWER_BIN}" ]] || VIEWER_BIN="${BUILD_DIR}/ddp2_viewer"
+
+SHELL_BIN="${BUILD_DIR}/ddp2_shell.exe"
+[[ -f "${SHELL_BIN}" ]] || SHELL_BIN="${BUILD_DIR}/ddp2_shell"
 
 echo ""
 echo "Build succeeded! Binaries:"
-echo "  Viewer : ${VIEWER_BIN}"
-echo "  Tests  : ${BUILD_DIR}/ddp2_tests"
+echo "  Shell (M2)  : ${SHELL_BIN}"
+echo "  Viewer (M1) : ${VIEWER_BIN}"
 echo ""
 
 if [[ -z "${ROM_DIR}" ]]; then
@@ -128,15 +135,23 @@ if [[ -z "${ROM_DIR}" ]]; then
     fi
 fi
 
-if [[ "${ACTION}" == "verify" ]]; then
-    echo "Running CRC32 verification on: ${ROM_DIR:-.}"
-    "${VIEWER_BIN}" "${ROM_DIR:-.}" --verify-only
-elif [[ "${ACTION}" == "run" ]]; then
-    echo "Launching SDL2 IGS023 Viewer on: ${ROM_DIR:-.}"
-    "${VIEWER_BIN}" "${ROM_DIR:-.}"
-else
-    echo "Quick UAT commands:"
-    echo "  ${VIEWER_BIN} \"R:/DDP2recomp\" --verify-only"
-    echo "  ${VIEWER_BIN} \"R:/DDP2recomp\""
-    echo "  ${VIEWER_BIN} \"R:/DDP2recomp\" --mode sprites --tate"
-fi
+case "${ACTION}" in
+    verify)
+        "${VIEWER_BIN}" "${ROM_DIR:-.}" --verify-only
+        ;;
+    viewer)
+        "${VIEWER_BIN}" "${ROM_DIR:-.}"
+        ;;
+    shell)
+        "${SHELL_BIN}" "${ROM_DIR:-.}"
+        ;;
+    boot-check)
+        "${SHELL_BIN}" "${ROM_DIR:-.}" --headless-frames 240
+        ;;
+    *)
+        echo "Quick UAT commands:"
+        echo "  ${SHELL_BIN} \"R:/DDP2recomp\" --headless-frames 240"
+        echo "  ${SHELL_BIN} \"R:/DDP2recomp\""
+        echo "  ${VIEWER_BIN} \"R:/DDP2recomp\" --verify-only"
+        ;;
+esac

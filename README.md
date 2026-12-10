@@ -8,66 +8,61 @@ Incremental native PC static recompilation of **DoDonPachi II: Bee Storm** (IGS 
 
 ## Roadmap
 
-1. **Milestone 1 (Current)** — Multi-version (100/101/102) & 6-region (World/JP/HK/KR/TW/CN) ROM loader, IEEE 802.3 CRC32 verifier, self-contained ZIP/DEFLATE reader, and SDL2 IGS023 Tile/Sprite Viewer + Windows MSYS2 UCRT64 build script.
-2. **Milestone 2** — Native IGS PGM hardware shell (memory bus, IGS023 live framebuffer/tilemaps/sprites, V3021 RTC, SRAM/NVRAM, ICS2115 audio, IGS027A ARM7 protection HLE/LLE) & boot verification.
-3. **Milestone 3** — 68000 → C static recompiler pipeline & native execution of DDP2 ver. 102.
+1. **Milestone 1 (Complete)** — Multi-version (100/101/102) & 6-region (World/JP/HK/KR/TW/CN) ROM loader, IEEE 802.3 CRC32 verifier, self-contained ZIP/DEFLATE reader, and SDL2 IGS023 Tile/Sprite Viewer (`ddp2_viewer`).
+2. **Milestone 2 (Current)** — Native IGS PGM hardware shell (`ddp2_shell`): full 68000 bus, live IGS023 renderer (BG 32×32 + rowscroll + Sprite DMA + zoomed sprites + TX 8×8 + xRGB555 palette RAM + IRQ4/IRQ6), IGS027A ARM7 protection CPU + `pgm_ddp2_decrypt`, Z80 + ICS2115 WaveFront audio, V3021 RTC, NVRAM, reference Musashi 68000 boot verifier, and 68000 PC execution tracer for Milestone 3.
+3. **Milestone 3** — 68000 → C static recompiler pipeline & native execution of DDP2 ver. 102 (lockstep verified against Milestone 2).
 4. **Milestone 4** — Multi-version (100 / 101 / 102) & 6-region launcher.
 5. **Milestone 5** — Shmup QoL features (practice mode, savestates, hitbox/rank/chain overlays, configurable autofire & low-latency controls, TATE / integer scaling / audio mixer).
 
 ---
 
-## Milestone 1: Building & UAT on Windows (MSYS2 UCRT64)
+## Building on Windows (MSYS2 UCRT64)
 
-### Prerequisites
-Open the **MSYS2 UCRT64** shell (with `gcc`, `cmake`, `ninja`, `SDL2`, `git` installed):
+Open the **MSYS2 UCRT64** shell:
 ```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc \
-                   mingw-w64-ucrt-x86_64-cmake \
-                   mingw-w64-ucrt-x86_64-ninja \
-                   mingw-w64-ucrt-x86_64-SDL2 git
-```
-
-### Build & Run Unit Tests
-```bash
-git clone https://github.com/Sjikkenjus1313/ddp2-recomp.git
-cd ddp2-recomp
+git pull
 ./build_windows.sh
 ```
 
-### Run UAT Against Your ROM Folder (`R:\DDP2recomp`)
-1. **CLI CRC32 Verification Report:**
+---
+
+## Milestone 2 UAT: Native PGM Shell & Boot Verification
+
+1. **Fast Headless Boot Check (240 frames, prints 68K / ARM7 / Z80 / IRQ telemetry):**
    ```bash
-   ./build/ddp2_viewer.exe "R:/DDP2recomp" --verify-only
+   ./build/ddp2_shell.exe "R:/DDP2recomp" --headless-frames 240
    ```
-   Or one-step via the build script:
+2. **Launch DoDonPachi II: Bee Storm in the Native PGM Shell (TATE 270° CCW + live audio):**
    ```bash
-   ./build_windows.sh --verify "R:/DDP2recomp"
+   ./build/ddp2_shell.exe "R:/DDP2recomp"
+   ```
+3. **Optional: Capture a 68000 execution PC trace while playing (feeds Milestone 3 static recompiler):**
+   ```bash
+   ./build/ddp2_shell.exe "R:/DDP2recomp" --trace-out ddp2_trace.txt
    ```
 
-2. **Launch the Interactive SDL2 IGS023 Tile & Sprite Viewer:**
-   ```bash
-   ./build/ddp2_viewer.exe "R:/DDP2recomp"
-   ```
-   Optional flags:
-   - `--mode tx|bg|sprites|dashboard` — choose starting view
-   - `--tate` — start rotated 270° CCW (vertical shmup orientation)
-   - `--version 100|101|102` — select a specific program revision
-   - `--region world|japan|hk|korea|taiwan|china` — select a specific region
-   - `--bios v1|v2` — select PGM BIOS V1 (`pgm_p01s.u20`/`pgm_p01s.rom`) or V2 (`pgm_p02s.u20`)
-   - `--list-sets` — list all 18 supported MAME sets
-
-### Viewer Controls
+### Native PGM Shell Controls (`ddp2_shell`)
 | Key | Action |
 |---|---|
-| `1` / `2` / `3` / `4` or `Tab` | Switch mode: **TX 8×8 (4bpp)** / **BG 32×32 (5bpp)** / **Sprites (A+B ROM)** / **ROM Dashboard** |
-| `Arrows` / Mouse Wheel / `PgUp` / `PgDn` | Navigate tiles or sprites |
-| `Home` / `G` | Jump to BIOS start / Cart ROM start (`0xC000` TX, `0x099A` BG) |
-| `N` / `B` | Jump to next / previous non-empty tile |
-| `[` / `]` or `W` / `S` | Sprite mode: adjust width (16px chunks) |
-| `A` / `D` (`Shift` for ±1px) | Sprite mode: adjust height |
-| `M` | Sprite mode: toggle Auto-Scanned Index vs. Manual B-ROM word offset |
-| `P` / `,` / `.` | Toggle Built-in vs. 68K ROM scanned palettes & step through palettes |
-| `R` | Toggle **TATE** (270° CCW) vs. native landscape orientation |
-| `+` / `-` | Zoom in / out |
-| `F12` | Save BMP screenshot (`ddp2_m1_shot_###.bmp`) |
-| `Esc` | Quit |
+| `Arrows` / `WASD` | P1 Joystick (8-way) |
+| `Z` / `J` / `Space` | Button A (Shot / Laser) |
+| `X` / `K` | Button B (Bomb) |
+| `C` / `L` | Button C (Energy / Auto) |
+| `5` / `Tab` | Coin 1 (Free Play enabled by default; pass `--no-freeplay` to use coins) |
+| `1` / `Enter` | Player 1 Start |
+| `F2` | Arcade Test / Service Mode |
+| `F3` | Soft Reset |
+| `F4` | Toggle TATE (270° CCW) / Native Landscape (448×224) |
+| `F5` / `F7` | Pause / Single-Frame Step |
+| `F6` | Mute / Unmute Audio |
+| `F8` | Toggle Telemetry HUD (FPS, 68K PC, ARM7 PC, Sprite count) |
+| `F12` | Save BMP Screenshot (`ddp2_m2_shot_###.bmp`) |
+| `Esc` | Quit (auto-saves NVRAM to `R:/DDP2recomp/ddp2.nv`) |
+
+---
+
+## Milestone 1 Tool (`ddp2_viewer`)
+```bash
+./build/ddp2_viewer.exe "R:/DDP2recomp" --verify-only
+./build/ddp2_viewer.exe "R:/DDP2recomp"
+```
