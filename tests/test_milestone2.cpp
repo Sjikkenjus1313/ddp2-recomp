@@ -86,10 +86,10 @@ void test_arm7_and_igs027a() {
     prot.load_roms(int_rom, ext_rom);
     prot.run_cycles(40);
 
-    // Verify 68000 shared RAM BYTE_XOR_LE read:
-    // ARM7 wrote 0x00001524 to 0x48000000 -> 68K word @ 0x0 = 0x0000, word @ 0x2 = 0x1524!
-    CHECK(prot.m68k_shareram_read16(0x0) == 0x0000u, "Shared RAM high word mismatch");
-    CHECK(prot.m68k_shareram_read16(0x2) == 0x1524u, "Shared RAM low word mismatch (MUL/STR)");
+    // Verify 68000 shared RAM read (even 68K word = low 16 bits of ARM7 LE dword, odd = high 16 bits):
+    // ARM7 wrote 0x00001524 to 0x48000000 -> 68K word @ 0x0 = 0x1524, word @ 0x2 = 0x0000!
+    CHECK(prot.m68k_shareram_read16(0x0) == 0x1524u, "Shared RAM low word mismatch (MUL/STR)");
+    CHECK(prot.m68k_shareram_read16(0x2) == 0x0000u, "Shared RAM high word mismatch");
 
     // Verify 68000 -> ARM7 FIQ latch handshake!
     prot.m68k_latch_write16(0x1234u);
@@ -147,7 +147,7 @@ void test_arm7_and_igs027a() {
     thumb_prot.load_roms(t_rom, ext_rom);
     thumb_prot.run_cycles(60);
     CHECK(thumb_prot.arm_thumb(), "ARM7TDMI should be in Thumb state after BX with bit0=1");
-    CHECK(thumb_prot.m68k_shareram_read16(0x2) == 0x00D4u, "Thumb ALU/PUSH/POP/STR result mismatch");
+    CHECK(thumb_prot.m68k_shareram_read16(0x0) == 0x00D4u, "Thumb ALU/PUSH/POP/STR result mismatch");
 }
 
 void test_igs023_live_video() {

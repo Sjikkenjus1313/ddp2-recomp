@@ -93,12 +93,14 @@ void Igs027aProt::run_cycles(int cycles) {
 // ============================================================================
 
 uint16_t Igs027aProt::m68k_shareram_read16(uint32_t offset) {
+    // MAME: share16[BYTE_XOR_LE(word_offset)] — on little-endian hosts BYTE_XOR_LE is a no-op,
+    // so even 68K words map to the low 16 bits of each 32-bit LE ARM7 word and odd words to high 16 bits.
     const uint32_t word_off = (offset >> 1) & 0x7FFFu;
     const uint32_t dword_idx = word_off >> 1;
     const uint32_t val32 = shareram_[dword_idx];
     return ((word_off & 1u) == 0u)
-        ? static_cast<uint16_t>(val32 >> 16)
-        : static_cast<uint16_t>(val32 & 0xFFFFu);
+        ? static_cast<uint16_t>(val32 & 0xFFFFu)
+        : static_cast<uint16_t>(val32 >> 16);
 }
 
 void Igs027aProt::m68k_shareram_write16(uint32_t offset, uint16_t data, uint16_t mask) {
@@ -106,11 +108,11 @@ void Igs027aProt::m68k_shareram_write16(uint32_t offset, uint16_t data, uint16_t
     const uint32_t dword_idx = word_off >> 1;
     uint32_t& slot = shareram_[dword_idx];
     if ((word_off & 1u) == 0u) {
-        const uint32_t m32 = static_cast<uint32_t>(mask) << 16;
-        slot = (slot & ~m32) | ((static_cast<uint32_t>(data) << 16) & m32);
-    } else {
         const uint32_t m32 = static_cast<uint32_t>(mask);
         slot = (slot & ~m32) | (static_cast<uint32_t>(data) & m32);
+    } else {
+        const uint32_t m32 = static_cast<uint32_t>(mask) << 16;
+        slot = (slot & ~m32) | ((static_cast<uint32_t>(data) << 16) & m32);
     }
 }
 
