@@ -39,3 +39,6 @@ cmake-build-*/
 *.png
 roms/
 screenshots/
+generated/
+*trace*.txt
+

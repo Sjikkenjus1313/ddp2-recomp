@@ -4,6 +4,7 @@
 #include "ddp2/hw/igs023_video.h"
 #include "ddp2/hw/igs027a_prot.h"
 #include "ddp2/hw/v3021_rtc.h"
+#include "ddp2/recomp/recomp_runtime.h"
 #include "ddp2/rom_loader.h"
 
 #include <array>
@@ -14,6 +15,11 @@
 #include <vector>
 
 namespace ddp2::hw {
+
+enum class CpuBackend : uint8_t {
+    Musashi = 0,
+    Recompiled = 1,
+};
 
 /// Active-LOW IGS PGM arcade input state (true = pressed -> bit cleared to 0).
 struct PgmInputState {
@@ -50,7 +56,7 @@ struct PgmInputState {
 
 /// Native IGS PGM Motherboard Shell for DoDonPachi II: Bee Storm.
 /// Connects:
-///  - Reference MC68000 (Musashi, 20 MHz) — will serve as lockstep oracle for Milestone 3 recompiler
+///  - Statically Recompiled Native MC68000 C++ Runtime (Milestone 3) OR Reference Musashi MC68000 (Milestone 2)
 ///  - IGS023 Live Video Processor (448x224, 59.1856 Hz, IRQ4/IRQ6, Sprite DMA)
 ///  - IGS027A (55857F) ARM7 Protection Co-Processor (20 MHz)
 ///  - Z80 (8.4672 MHz) + ICS2115 WaveFront Audio Synth
@@ -71,6 +77,15 @@ public:
     void init(const LoadedRomSet& roms);
     void reset();
 
+    /// Attach a statically recompiled 68000 module (switches execution to native C++!).
+    void set_recomp_module(const recomp::RecompModuleDescriptor* desc);
+    CpuBackend cpu_backend() const { return cpu_backend_; }
+    recomp::RecompCpu& recomp_cpu() { return recomp_cpu_; }
+    const recomp::RecompCpu& recomp_cpu() const { return recomp_cpu_; }
+    double native_ratio_percent() const {
+        return (cpu_backend_ == CpuBackend::Recompiled) ? recomp_cpu_.native_ratio_percent() : 0.0;
+    }
+
     /// Run one full hardware frame (264 scanlines @ 59.1856 Hz) and render IGS023 framebuffer.
     void run_frame();
 
@@ -90,7 +105,7 @@ public:
     PgmSoundSystem& sound() { return sound_; }
     const PgmSoundSystem& sound() const { return sound_; }
 
-    /// 68000 Bus Accessors (used by Musashi in M2 and statically recompiled C code in M3!)
+    /// 68000 Bus Accessors (used by Musashi in M2 and statically recompiled C++ in M3!)
     uint8_t  bus_read8(uint32_t addr);
     uint16_t bus_read16(uint32_t addr);
     uint32_t bus_read32(uint32_t addr);
@@ -112,11 +127,22 @@ public:
     uint32_t m68k_pc() const;
     uint32_t m68k_sr() const;
     uint64_t frame_count() const { return frame_count_; }
-    uint64_t m68k_instructions() const { return m68k_insns_; }
+    uint64_t m68k_instructions() const;
     bool     reached_cart_code() const { return reached_cart_code_; }
 
 private:
+    struct BusAdapter final : public recomp::IM68kBus {
+        PgmMachine* owner = nullptr;
+        uint8_t  read8(uint32_t addr) override { return owner->bus_read8(addr); }
+        uint16_t read16(uint32_t addr) override { return owner->bus_read16(addr); }
+        uint32_t read32(uint32_t addr) override { return owner->bus_read32(addr); }
+        void     write8(uint32_t addr, uint8_t val) override { owner->bus_write8(addr, val); }
+        void     write16(uint32_t addr, uint16_t val) override { owner->bus_write16(addr, val); }
+        void     write32(uint32_t addr, uint32_t val) override { owner->bus_write32(addr, val); }
+    };
+
     void update_m68k_irqs();
+    int  step_musashi_fallback(recomp::M68kState& s);
     uint16_t read_port_p1p2() const;
     uint16_t read_port_p3p4() const;
     uint16_t read_port_service() const;
@@ -124,6 +150,10 @@ private:
 
     const LoadedRomSet* roms_ = nullptr;
     std::array<uint8_t, 0x20000> mainram_{}; // 128 KB Main Work RAM (big-endian bytes)
+
+    CpuBackend        cpu_backend_ = CpuBackend::Musashi;
+    recomp::RecompCpu recomp_cpu_;
+    BusAdapter        bus_adapter_;
 
     Igs023Video    video_;
     Igs027aProt    prot_;

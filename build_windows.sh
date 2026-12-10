@@ -112,7 +112,7 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
 echo "[3/4] Building targets..."
 cmake --build "${BUILD_DIR}" --parallel
 
-echo "[4/4] Running automated unit tests (Milestone 1 + Milestone 2)..."
+echo "[4/4] Running automated unit tests (Milestone 1 + Milestone 2 + Milestone 3)..."
 ctest --test-dir "${BUILD_DIR}" --output-on-failure
 
 VIEWER_BIN="${BUILD_DIR}/ddp2_viewer.exe"
@@ -121,10 +121,14 @@ VIEWER_BIN="${BUILD_DIR}/ddp2_viewer.exe"
 SHELL_BIN="${BUILD_DIR}/ddp2_shell.exe"
 [[ -f "${SHELL_BIN}" ]] || SHELL_BIN="${BUILD_DIR}/ddp2_shell"
 
+RECOMP_BIN="${BUILD_DIR}/ddp2_recomp.exe"
+[[ -f "${RECOMP_BIN}" ]] || RECOMP_BIN="${BUILD_DIR}/ddp2_recomp"
+
 echo ""
 echo "Build succeeded! Binaries:"
-echo "  Shell (M2)  : ${SHELL_BIN}"
-echo "  Viewer (M1) : ${VIEWER_BIN}"
+echo "  Recompiler (M3) : ${RECOMP_BIN}"
+echo "  Shell (M2)      : ${SHELL_BIN}"
+echo "  Viewer (M1)     : ${VIEWER_BIN}"
 echo ""
 
 if [[ -z "${ROM_DIR}" ]]; then
@@ -150,7 +154,7 @@ case "${ACTION}" in
         ;;
     *)
         echo "Quick UAT commands:"
-        echo "  ${SHELL_BIN} \"R:/DDP2recomp\" --headless-frames 240"
+        echo "  ./build_recomp_windows.sh \"R:/DDP2recomp\" --run"
         echo "  ${SHELL_BIN} \"R:/DDP2recomp\""
         echo "  ${VIEWER_BIN} \"R:/DDP2recomp\" --verify-only"
         ;;

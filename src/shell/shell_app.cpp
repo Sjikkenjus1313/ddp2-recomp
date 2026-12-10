@@ -67,6 +67,101 @@ void rotate_270_ccw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
     }
 }
 
+struct PadState {
+    SDL_GameController* controller = nullptr;
+    SDL_Joystick* joystick = nullptr;
+    SDL_JoystickID instance_id = -1;
+
+    void close() {
+        if (controller) {
+            SDL_GameControllerClose(controller);
+            controller = nullptr;
+        } else if (joystick) {
+            SDL_JoystickClose(joystick);
+        }
+        joystick = nullptr;
+        instance_id = -1;
+    }
+
+    void try_open_index(int device_index) {
+        if (controller || joystick) return;
+        if (SDL_IsGameController(device_index)) {
+            controller = SDL_GameControllerOpen(device_index);
+            if (controller) {
+                joystick = SDL_GameControllerGetJoystick(controller);
+                instance_id = SDL_JoystickInstanceID(joystick);
+                std::printf("[Input] GameController connected: %s\n", SDL_GameControllerName(controller));
+                std::fflush(stdout);
+            }
+        } else {
+            joystick = SDL_JoystickOpen(device_index);
+            if (joystick) {
+                instance_id = SDL_JoystickInstanceID(joystick);
+                std::printf("[Input] Joystick connected: %s (%d axes, %d buttons, %d hats)\n",
+                            SDL_JoystickName(joystick),
+                            SDL_JoystickNumAxes(joystick),
+                            SDL_JoystickNumButtons(joystick),
+                            SDL_JoystickNumHats(joystick));
+                std::fflush(stdout);
+            }
+        }
+    }
+
+    void scan_all() {
+        const int count = SDL_NumJoysticks();
+        for (int i = 0; i < count; ++i) {
+            try_open_index(i);
+            if (controller || joystick) break;
+        }
+    }
+
+    void merge_into(hw::PgmInputState& in) const {
+        constexpr int16_t kDeadzone = 8000;
+        if (controller) {
+            const int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
+            const int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP)    || ly < -kDeadzone) in.p1_up    = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN)  || ly >  kDeadzone) in.p1_down  = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT)  || lx < -kDeadzone) in.p1_left  = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx >  kDeadzone) in.p1_right = true;
+
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A) ||
+                SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_X))             in.p1_b1 = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B) ||
+                SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_Y))             in.p1_b2 = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) in.p1_b3 = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER))  in.p1_b4 = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_START))         in.p1_start = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_BACK))          in.coin1    = true;
+        } else if (joystick) {
+            if (SDL_JoystickNumHats(joystick) > 0) {
+                const uint8_t hat = SDL_JoystickGetHat(joystick, 0);
+                if (hat & SDL_HAT_UP)    in.p1_up    = true;
+                if (hat & SDL_HAT_DOWN)  in.p1_down  = true;
+                if (hat & SDL_HAT_LEFT)  in.p1_left  = true;
+                if (hat & SDL_HAT_RIGHT) in.p1_right = true;
+            }
+            if (SDL_JoystickNumAxes(joystick) >= 2) {
+                const int16_t ax = SDL_JoystickGetAxis(joystick, 0);
+                const int16_t ay = SDL_JoystickGetAxis(joystick, 1);
+                if (ay < -kDeadzone) in.p1_up    = true;
+                if (ay >  kDeadzone) in.p1_down  = true;
+                if (ax < -kDeadzone) in.p1_left  = true;
+                if (ax >  kDeadzone) in.p1_right = true;
+            }
+            const int nb = SDL_JoystickNumButtons(joystick);
+            if (nb > 0 && SDL_JoystickGetButton(joystick, 0)) in.p1_b1 = true;
+            if (nb > 1 && SDL_JoystickGetButton(joystick, 1)) in.p1_b2 = true;
+            if (nb > 2 && SDL_JoystickGetButton(joystick, 2)) in.p1_b3 = true;
+            if (nb > 3 && SDL_JoystickGetButton(joystick, 3)) in.p1_b4 = true;
+            if (nb > 6 && SDL_JoystickGetButton(joystick, 6)) in.coin1 = true;
+            if (nb > 7 && SDL_JoystickGetButton(joystick, 7)) in.p1_start = true;
+            if (nb > 8 && SDL_JoystickGetButton(joystick, 8)) in.coin1 = true;
+            if (nb > 9 && SDL_JoystickGetButton(joystick, 9)) in.p1_start = true;
+        }
+    }
+};
+
 void update_inputs_from_keyboard(hw::PgmInputState& in, const uint8_t* keys) {
     in.p1_up    = keys[SDL_SCANCODE_UP]    || keys[SDL_SCANCODE_W];
     in.p1_down  = keys[SDL_SCANCODE_DOWN]  || keys[SDL_SCANCODE_S];
@@ -97,6 +192,9 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       muted_(!config.enable_audio),
       scale_(std::clamp(config.scale, 1, 4)) {
     machine_.init(roms_);
+    if (config_.recomp_module) {
+        machine_.set_recomp_module(config_.recomp_module);
+    }
     machine_.inputs().dip_freeplay = config.freeplay;
 
     if (!config.nvram_path.empty()) {
@@ -104,6 +202,9 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
     }
     if (!config.trace_out_path.empty()) {
         machine_.set_trace_enabled(true);
+    }
+    if (!config.miss_trace_out_path.empty()) {
+        machine_.recomp_cpu().set_record_misses(true);
     }
 }
 
@@ -114,11 +215,18 @@ ShellApp::~ShellApp() {
     if (!config_.trace_out_path.empty()) {
         machine_.write_trace_file(config_.trace_out_path);
     }
+    if (!config_.miss_trace_out_path.empty() && machine_.cpu_backend() == hw::CpuBackend::Recompiled) {
+        machine_.recomp_cpu().write_miss_trace(config_.miss_trace_out_path);
+        std::printf("[Recomp] Wrote %zu unlifted fallback PCs to %s\n",
+                    machine_.recomp_cpu().missed_pc_count(),
+                    config_.miss_trace_out_path.string().c_str());
+    }
 }
 
 int ShellApp::run() {
     SDL_SetMainReady();
-    uint32_t init_flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER;
+    uint32_t init_flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER
+                        | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER;
     if (config_.enable_audio) {
         init_flags |= SDL_INIT_AUDIO;
     }
@@ -126,6 +234,9 @@ int ShellApp::run() {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+
+    PadState pad;
+    pad.scan_all();
 
     auto compute_window_dims = [&](int& w, int& h) {
         const int base_w = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
@@ -137,7 +248,10 @@ int ShellApp::run() {
     int win_w = 0, win_h = 0;
     compute_window_dims(win_w, win_h);
 
-    const std::string title = "DoDonPachi II: Bee Storm - Native PGM Shell (M2) [" + roms_.set_name + "]";
+    const bool is_native = (machine_.cpu_backend() == hw::CpuBackend::Recompiled);
+    const std::string title = std::string("DoDonPachi II: Bee Storm - ")
+                            + (is_native ? "Native Recompiled (M3) [" : "Native PGM Shell (M2) [")
+                            + roms_.set_name + "]";
     SDL_Window* window = SDL_CreateWindow(
         title.c_str(),
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
@@ -146,6 +260,7 @@ int ShellApp::run() {
     );
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+        pad.close();
         SDL_Quit();
         return 1;
     }
@@ -157,6 +272,7 @@ int ShellApp::run() {
     if (!renderer) {
         std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
         SDL_DestroyWindow(window);
+        pad.close();
         SDL_Quit();
         return 1;
     }
@@ -209,6 +325,15 @@ int ShellApp::run() {
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
                 running = false;
+            } else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_JOYDEVICEADDED) {
+                pad.try_open_index(ev.jdevice.which);
+            } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED || ev.type == SDL_JOYDEVICEREMOVED) {
+                if (ev.jdevice.which == pad.instance_id) {
+                    std::printf("[Input] Controller disconnected\n");
+                    std::fflush(stdout);
+                    pad.close();
+                    pad.scan_all();
+                }
             } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
                 switch (ev.key.keysym.sym) {
                     case SDLK_ESCAPE:
@@ -237,7 +362,7 @@ int ShellApp::run() {
                         break;
                     case SDLK_F12: {
                         char fname[64];
-                        std::snprintf(fname, sizeof(fname), "ddp2_m2_shot_%03d.bmp", shot_num++);
+                        std::snprintf(fname, sizeof(fname), "ddp2_shot_%03d.bmp", shot_num++);
                         const int sw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
                         const int sh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
                         SDL_Surface* surf = SDL_CreateRGBSurfaceFrom(
@@ -260,6 +385,7 @@ int ShellApp::run() {
 
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
         update_inputs_from_keyboard(machine_.inputs(), keys);
+        pad.merge_into(machine_.inputs());
 
         if (!paused_ || step_one_frame) {
             step_one_frame = false;
@@ -285,10 +411,17 @@ int ShellApp::run() {
         if (show_hud_) {
             fill_rect_argb(display_buf.data(), dw, dh, 0, 0, dw, 22, 0xE010141Eu);
             char line1[128], line2[128];
-            std::snprintf(line1, sizeof(line1), "FPS:%4.1f F:%llu %s",
-                          measured_fps,
-                          static_cast<unsigned long long>(machine_.frame_count()),
-                          machine_.reached_cart_code() ? "CART" : "BIOS");
+            if (is_native) {
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f NAT:%5.1f%% %s",
+                              measured_fps,
+                              machine_.native_ratio_percent(),
+                              machine_.reached_cart_code() ? "CART" : "BIOS");
+            } else {
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f F:%llu %s",
+                              measured_fps,
+                              static_cast<unsigned long long>(machine_.frame_count()),
+                              machine_.reached_cart_code() ? "CART" : "BIOS");
+            }
             std::snprintf(line2, sizeof(line2), "68K:%06X A:%08X%c S:%d",
                           machine_.m68k_pc() & 0xFFFFFFu,
                           machine_.prot().arm_pc(),
@@ -349,6 +482,7 @@ int ShellApp::run() {
     if (audio_dev != 0) {
         SDL_CloseAudioDevice(audio_dev);
     }
+    pad.close();
     SDL_DestroyTexture(tex_tate);
     SDL_DestroyTexture(tex_land);
     SDL_DestroyRenderer(renderer);

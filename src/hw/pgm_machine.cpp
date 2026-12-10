@@ -77,11 +77,23 @@ namespace ddp2::hw {
 
 PgmMachine::PgmMachine() {
     mainram_.fill(0);
+    bus_adapter_.owner = this;
 }
 
 PgmMachine::~PgmMachine() {
     if (g_active_machine == this) {
         g_active_machine = nullptr;
+    }
+}
+
+void PgmMachine::set_recomp_module(const recomp::RecompModuleDescriptor* desc) {
+    recomp_cpu_.load_module(desc);
+    recomp_cpu_.set_fallback([this](recomp::M68kState& s, recomp::IM68kBus&) -> int {
+        return step_musashi_fallback(s);
+    });
+    cpu_backend_ = (desc && desc->entry_count > 0) ? CpuBackend::Recompiled : CpuBackend::Musashi;
+    if (roms_) {
+        reset();
     }
 }
 
@@ -116,6 +128,9 @@ void PgmMachine::reset() {
     traced_pcs_.clear();
 
     m68k_pulse_reset();
+    if (cpu_backend_ == CpuBackend::Recompiled) {
+        recomp_cpu_.reset(bus_adapter_);
+    }
     update_m68k_irqs();
 }
 
@@ -432,7 +447,50 @@ void PgmMachine::update_m68k_irqs() {
     int level = 0;
     if (video_.irq6_pending())      level = 6;
     else if (video_.irq4_pending()) level = 4;
-    m68k_set_irq(static_cast<unsigned int>(level));
+    if (cpu_backend_ == CpuBackend::Recompiled) {
+        recomp_cpu_.set_irq_level(static_cast<uint8_t>(level));
+    } else {
+        m68k_set_irq(static_cast<unsigned int>(level));
+    }
+}
+
+int PgmMachine::step_musashi_fallback(recomp::M68kState& s) {
+    g_active_machine = this;
+    m68k_set_irq(0);
+    // Sync architectural state -> Musashi (SR first so A7/USP/ISP swap accurately)
+    m68k_set_reg(M68K_REG_SR, s.sr & 0xA71Fu);
+    for (int i = 0; i < 8; ++i) {
+        m68k_set_reg(static_cast<m68k_register_t>(M68K_REG_D0 + i), s.d[i]);
+    }
+    for (int i = 0; i < 8; ++i) {
+        m68k_set_reg(static_cast<m68k_register_t>(M68K_REG_A0 + i), s.a[i]);
+    }
+    if (s.sr & 0x2000u) {
+        m68k_set_reg(M68K_REG_USP, s.usp);
+    } else {
+        m68k_set_reg(M68K_REG_ISP, s.ssp);
+    }
+    m68k_set_reg(M68K_REG_PC, s.pc & 0xFFFFFFu);
+
+    const int used = m68k_execute(1);
+
+    // Sync Musashi -> architectural state
+    s.sr = static_cast<uint16_t>(m68k_get_reg(nullptr, M68K_REG_SR) & 0xA71Fu);
+    for (int i = 0; i < 8; ++i) {
+        s.d[i] = m68k_get_reg(nullptr, static_cast<m68k_register_t>(M68K_REG_D0 + i));
+    }
+    for (int i = 0; i < 8; ++i) {
+        s.a[i] = m68k_get_reg(nullptr, static_cast<m68k_register_t>(M68K_REG_A0 + i));
+    }
+    if (s.sr & 0x2000u) {
+        s.usp = m68k_get_reg(nullptr, M68K_REG_USP);
+        s.ssp = s.a[7];
+    } else {
+        s.ssp = m68k_get_reg(nullptr, M68K_REG_ISP);
+        s.usp = s.a[7];
+    }
+    s.pc = m68k_get_reg(nullptr, M68K_REG_PC) & 0xFFFFFFu;
+    return used;
 }
 
 int PgmMachine::on_m68k_int_ack(int /*int_level*/) {
@@ -485,7 +543,15 @@ void PgmMachine::run_frame() {
         }
 
         for (int s = 0; s < kSlicesPerLine; ++s) {
-            m68k_execute(kM68kSlice);
+            if (cpu_backend_ == CpuBackend::Recompiled) {
+                recomp_cpu_.execute_cycles(kM68kSlice, bus_adapter_);
+                const uint32_t pc = recomp_cpu_.state().pc;
+                if (!reached_cart_code_ && pc >= 0x100000u && pc < 0x300000u) {
+                    reached_cart_code_ = true;
+                }
+            } else {
+                m68k_execute(kM68kSlice);
+            }
             prot_.run_cycles(kArm7Slice);
             sound_.run_z80_cycles(kZ80Slice);
         }
@@ -495,11 +561,24 @@ void PgmMachine::run_frame() {
 }
 
 uint32_t PgmMachine::m68k_pc() const {
+    if (cpu_backend_ == CpuBackend::Recompiled) {
+        return recomp_cpu_.state().pc & 0xFFFFFFu;
+    }
     return static_cast<uint32_t>(m68k_get_reg(nullptr, M68K_REG_PC));
 }
 
 uint32_t PgmMachine::m68k_sr() const {
+    if (cpu_backend_ == CpuBackend::Recompiled) {
+        return recomp_cpu_.state().sr;
+    }
     return static_cast<uint32_t>(m68k_get_reg(nullptr, M68K_REG_SR));
+}
+
+uint64_t PgmMachine::m68k_instructions() const {
+    if (cpu_backend_ == CpuBackend::Recompiled) {
+        return recomp_cpu_.state().native_insns + recomp_cpu_.state().fallback_insns;
+    }
+    return m68k_insns_;
 }
 
 bool PgmMachine::write_trace_file(const std::filesystem::path& path) const {

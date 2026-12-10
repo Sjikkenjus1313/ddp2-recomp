@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )
@@ -21,6 +21,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(DDP2_BUILD_TESTS  "Build automated unit tests" ON)
 option(DDP2_BUILD_VIEWER "Build SDL2 IGS023 tile/sprite viewer (Milestone 1)" ON)
 option(DDP2_BUILD_SHELL  "Build SDL2 native IGS PGM hardware shell (Milestone 2)" ON)
+option(DDP2_BUILD_RECOMP "Build MC68000 -> C++20 static recompiler CLI (Milestone 3)" ON)
+set(DDP2_GENERATED_DIR "" CACHE PATH "Path to generated/ directory produced by ddp2_recomp (builds ddp2_native when set)")
 
 # Warning flags for project code
 add_library(ddp2_warnings INTERFACE)
@@ -59,7 +61,17 @@ target_include_directories(ddp2_core PUBLIC
 )
 target_link_libraries(ddp2_core PRIVATE ddp2_warnings)
 
-# Native IGS PGM Hardware Library (Milestone 2 — shared with Milestone 3 static recompiler!)
+# MC68000 Decoder & Static Recompiler Library (Milestone 3)
+add_library(ddp2_recomp_lib STATIC
+    src/recomp/m68k_decoder.cpp
+    src/recomp/m68k_recompiler.cpp
+)
+target_include_directories(ddp2_recomp_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(ddp2_recomp_lib PRIVATE ddp2_warnings)
+
+# Native IGS PGM Hardware Library (Milestone 2 + Milestone 3 native runtime)
 add_library(ddp2_hw STATIC
     src/hw/v3021_rtc.cpp
     src/hw/igs023_video.cpp
@@ -67,6 +79,7 @@ add_library(ddp2_hw STATIC
     src/hw/igs027a_prot.cpp
     src/hw/ics2115_audio.cpp
     src/hw/pgm_machine.cpp
+    src/recomp/recomp_runtime.cpp
 )
 target_include_directories(ddp2_hw PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -81,7 +94,7 @@ target_link_libraries(ddp2_hw PUBLIC
 target_link_libraries(ddp2_hw PRIVATE ddp2_warnings)
 
 # Find SDL2 when building GUI executables
-if(DDP2_BUILD_VIEWER OR DDP2_BUILD_SHELL)
+if(DDP2_BUILD_VIEWER OR DDP2_BUILD_SHELL OR DDP2_GENERATED_DIR)
     find_package(SDL2 CONFIG QUIET)
     if(SDL2_FOUND)
         if(TARGET SDL2::SDL2)
@@ -132,6 +145,52 @@ if(DDP2_BUILD_SHELL)
     endif()
 endif()
 
+# Milestone 3a: MC68000 -> C++20 Static Recompiler CLI Tool
+if(DDP2_BUILD_RECOMP)
+    add_executable(ddp2_recomp
+        src/recomp_main.cpp
+    )
+    target_link_libraries(ddp2_recomp PRIVATE
+        ddp2_recomp_lib
+        ddp2_core
+        ddp2_warnings
+    )
+    if(MINGW)
+        target_link_options(ddp2_recomp PRIVATE -mconsole)
+    endif()
+endif()
+
+# Milestone 3b: Statically Recompiled Native PC Executable (built when DDP2_GENERATED_DIR has recomp_sources.cmake)
+if(DDP2_GENERATED_DIR AND EXISTS "${DDP2_GENERATED_DIR}/recomp_sources.cmake")
+    include("${DDP2_GENERATED_DIR}/recomp_sources.cmake")
+    add_library(ddp2_recompiled_game STATIC
+        ${DDP2_RECOMP_GENERATED_SOURCES}
+    )
+    target_include_directories(ddp2_recompiled_game PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    # Compile generated shards at -O2 for fast build + high native throughput
+    if(NOT MSVC)
+        target_compile_options(ddp2_recompiled_game PRIVATE -O2)
+    endif()
+
+    add_executable(ddp2_native
+        src/native_main.cpp
+        src/shell/shell_app.cpp
+    )
+    target_compile_definitions(ddp2_native PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(ddp2_native PRIVATE
+        ddp2_recompiled_game
+        ddp2_hw
+        ddp2_warnings
+        ${DDP2_SDL2_TARGET}
+    )
+    if(MINGW)
+        target_link_options(ddp2_native PRIVATE -mconsole)
+    endif()
+    message(STATUS "DDP2 Native Recompiled Target ENABLED from: ${DDP2_GENERATED_DIR}")
+endif()
+
 # Automated Unit Tests
 if(DDP2_BUILD_TESTS)
     enable_testing()
@@ -153,4 +212,14 @@ if(DDP2_BUILD_TESTS)
         ddp2_warnings
     )
     add_test(NAME milestone2_hw_tests COMMAND ddp2_hw_tests)
+
+    add_executable(ddp2_recomp_tests
+        tests/test_milestone3.cpp
+    )
+    target_link_libraries(ddp2_recomp_tests PRIVATE
+        ddp2_recomp_lib
+        ddp2_hw
+        ddp2_warnings
+    )
+    add_test(NAME milestone3_recomp_tests COMMAND ddp2_recomp_tests)
 endif()

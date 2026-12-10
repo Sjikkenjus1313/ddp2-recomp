@@ -1,0 +1,248 @@
+#include "ddp2/crc32.h"
+#include "ddp2/hw/pgm_machine.h"
+#include "ddp2/recomp/m68k_state.h"
+#include "ddp2/rom_loader.h"
+#include "ddp2/rom_manifest.h"
+#include "ddp2/shell_app.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+namespace {
+
+void print_usage(const char* prog) {
+    std::cout
+        << "DoDonPachi II: Bee Storm - Native Statically Recompiled PC Executable (Milestone 3)\n\n"
+        << "Usage:\n"
+        << "  " << prog << " [ROM_DIR] [options]\n\n"
+        << "Options:\n"
+        << "  --rom-dir <path>         Directory containing ddp2.zip / pgm.zip\n"
+        << "  --version <100|101|102>  Select DDP2 version (default: auto-detect)\n"
+        << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
+        << "  --bios <v1|v2>           Select PGM BIOS revision\n"
+        << "  --landscape              Start in native 448x224 landscape (default: TATE 270 CCW)\n"
+        << "  --scale <1..4>           Initial integer window scale (default: 2)\n"
+        << "  --mute                   Start with audio muted\n"
+        << "  --no-hud                 Hide telemetry overlay (toggle anytime with F8)\n"
+        << "  --no-freeplay            Disable Free Play DIP switch (use 5/Tab/Back for Coin)\n"
+        << "  --miss-trace-out <file>  Record any unlifted fallback PCs for re-lifting to 100% native\n"
+        << "  --headless-frames <N>    Run N frames natively headless and report native % + boot status\n"
+        << "  --verify-parity <N>      Compare N frames natively vs Musashi reference oracle\n"
+        << "  -h, --help               Show this help\n\n"
+        << "Controls (Keyboard + GameController / Arcade Stick):\n"
+        << "  Arrows/WASD/D-Pad/Stick : Move       Z/J/Space/A/X : Shot (A)   X/K/B/Y : Bomb (B)\n"
+        << "  C/L/RB : Energy (C)     5/Tab/Back : Coin 1   1/Enter/Start : P1 Start\n"
+        << "  F2 : Test Mode  F3 : Reset  F4 : TATE/Landscape  F5 : Pause  F6 : Mute  F8 : HUD  F12 : Shot\n";
+}
+
+std::filesystem::path default_rom_dir() {
+    const char* candidates[] = { "R:/DDP2recomp", "/r/DDP2recomp", "./roms", "." };
+    for (const char* c : candidates) {
+        std::error_code ec;
+        std::filesystem::path p(c);
+        if (std::filesystem::exists(p / "ddp2.zip", ec) ||
+            std::filesystem::exists(p / "pgm.zip", ec)) {
+            return p;
+        }
+    }
+    return std::filesystem::path(".");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    ddp2::LoadOptions load_opts;
+    ddp2::ShellConfig shell_cfg;
+    bool rom_dir_set = false;
+    int headless_frames = 0;
+    int verify_parity_frames = 0;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            print_usage(argv[0]);
+            return 0;
+        } else if (arg == "--rom-dir" && i + 1 < argc) {
+            load_opts.rom_dir = argv[++i];
+            rom_dir_set = true;
+        } else if (arg == "--version" && i + 1 < argc) {
+            auto v = ddp2::parse_version(argv[++i]);
+            if (!v) { std::cerr << "Invalid --version\n"; return 2; }
+            load_opts.requested_version = *v;
+        } else if (arg == "--region" && i + 1 < argc) {
+            auto r = ddp2::parse_region(argv[++i]);
+            if (!r) { std::cerr << "Invalid --region\n"; return 2; }
+            load_opts.requested_region = *r;
+        } else if (arg == "--bios" && i + 1 < argc) {
+            const std::string b = argv[++i];
+            if (b == "v1" || b == "1") load_opts.requested_bios = ddp2::PgmBiosVersion::V1;
+            else if (b == "v2" || b == "2") load_opts.requested_bios = ddp2::PgmBiosVersion::V2;
+            else { std::cerr << "Invalid --bios\n"; return 2; }
+        } else if (arg == "--landscape") {
+            shell_cfg.tate_mode = false;
+        } else if (arg == "--scale" && i + 1 < argc) {
+            shell_cfg.scale = std::atoi(argv[++i]);
+        } else if (arg == "--mute") {
+            shell_cfg.enable_audio = false;
+        } else if (arg == "--no-hud") {
+            shell_cfg.show_hud = false;
+        } else if (arg == "--no-freeplay") {
+            shell_cfg.freeplay = false;
+        } else if (arg == "--miss-trace-out" && i + 1 < argc) {
+            shell_cfg.miss_trace_out_path = argv[++i];
+        } else if (arg == "--headless-frames" && i + 1 < argc) {
+            headless_frames = std::atoi(argv[++i]);
+        } else if (arg == "--verify-parity" && i + 1 < argc) {
+            verify_parity_frames = std::atoi(argv[++i]);
+        } else if (!arg.empty() && arg[0] != '-' && !rom_dir_set) {
+            load_opts.rom_dir = arg;
+            rom_dir_set = true;
+        } else {
+            std::cerr << "Unknown argument: " << arg << "\n";
+            print_usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (!rom_dir_set) {
+        load_opts.rom_dir = default_rom_dir();
+    }
+
+    const ddp2::LoadedRomSet loaded = ddp2::load_and_verify_roms(load_opts);
+    std::cout << ddp2::format_verification_report(loaded) << std::flush;
+
+    if (!loaded.all_required_ok) {
+        std::cerr << "Error: Required ROMs are missing or failed CRC32 verification.\n";
+        return 1;
+    }
+
+    const ddp2::recomp::RecompModuleDescriptor* mod = ddp2::recomp::get_compiled_recomp_module();
+    if (!mod || mod->entry_count == 0) {
+        std::cerr << "Error: No compiled MC68000 recompiler module linked.\n";
+        return 1;
+    }
+
+    std::cout << "[Native Recomp] Loaded compiled module: set=" << mod->set_name
+              << "  functions=" << mod->function_count
+              << "  blocks=" << mod->entry_count
+              << "  insns=" << mod->instruction_count << "\n";
+
+    shell_cfg.recomp_module = mod;
+    shell_cfg.nvram_path = load_opts.rom_dir / (loaded.set_name + ".nv");
+
+    if (verify_parity_frames > 0) {
+        std::cout << "[Parity Check] Running " << verify_parity_frames
+                  << " frames: Musashi Reference vs Native Recompiled C++...\n";
+
+        struct Checkpoint {
+            int frame = 0;
+            uint32_t fb_crc = 0;
+            int sprites = 0;
+            uint32_t arm_pc = 0;
+            bool arm_thumb = false;
+        };
+        auto is_checkpoint = [&](int f) {
+            return f == 1 || f == 30 || f == 60 || f == 120 || f == 180 || f == verify_parity_frames;
+        };
+        const size_t fb_bytes = static_cast<size_t>(ddp2::hw::Igs023Video::kWidth) *
+                                ddp2::hw::Igs023Video::kHeight * 4u;
+
+        // Pass 1: Reference Musashi
+        std::vector<Checkpoint> ref_pts;
+        {
+            ddp2::hw::PgmMachine ref_mach;
+            ref_mach.init(loaded);
+            ref_mach.inputs().dip_freeplay = shell_cfg.freeplay;
+            for (int f = 1; f <= verify_parity_frames; ++f) {
+                ref_mach.run_frame();
+                if (is_checkpoint(f)) {
+                    ref_pts.push_back({
+                        f,
+                        ddp2::crc32_compute(reinterpret_cast<const uint8_t*>(ref_mach.video().framebuffer_argb()), fb_bytes),
+                        ref_mach.video().last_sprite_count(),
+                        ref_mach.prot().arm_pc(),
+                        ref_mach.prot().arm_thumb()
+                    });
+                }
+            }
+        }
+
+        // Pass 2: Statically Recompiled Native C++
+        ddp2::hw::PgmMachine native_mach;
+        native_mach.init(loaded);
+        native_mach.set_recomp_module(mod);
+        native_mach.inputs().dip_freeplay = shell_cfg.freeplay;
+        if (!shell_cfg.miss_trace_out_path.empty()) {
+            native_mach.recomp_cpu().set_record_misses(true);
+        }
+
+        size_t cp_idx = 0;
+        for (int f = 1; f <= verify_parity_frames; ++f) {
+            native_mach.run_frame();
+            if (is_checkpoint(f) && cp_idx < ref_pts.size()) {
+                const auto& ref = ref_pts[cp_idx++];
+                const uint32_t nat_crc = ddp2::crc32_compute(
+                    reinterpret_cast<const uint8_t*>(native_mach.video().framebuffer_argb()), fb_bytes);
+                std::printf("  Frame %4d | NAT: %6.2f%% (fb=%08X spr=%3d arm=%08X%c) | REF: (fb=%08X spr=%3d arm=%08X%c) | %s\n",
+                            f,
+                            native_mach.native_ratio_percent(),
+                            nat_crc, native_mach.video().last_sprite_count(),
+                            native_mach.prot().arm_pc(), native_mach.prot().arm_thumb() ? 'T' : 'A',
+                            ref.fb_crc, ref.sprites,
+                            ref.arm_pc, ref.arm_thumb ? 'T' : 'A',
+                            (nat_crc == ref.fb_crc) ? "EXACT FB MATCH" : "RUNNING");
+                std::fflush(stdout);
+            }
+        }
+        std::printf("[Parity Check] Summary: Native=%.3f%% (native=%llu, fallback=%llu, unique_misses=%zu)\n",
+                    native_mach.native_ratio_percent(),
+                    static_cast<unsigned long long>(native_mach.recomp_cpu().state().native_insns),
+                    static_cast<unsigned long long>(native_mach.recomp_cpu().state().fallback_insns),
+                    native_mach.recomp_cpu().missed_pc_count());
+        if (!shell_cfg.miss_trace_out_path.empty()) {
+            native_mach.recomp_cpu().write_miss_trace(shell_cfg.miss_trace_out_path);
+        }
+        return native_mach.reached_cart_code() ? 0 : 1;
+    }
+
+    if (headless_frames > 0) {
+        std::cout << "[Native Headless] Running " << headless_frames << " frames...\n";
+        ddp2::hw::PgmMachine mach;
+        mach.init(loaded);
+        mach.set_recomp_module(mod);
+        mach.inputs().dip_freeplay = shell_cfg.freeplay;
+        if (!shell_cfg.miss_trace_out_path.empty()) {
+            mach.recomp_cpu().set_record_misses(true);
+        }
+
+        for (int f = 1; f <= headless_frames; ++f) {
+            mach.run_frame();
+            if (f == 1 || f == 30 || f == 60 || f == 120 || f == 180 || f == headless_frames) {
+                std::printf("  Frame %4d | NAT:%6.2f%% | 68K PC=0x%06X (%s) | ARM=0x%08X(%c) FIQ=%llu | Z80 %s PC=0x%04X | SPR=%d\n",
+                            f,
+                            mach.native_ratio_percent(),
+                            mach.m68k_pc() & 0xFFFFFFu,
+                            mach.reached_cart_code() ? "CART" : "BIOS",
+                            mach.prot().arm_pc(),
+                            mach.prot().arm_thumb() ? 'T' : 'A',
+                            static_cast<unsigned long long>(mach.prot().fiq_count()),
+                            mach.sound().z80_halted() ? "HALT" : "RUN ",
+                            mach.sound().z80_pc(),
+                            mach.video().last_sprite_count());
+                std::fflush(stdout);
+            }
+        }
+        if (!shell_cfg.miss_trace_out_path.empty()) {
+            mach.recomp_cpu().write_miss_trace(shell_cfg.miss_trace_out_path);
+            std::cout << "[Recomp] Wrote " << mach.recomp_cpu().missed_pc_count()
+                      << " fallback PCs to " << shell_cfg.miss_trace_out_path.string() << "\n";
+        }
+        return mach.reached_cart_code() ? 0 : 1;
+    }
+
+    ddp2::ShellApp app(loaded, shell_cfg);
+    return app.run();
+}

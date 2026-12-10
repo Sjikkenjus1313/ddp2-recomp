@@ -1,0 +1,158 @@
+#include "ddp2/crc32.h"
+#include "ddp2/recomp/m68k_recompiler.h"
+#include "ddp2/rom_loader.h"
+#include "ddp2/rom_manifest.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+void print_usage(const char* prog) {
+    std::cout
+        << "DoDonPachi II: Bee Storm - MC68000 -> C++20 Static Recompiler (Milestone 3)\n\n"
+        << "Usage:\n"
+        << "  " << prog << " [ROM_DIR] -o <OUTPUT_DIR> [options]\n\n"
+        << "Options:\n"
+        << "  --rom-dir <path>         Directory containing ddp2.zip / pgm.zip\n"
+        << "  -o, --out <dir>          Output directory for generated C++20 files (default: ./generated)\n"
+        << "  --version <100|101|102>  Select DDP2 version (default: auto-detect)\n"
+        << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
+        << "  --bios <v1|v2>           Select PGM BIOS revision\n"
+        << "  --trace <file>           Add runtime 68000 PC trace seeds (repeatable)\n"
+        << "  --shards <N>             Number of parallel C++ compilation units (default: 16)\n"
+        << "  --no-ptr-scan            Disable heuristic ROM pointer-table scanning\n"
+        << "  --no-comments            Omit per-instruction disassembly comments (smaller C++ files)\n"
+        << "  -h, --help               Show this help\n";
+}
+
+std::filesystem::path default_rom_dir() {
+    const char* candidates[] = { "R:/DDP2recomp", "/r/DDP2recomp", "./roms", "." };
+    for (const char* c : candidates) {
+        std::error_code ec;
+        std::filesystem::path p(c);
+        if (std::filesystem::exists(p / "ddp2.zip", ec) ||
+            std::filesystem::exists(p / "pgm.zip", ec)) {
+            return p;
+        }
+    }
+    return std::filesystem::path(".");
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    ddp2::LoadOptions load_opts;
+    ddp2::recomp::RecompOptions recomp_opts;
+    std::filesystem::path out_dir = "generated";
+    std::vector<std::filesystem::path> trace_files;
+    bool rom_dir_set = false;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            print_usage(argv[0]);
+            return 0;
+        } else if (arg == "--rom-dir" && i + 1 < argc) {
+            load_opts.rom_dir = argv[++i];
+            rom_dir_set = true;
+        } else if ((arg == "-o" || arg == "--out") && i + 1 < argc) {
+            out_dir = argv[++i];
+        } else if (arg == "--version" && i + 1 < argc) {
+            auto v = ddp2::parse_version(argv[++i]);
+            if (!v) { std::cerr << "Invalid --version\n"; return 2; }
+            load_opts.requested_version = *v;
+        } else if (arg == "--region" && i + 1 < argc) {
+            auto r = ddp2::parse_region(argv[++i]);
+            if (!r) { std::cerr << "Invalid --region\n"; return 2; }
+            load_opts.requested_region = *r;
+        } else if (arg == "--bios" && i + 1 < argc) {
+            const std::string b = argv[++i];
+            if (b == "v1" || b == "1") load_opts.requested_bios = ddp2::PgmBiosVersion::V1;
+            else if (b == "v2" || b == "2") load_opts.requested_bios = ddp2::PgmBiosVersion::V2;
+            else { std::cerr << "Invalid --bios\n"; return 2; }
+        } else if (arg == "--trace" && i + 1 < argc) {
+            trace_files.emplace_back(argv[++i]);
+        } else if (arg == "--shards" && i + 1 < argc) {
+            recomp_opts.num_shards = std::atoi(argv[++i]);
+        } else if (arg == "--no-ptr-scan") {
+            recomp_opts.scan_pointer_tables = false;
+        } else if (arg == "--no-comments") {
+            recomp_opts.emit_comments = false;
+        } else if (!arg.empty() && arg[0] != '-' && !rom_dir_set) {
+            load_opts.rom_dir = arg;
+            rom_dir_set = true;
+        } else {
+            std::cerr << "Unknown argument: " << arg << "\n";
+            print_usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (!rom_dir_set) {
+        load_opts.rom_dir = default_rom_dir();
+    }
+
+    const ddp2::LoadedRomSet loaded = ddp2::load_and_verify_roms(load_opts);
+    std::cout << ddp2::format_verification_report(loaded) << std::flush;
+
+    if (!loaded.all_required_ok) {
+        std::cerr << "Error: Cannot recompile because required ROMs are missing or failed CRC32 verification.\n";
+        return 1;
+    }
+
+    for (const auto& tf : trace_files) {
+        const size_t before = recomp_opts.extra_seeds.size();
+        if (ddp2::recomp::load_trace_seeds(tf, recomp_opts.extra_seeds)) {
+            std::cout << "[Recomp] Loaded " << (recomp_opts.extra_seeds.size() - before)
+                      << " trace seed PCs from " << tf.string() << "\n";
+        } else {
+            std::cerr << "[Recomp] Warning: Could not read trace file " << tf.string() << "\n";
+        }
+    }
+
+    // Build executable ROM segments: BIOS (0x000000..0x01FFFF) + Cart (0x100000..0x2FFFFF)
+    std::vector<ddp2::recomp::RomSegment> segments;
+    if (loaded.maincpu.size() >= 0x20000u) {
+        segments.push_back({ 0x000000u, loaded.maincpu.data(), 0x20000u });
+        recomp_opts.bios_crc32 = ddp2::crc32_compute(loaded.maincpu.data(), 0x20000u);
+    }
+    if (loaded.maincpu.size() > 0x100000u) {
+        const size_t cart_sz = std::min<size_t>(0x200000u, loaded.maincpu.size() - 0x100000u);
+        segments.push_back({ 0x100000u, loaded.maincpu.data() + 0x100000u, cart_sz });
+        recomp_opts.cart_crc32 = ddp2::crc32_compute(loaded.maincpu.data() + 0x100000u, cart_sz);
+    }
+    recomp_opts.set_name = loaded.set_name;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    ddp2::recomp::RecompStats stats{};
+    std::string err;
+    if (!ddp2::recomp::recompile_m68k_to_cpp(segments, out_dir, recomp_opts, stats, err)) {
+        std::cerr << "[Recomp] Error: " << err << "\n";
+        return 1;
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    std::cout << "================================================================================\n";
+    std::cout << " MC68000 -> C++20 Static Recompilation Report\n";
+    std::cout << "================================================================================\n";
+    std::cout << " Target Set            : " << recomp_opts.set_name << "\n";
+    std::cout << " Output Directory      : " << out_dir.string() << "\n";
+    std::cout << " Entry Seeds           : " << stats.seed_count << "\n";
+    std::cout << " Jump-Table Targets    : " << stats.jump_table_targets << "\n";
+    std::cout << " Pointer-Table Targets : " << stats.pointer_table_targets << "\n";
+    std::cout << " Basic Blocks Lifted   : " << stats.basic_block_count << "\n";
+    std::cout << " C++ Functions Emitted : " << stats.function_count << "\n";
+    std::cout << " 68000 Insn Lifted     : " << stats.instruction_count << " ("
+              << (stats.total_code_bytes / 1024u) << " KB of machine code)\n";
+    std::cout << " Compilation Shards    : " << stats.shard_count << " files + recomp_dispatch.cpp\n";
+    std::printf(" Elapsed Time          : %.1f ms\n", ms);
+    std::cout << "================================================================================\n";
+    return 0;
+}
