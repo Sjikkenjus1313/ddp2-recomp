@@ -416,7 +416,11 @@ void Igs023Video::render_sprites() {
         return;
     }
     const bool disable_high_pri = (ctrl_ & 0x2000u) != 0;
-    for (const auto& s : spritelist_) {
+    // IGS023 scans the sprite list in reverse order (last entry down to 0) with
+    // first-writer-wins occlusion (priority_fb & 1), so higher-index sprites
+    // render on top of lower-index sprites.
+    for (int i = static_cast<int>(spritelist_.size()) - 1; i >= 0; --i) {
+        const auto& s = spritelist_[static_cast<size_t>(i)];
         if (disable_high_pri && s.pri == 0) {
             continue;
         }

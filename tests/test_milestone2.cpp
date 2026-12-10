@@ -181,6 +181,34 @@ void test_igs023_live_video() {
     CHECK(vid.irq6_pending(), "IRQ6 should assert on VBlank when enabled");
     vid.videoregs_write16(0xE000u, 0x0000u); // Clear enable -> clears pending
     CHECK(!vid.irq6_pending(), "IRQ6 should clear when enable bit is cleared");
+
+    // Verify IGS023 reverse sprite draw order (higher-index sprite draws ON TOP of lower-index sprite)
+    // Sprite mask @ bdata[0..2]: header aoffset=0 (words 0,1 = 0,0), mask word 2 = 0xFFFE (pixel 0 opaque)
+    bdata[0] = 0x0000u; bdata[1] = 0x0000u; bdata[2] = 0xFFFEu;
+    // Sprite 0 color: pen 1 (pal 0 -> index 1 = green 0x03E0)
+    // Sprite 1 color: pen 2 (pal 1 -> index 33 = blue 0x001F), using same mask with aoffset=1 -> pen 1 at pal 1 = index 33
+    adata[0] = 0x0001u; // pixel 0 = pen 1
+    vid.palette_write16(1u * 2u, 0x03E0u);  // pal 0 pen 1 = green
+    vid.palette_write16(33u * 2u, 0x001Fu); // pal 1 pen 1 = blue
+
+    // Build 2 overlapping 16x1 sprites at (20, 20) in Main RAM (big-endian):
+    // Sprite 0: pal 0 (green), Sprite 1: pal 1 (blue), Sprite 2: terminator (word4 = 0)
+    auto put_be16 = [&](size_t off, uint16_t v) {
+        fake_ram[off + 0] = static_cast<uint8_t>(v >> 8);
+        fake_ram[off + 1] = static_cast<uint8_t>(v & 0xFFu);
+    };
+    // Sprite 0 @ 0x0000: x=20, y=20, pal=0, pri=0, offs=0, width=1 (<<9=0x0200), height=1 -> 0x0201
+    put_be16(0x00, 20u); put_be16(0x02, 20u); put_be16(0x04, 0x0000u); put_be16(0x06, 0x0000u); put_be16(0x08, 0x0201u);
+    // Sprite 1 @ 0x000A: x=20, y=20, pal=1 (0x0100), pri=0, offs=0, width=1, height=1 -> 0x0201
+    put_be16(0x0A, 20u); put_be16(0x0C, 20u); put_be16(0x0E, 0x0100u); put_be16(0x10, 0x0000u); put_be16(0x12, 0x0201u);
+    // Terminator @ 0x0014
+    put_be16(0x1C, 0x0000u);
+
+    vid.videoregs_write16(0xE000u, 0x0001u); // Enable Sprite DMA
+    vid.on_vblank_start(fake_ram.data(), fake_ram.size());
+    vid.render_frame();
+    const uint32_t spr_px = vid.framebuffer_argb()[20u * ddp2::hw::Igs023Video::kWidth + 20u];
+    CHECK(spr_px == 0xFF0000FFu, "Higher-index sprite (Sprite 1 = blue) must render on top of Sprite 0 (green)");
 }
 
 void test_z80_and_ics2115() {

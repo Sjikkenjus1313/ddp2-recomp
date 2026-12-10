@@ -474,8 +474,12 @@ void PgmMachine::run_frame() {
             update_m68k_irqs();
         }
 
-        // VBlank rising edge at line 224: Sprite DMA + IRQ6
+        // VBlank rising edge at line 224:
+        // 1. Render the completed visible frame (lines 0..223) BEFORE VBlank IRQ6
+        //    updates scroll/palettes/VRAM for the next frame.
+        // 2. Latch Sprite DMA + decode spritelist for the next frame and assert IRQ6.
         if (line == kVisibleScanlines) {
+            video_.render_frame();
             video_.on_vblank_start(mainram_.data(), mainram_.size());
             update_m68k_irqs();
         }
@@ -487,7 +491,6 @@ void PgmMachine::run_frame() {
         }
     }
 
-    video_.render_frame();
     frame_count_++;
 }
 
