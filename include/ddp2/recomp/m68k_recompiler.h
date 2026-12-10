@@ -21,8 +21,8 @@ struct RecompOptions {
     std::string set_name = "ddp2";
     uint32_t    cart_crc32 = 0;
     uint32_t    bios_crc32 = 0;
-    int         num_shards = 16;          // Parallel C++ compilation units
-    int         max_blocks_per_fn = 48;   // Keep functions compact for fast GCC -O2 compilation
+    int         num_shards = 32;          // Parallel C++ compilation units
+    int         max_blocks_per_fn = 8;    // Compact functions prevent GCC CFG optimizer blowup
     bool        scan_pointer_tables = true;
     bool        emit_comments = true;
     std::vector<uint32_t> extra_seeds;    // Optional trace / manual seed PCs

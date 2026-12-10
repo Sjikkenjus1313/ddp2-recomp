@@ -1059,9 +1059,13 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
     std::map<uint32_t, M68kInstr> decoded;
 
     // 1e. Recursive-descent worklist + PC-relative jump-table detector
+    constexpr int kMaxInstrsPerBlock = 64;
     while (!worklist.empty()) {
         uint32_t pc = worklist.front();
         worklist.pop();
+
+        int linear_insns = 0;
+        int zero_ori_run = 0;
 
         while (space.contains(pc, 2u)) {
             if (decoded.count(pc)) {
@@ -1071,6 +1075,15 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
             if (!ins.valid) {
                 break;
             }
+            // Stop falling through into zero-padded ROM space (two consecutive 0000 0000 = ORI.B #0,D0)
+            if (ins.op == 0x0000u && ins.kind == M68kOpKind::OrI && ins.src.imm == 0u) {
+                if (++zero_ori_run >= 2) {
+                    break;
+                }
+            } else {
+                zero_ori_run = 0;
+            }
+
             decoded.emplace(pc, ins);
             const uint32_t next_pc = (pc + ins.byte_len) & 0xFFFFFFu;
 
@@ -1134,6 +1147,11 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
                 ins.kind == M68kOpKind::OrISr || ins.kind == M68kOpKind::EorISr) {
                 add_seed(next_pc);
             }
+            // Cap straight-line block length so no generated C++ function can ever become huge
+            if (++linear_insns >= kMaxInstrsPerBlock) {
+                add_seed(next_pc);
+                break;
+            }
             pc = next_pc;
         }
     }
@@ -1194,12 +1212,14 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
     std::vector<RecompFunction> functions;
     std::unordered_set<uint32_t> assigned;
     const size_t max_blk = static_cast<size_t>(std::max(1, opts.max_blocks_per_fn));
+    constexpr size_t kMaxInstrsPerFn = 256u;
 
     for (const auto& [start_pc, _] : blocks) {
         if (assigned.count(start_pc)) continue;
 
         RecompFunction fn;
         fn.entry_pc = start_pc;
+        size_t fn_insns = 0;
         std::queue<uint32_t> q;
         q.push(start_pc);
         assigned.insert(start_pc);
@@ -1207,9 +1227,12 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
         while (!q.empty() && fn.block_pcs.size() < max_blk) {
             const uint32_t bpc = q.front();
             q.pop();
-            fn.block_pcs.push_back(bpc);
-
             const auto& bb = blocks.at(bpc);
+            fn.block_pcs.push_back(bpc);
+            fn_insns += bb.instrs.size();
+
+            if (fn_insns >= kMaxInstrsPerFn) continue;
+
             for (uint32_t succ : bb.local_succs) {
                 if (fn.block_pcs.size() + q.size() >= max_blk) break;
                 if (blocks.count(succ) && assigned.insert(succ).second) {
@@ -1321,7 +1344,7 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
 
         disp << "namespace ddp2::recomp {\n\n";
         disp << "namespace {\n";
-        disp << "constexpr DispatchEntry kDispatchEntries[] = {\n";
+        disp << "static const DispatchEntry kDispatchEntries[] = {\n";
         size_t total_entries = 0;
         for (const auto& fn : functions) {
             const std::string fn_sym = "gen::fn_" + hex6(fn.entry_pc);
@@ -1335,7 +1358,7 @@ bool recompile_m68k_to_cpp(const std::vector<RomSegment>& segments,
         }
         disp << "};\n\n";
 
-        disp << "constexpr RecompModuleDescriptor kModuleDesc = {\n";
+        disp << "static const RecompModuleDescriptor kModuleDesc = {\n";
         disp << "    \"" << opts.set_name << "\",\n";
         disp << "    " << hex8(opts.cart_crc32) << ",\n";
         disp << "    " << hex8(opts.bios_crc32) << ",\n";

@@ -169,9 +169,9 @@ if(DDP2_GENERATED_DIR AND EXISTS "${DDP2_GENERATED_DIR}/recomp_sources.cmake")
     target_include_directories(ddp2_recompiled_game PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
     )
-    # Compile generated shards at -O2 for fast build + high native throughput
+    # Compile generated shards at -O1 (fast parallel compile, zero GCC CFG blowup, still 10x+ faster than 20 MHz 68000)
     if(NOT MSVC)
-        target_compile_options(ddp2_recompiled_game PRIVATE -O2)
+        target_compile_options(ddp2_recompiled_game PRIVATE -O1 -fno-tree-dominator-opts)
     endif()
 
     add_executable(ddp2_native
