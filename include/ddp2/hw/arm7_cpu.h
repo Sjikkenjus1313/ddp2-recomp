@@ -5,7 +5,7 @@
 
 namespace ddp2::hw {
 
-/// Memory bus interface for the ARM7 CPU core (32-bit little-endian).
+/// Memory bus interface for the ARM7TDMI CPU core (32-bit little-endian).
 class Arm7Bus {
 public:
     virtual ~Arm7Bus() = default;
@@ -17,7 +17,7 @@ public:
     virtual void arm_write32(uint32_t addr, uint32_t val) = 0;
 };
 
-/// Clean ARMv4 / ARM7 (32-bit ARM mode) CPU interpreter for the IGS027A protection chip.
+/// Clean ARMv4T / ARM7TDMI (32-bit ARM + 16-bit Thumb) CPU interpreter for the IGS027A protection chip.
 class Arm7Cpu {
 public:
     static constexpr uint32_t kModeUsr = 0x10u;
@@ -34,6 +34,7 @@ public:
     static constexpr uint32_t kFlagV = 1u << 28;
     static constexpr uint32_t kFlagI = 1u << 7;
     static constexpr uint32_t kFlagF = 1u << 6;
+    static constexpr uint32_t kFlagT = 1u << 5; // Thumb state bit
 
     explicit Arm7Cpu(Arm7Bus* bus = nullptr);
 
@@ -48,7 +49,7 @@ public:
     /// Execute up to `cycles` ARM7 clock cycles; returns actual cycles executed.
     int run(int cycles);
 
-    /// Execute a single instruction (checking pending FIQ/IRQ first); returns cycle cost.
+    /// Execute a single instruction (ARM or Thumb, checking pending FIQ/IRQ first); returns cycle cost.
     int step();
 
     // Register accessors (for diagnostics & unit tests)
@@ -56,6 +57,7 @@ public:
     void set_reg(int idx, uint32_t val) { r_[idx & 15] = val; }
     uint32_t pc() const { return r_[15]; }
     uint32_t cpsr() const { return cpsr_; }
+    bool thumb_mode() const { return (cpsr_ & kFlagT) != 0; }
     void set_cpsr(uint32_t val);
     uint64_t total_instructions() const { return total_insns_; }
 
@@ -83,6 +85,8 @@ private:
     uint32_t alu_sub(uint32_t a, uint32_t b, bool s_bit);
     uint32_t alu_sbc(uint32_t a, uint32_t b, bool s_bit);
 
+    // 32-bit ARM execution
+    int  step_arm();
     void exec_data_processing(uint32_t op, uint32_t instr_pc);
     void exec_multiply(uint32_t op);
     void exec_multiply_long(uint32_t op);
@@ -91,6 +95,9 @@ private:
     void exec_single_transfer(uint32_t op, uint32_t instr_pc);
     void exec_block_transfer(uint32_t op, uint32_t instr_pc);
     void exec_branch(uint32_t op, uint32_t instr_pc);
+
+    // 16-bit Thumb execution
+    int  step_thumb();
 
     Arm7Bus* bus_ = nullptr;
 

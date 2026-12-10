@@ -289,9 +289,10 @@ int ShellApp::run() {
                           measured_fps,
                           static_cast<unsigned long long>(machine_.frame_count()),
                           machine_.reached_cart_code() ? "CART" : "BIOS");
-            std::snprintf(line2, sizeof(line2), "68K:%06X ARM:%06X SPR:%d",
+            std::snprintf(line2, sizeof(line2), "68K:%06X A:%08X%c S:%d",
                           machine_.m68k_pc() & 0xFFFFFFu,
-                          machine_.prot().arm_pc() & 0xFFFFFFu,
+                          machine_.prot().arm_pc(),
+                          machine_.prot().arm_thumb() ? 'T' : 'A',
                           machine_.video().last_sprite_count());
             draw_text_argb(display_buf.data(), dw, dh, 4, 2, line1,
                            machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u, 0, 1);

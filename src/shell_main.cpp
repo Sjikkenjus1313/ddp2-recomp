@@ -126,13 +126,15 @@ int main(int argc, char** argv) {
 
         for (int f = 1; f <= headless_frames; ++f) {
             mach.run_frame();
-            if (f == 1 || f == 30 || f == 60 || f == 120 || f == 180 || f == headless_frames) {
-                std::printf("  Frame %4d | 68K PC=0x%06X SR=0x%04X (%s) | ARM PC=0x%06X FIQ=%llu | Z80 %s PC=0x%04X NMI=%llu | IRQ4=%llu IRQ6=%llu SPR=%d\n",
+            if (f == 1 || f == 10 || f == 30 || f == 60 || f == 120 || f == 180 || f == headless_frames) {
+                std::printf("  Frame %4d | 68K PC=0x%06X SR=0x%04X (%s) | ARM PC=0x%08X(%c) XOR=%u FIQ=%llu | Z80 %s PC=0x%04X NMI=%llu | IRQ4=%llu IRQ6=%llu SPR=%d\n",
                             f,
                             mach.m68k_pc() & 0xFFFFFFu,
                             mach.m68k_sr() & 0xFFFFu,
                             mach.reached_cart_code() ? "CART" : "BIOS",
-                            mach.prot().arm_pc() & 0xFFFFFFu,
+                            mach.prot().arm_pc(),
+                            mach.prot().arm_thumb() ? 'T' : 'A',
+                            mach.prot().xor_writes(),
                             static_cast<unsigned long long>(mach.prot().fiq_count()),
                             mach.sound().z80_halted() ? "HALT" : "RUN ",
                             mach.sound().z80_pc(),

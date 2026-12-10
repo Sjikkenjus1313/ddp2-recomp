@@ -8,7 +8,7 @@
 
 namespace ddp2::hw {
 
-/// IGS027A (55857F) ARM7 Protection Co-Processor for DoDonPachi II: Bee Storm.
+/// IGS027A (55857F) ARM7TDMI Protection Co-Processor for DoDonPachi II: Bee Storm.
 /// Handles:
 /// - Internal 16KB region ROM (ddp2_igs027a_*.bin) @ ARM 0x00000000
 /// - External ARM ROM (v100_210.u23 decrypted with pgm_ddp2_decrypt) @ ARM 0x08000000 + live 256-entry XOR table
@@ -24,7 +24,7 @@ public:
 
     void reset();
 
-    /// Step the ARM7 protection CPU by `cycles` clock cycles (20 MHz).
+    /// Step the ARM7TDMI protection CPU by `cycles` clock cycles (20 MHz).
     void run_cycles(int cycles);
 
     // 68000 bus interface (big-endian 16-bit words)
@@ -43,8 +43,10 @@ public:
 
     // Diagnostics
     uint32_t arm_pc() const { return cpu_.pc(); }
+    bool     arm_thumb() const { return cpu_.thumb_mode(); }
     uint64_t arm_instructions() const { return cpu_.total_instructions(); }
     uint64_t fiq_count() const { return fiq_count_; }
+    uint32_t xor_writes() const { return xor_writes_; }
 
     /// Exact MAME `pgm_ddp2_decrypt` on a 16-bit LE word buffer (exposed for unit tests).
     static void decrypt_ddp2_external_rom(std::vector<uint32_t>& ext_rom_words);
@@ -57,11 +59,13 @@ private:
     std::array<uint8_t, 0x0400>  scratch_ram_{}; // 1 KB  (0x10000000..0x100003FF)
     std::array<uint8_t, 0x10000> arm_ram_{};     // 64 KB (0x18000000..0x1800FFFF)
     std::array<uint32_t, 0x10000 / 4> shareram_{}; // 64 KB (0x48000000..0x4800FFFF)
-    std::array<uint32_t, 256> xor_table_{};        // 0x50000000..0x500003FF
+    std::array<uint8_t, 0x0400>  xor_ram_{};       // 1 KB backing RAM @ 0x50000000..0x500003FF
+    std::array<uint32_t, 256>    xor_table_{};     // Expanded XOR table applied to external_rom_
 
     uint32_t latch_68k_to_arm_ = 0;
     uint32_t latch_arm_to_68k_ = 0;
     uint64_t fiq_count_ = 0;
+    uint32_t xor_writes_ = 0;
 };
 
 } // namespace ddp2::hw

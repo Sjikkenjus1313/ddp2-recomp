@@ -288,13 +288,12 @@ uint16_t PgmMachine::bus_read16(uint32_t addr) {
              |  sound_.m68k_ram_read8(static_cast<uint16_t>(off + 1));
     }
 
-    // 0xD00000..0xD0FFFF : IGS027A ARM7 Shared RAM
-    if (a >= 0xD00000u && a < 0xD10000u) {
-        return prot_.m68k_shareram_read16(a - 0xD00000u);
-    }
-
-    // 0xD10000..0xD10001 : IGS027A ARM7 Latch
-    if (a == 0xD10000u) {
+    // 0xD00000..0xDFFFFF : IGS027A ARM7 Shared RAM (0xD00000+0x20000*n) & Latch (0xD10000+0x20000*n)
+    if (a >= 0xD00000u && a < 0xE00000u) {
+        if ((a & 0x10000u) == 0u) {
+            return prot_.m68k_shareram_read16(a & 0xFFFFu);
+        }
+        prot_.run_cycles(64);
         return prot_.m68k_latch_read16();
     }
 
@@ -326,6 +325,19 @@ void PgmMachine::bus_write8(uint32_t addr, uint8_t val) {
         return;
     }
 
+    // 0xD00000..0xDFFFFF : IGS027A Shared RAM & Latch (byte writes to latch always send `val`)
+    if (a >= 0xD00000u && a < 0xE00000u) {
+        if ((a & 0x10000u) == 0u) {
+            const uint16_t data16 = (a & 1u) ? static_cast<uint16_t>(val) : (static_cast<uint16_t>(val) << 8);
+            const uint16_t mask16 = (a & 1u) ? 0x00FFu : 0xFF00u;
+            prot_.m68k_shareram_write16(a & 0xFFFEu, data16, mask16);
+        } else {
+            prot_.m68k_latch_write16(val, 0x00FFu);
+            prot_.run_cycles(128);
+        }
+        return;
+    }
+
     // Masked 16-bit write for word-mapped peripherals
     const uint16_t data16 = (a & 1u) ? static_cast<uint16_t>(val) : (static_cast<uint16_t>(val) << 8);
     const uint16_t mask16 = (a & 1u) ? 0x00FFu : 0xFF00u;
@@ -338,10 +350,6 @@ void PgmMachine::bus_write8(uint32_t addr, uint8_t val) {
     } else if (wa >= 0xB00000u && wa < 0xB10000u) {
         video_.videoregs_write16(wa - 0xB00000u, data16, mask16);
         update_m68k_irqs();
-    } else if (wa >= 0xD00000u && wa < 0xD10000u) {
-        prot_.m68k_shareram_write16(wa - 0xD00000u, data16, mask16);
-    } else if (wa == 0xD10000u) {
-        prot_.m68k_latch_write16(data16, mask16);
     }
 }
 
@@ -397,15 +405,14 @@ void PgmMachine::bus_write16(uint32_t addr, uint16_t val) {
         return;
     }
 
-    // 0xD00000..0xD0FFFF : IGS027A ARM7 Shared RAM
-    if (a >= 0xD00000u && a < 0xD10000u) {
-        prot_.m68k_shareram_write16(a - 0xD00000u, val, 0xFFFFu);
-        return;
-    }
-
-    // 0xD10000..0xD10001 : IGS027A ARM7 Latch (triggers ARM7 FIQ!)
-    if (a == 0xD10000u) {
-        prot_.m68k_latch_write16(val, 0xFFFFu);
+    // 0xD00000..0xDFFFFF : IGS027A ARM7 Shared RAM & Latch (mirrored every 0x20000)
+    if (a >= 0xD00000u && a < 0xE00000u) {
+        if ((a & 0x10000u) == 0u) {
+            prot_.m68k_shareram_write16(a & 0xFFFFu, val, 0xFFFFu);
+        } else {
+            prot_.m68k_latch_write16(val, 0xFFFFu);
+            prot_.run_cycles(128);
+        }
         return;
     }
 }

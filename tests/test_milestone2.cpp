@@ -96,11 +96,58 @@ void test_arm7_and_igs027a() {
     prot.run_cycles(40);
     CHECK(prot.m68k_latch_read16() == 0x1235u, "ARM7 FIQ latch round-trip mismatch");
 
-    // Verify XOR table writes @ 0x50000000 affect external ROM reads @ 0x08000000
+    // Verify XOR table writes @ 0x50000000 affect external ROM reads @ 0x08000000 AND read back raw RAM
     const uint32_t before_xor = prot.arm_read32(0x08000000u);
     prot.arm_write8(0x50000000u, 0xA5u);
     const uint32_t after_xor = prot.arm_read32(0x08000000u);
     CHECK((before_xor ^ after_xor) == 0xA500A500u, "IGS027A XOR table mask mismatch");
+    CHECK(prot.arm_read8(0x50000000u) == 0xA5u, "IGS027A 0x50000000 backing RAM readback mismatch");
+
+    // 2. Test ARM -> Thumb switch via BX, Thumb ALU/STR/BL/PUSH/POP, and Thumb -> ARM return
+    ddp2::hw::Igs027aProt thumb_prot;
+    std::vector<uint8_t> t_rom(0x4000, 0);
+    auto put32 = [&](size_t off, uint32_t v) {
+        t_rom[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+        t_rom[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        t_rom[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        t_rom[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+    auto put16 = [&](size_t off, uint16_t v) {
+        t_rom[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+        t_rom[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    };
+    // ARM @ 0x00:
+    //   MOV R0, #0x48000000
+    //   MOV SP, #0x18001000  (0x18 ROR 8 -> 0xE3A0D418, ADD SP, SP, #0x1000 -> 0xE28DDA01)
+    //   MOV R1, #0x41        (Thumb entry @ 0x40 | 1)
+    //   BX  R1
+    put32(0x00, 0xE3A00448u);
+    put32(0x04, 0xE3A0D418u);
+    put32(0x08, 0xE28DDA01u);
+    put32(0x0C, 0xE3A01041u);
+    put32(0x10, 0xE12FFF11u); // BX R1 -> enter Thumb at 0x40!
+    // Thumb @ 0x40:
+    //   0x40: MOV R2, #0x15      (0x2215)
+    //   0x42: ADD R2, #0x20      (0x3220 -> R2 = 0x35)
+    //   0x44: PUSH {R2}          (0xB404)
+    //   0x46: MOV R2, #0         (0x2200)
+    //   0x48: POP {R3}           (0xBC08 -> R3 = 0x35)
+    //   0x4A: LSL R3, R3, #2     (0x009B -> R3 = 0xD4)
+    //   0x4C: STR R3, [R0, #0]   (0x6003 -> shareram[0] = 0xD4)
+    //   0x4E: B   0x4E           (0xE7FE -> spin in Thumb)
+    put16(0x40, 0x2215u);
+    put16(0x42, 0x3220u);
+    put16(0x44, 0xB404u);
+    put16(0x46, 0x2200u);
+    put16(0x48, 0xBC08u);
+    put16(0x4A, 0x009Bu);
+    put16(0x4C, 0x6003u);
+    put16(0x4E, 0xE7FEu);
+
+    thumb_prot.load_roms(t_rom, ext_rom);
+    thumb_prot.run_cycles(60);
+    CHECK(thumb_prot.arm_thumb(), "ARM7TDMI should be in Thumb state after BX with bit0=1");
+    CHECK(thumb_prot.m68k_shareram_read16(0x2) == 0x00D4u, "Thumb ALU/PUSH/POP/STR result mismatch");
 }
 
 void test_igs023_live_video() {

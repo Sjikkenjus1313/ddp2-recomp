@@ -12,10 +12,35 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
 namespace ddp2::hw {
+
+namespace {
+
+// Exact ICS2115 register bit masks (from MAME ics2115.h)
+constexpr uint8_t kOscCtrlDone    = 0x01u;
+constexpr uint8_t kOscCtrlStop    = 0x02u;
+
+constexpr uint8_t kOscConfUlaw    = 0x01u;
+constexpr uint8_t kOscConf16Bit   = 0x02u;
+constexpr uint8_t kOscConfLoop    = 0x08u;
+constexpr uint8_t kOscConfBidir   = 0x10u;
+constexpr uint8_t kOscConfIrq     = 0x20u;
+constexpr uint8_t kOscConfInvert  = 0x40u;
+constexpr uint8_t kOscConfIrqPend = 0x80u;
+
+constexpr uint8_t kVolCtrlDone    = 0x01u;
+constexpr uint8_t kVolCtrlStop    = 0x02u;
+constexpr uint8_t kVolCtrlLoop    = 0x08u;
+constexpr uint8_t kVolCtrlBidir   = 0x10u;
+constexpr uint8_t kVolCtrlIrq     = 0x20u;
+constexpr uint8_t kVolCtrlInvert  = 0x40u;
+constexpr uint8_t kVolCtrlIrqPend = 0x80u;
+
+} // namespace
 
 struct PgmSoundSystem::Impl {
     z80_t cpu{};
@@ -34,17 +59,20 @@ PgmSoundSystem::PgmSoundSystem() : z80_impl_(std::make_unique<Impl>()) {
         }
     }
 
-    // MIL-STD-188-113 u-Law table (matches MAME ics2115_device)
+    // MIL-STD-188-113 u-Law table & pan law table (exact MAME ics2115_device)
     uint16_t lut[8];
     constexpr uint16_t kLutInit = 33u << 2;
     for (int i = 0; i < 8; ++i) {
         lut[i] = static_cast<uint16_t>((kLutInit << i) - kLutInit);
     }
+    constexpr int kPanLevel = 16;
     for (unsigned i = 0; i < 256u; ++i) {
         const uint8_t exp = static_cast<uint8_t>((~i >> 4) & 0x07u);
         const uint8_t mant = static_cast<uint8_t>(~i & 0x0Fu);
         const int16_t val = static_cast<int16_t>(lut[exp] + (mant << (exp + 3)));
         ulaw_table_[i] = (i & 0x80u) ? static_cast<int16_t>(-val) : val;
+        panlaw_table_[i] = (i == 0) ? 0x0FFFu
+                                    : static_cast<uint16_t>(kPanLevel - (std::bit_width(i) - 1));
     }
 
     reset();
@@ -59,7 +87,7 @@ void PgmSoundSystem::attach_sample_rom(const std::vector<uint8_t>* sample_rom) {
 void PgmSoundSystem::reset() {
     z80_ram_.fill(0);
     latches_.fill(0);
-    z80_halted_ = true; // PGM boots with Z80 halted until 68000 uploads sound driver & writes 0x5050
+    z80_halted_ = true;
     z80_nmi_pending_ = false;
     nmi_count_ = 0;
     z80_impl_->pins = z80_init(&z80_impl_->cpu);
@@ -81,6 +109,8 @@ void PgmSoundSystem::ics_reset() {
     irq_pending_ = 0;
     irq_on_ = false;
     data_latch_ = 0;
+    resample_phase_ = 0.0;
+    prev_l_ = prev_r_ = curr_l_ = curr_r_ = 0;
 }
 
 void PgmSoundSystem::m68k_latch_write(int idx, uint8_t data) {
@@ -102,9 +132,7 @@ void PgmSoundSystem::m68k_z80_reset_write(uint16_t data) {
     }
 }
 
-void PgmSoundSystem::m68k_z80_ctrl_write(uint16_t /*data*/) {
-    // Bus request semaphore (0x45D3 before access, 0x0A0A after); Z80 shares RAM synchronously here
-}
+void PgmSoundSystem::m68k_z80_ctrl_write(uint16_t /*data*/) {}
 
 uint16_t PgmSoundSystem::z80_pc() const {
     return z80_impl_->cpu.pc;
@@ -116,6 +144,77 @@ int PgmSoundSystem::active_voices() const {
         if (voices_[i].playing()) ++cnt;
     }
     return cnt;
+}
+
+bool PgmSoundSystem::IcsVoice::update_oscillator() {
+    if (!playing()) return false;
+
+    const uint32_t step = static_cast<uint32_t>(fc) << 2;
+    if (osc_conf & kOscConfInvert) {
+        acc -= step;
+        osc_left = static_cast<int32_t>(acc) - static_cast<int32_t>(start);
+    } else {
+        acc += step;
+        osc_left = static_cast<int32_t>(end) - static_cast<int32_t>(acc);
+    }
+
+    if (osc_left > 0) return false;
+
+    bool irq_triggered = false;
+    if (osc_conf & kOscConfIrq) {
+        osc_conf |= kOscConfIrqPend;
+        irq_triggered = true;
+    }
+
+    if (osc_conf & kOscConfLoop) {
+        if (osc_conf & kOscConfBidir) {
+            osc_conf ^= kOscConfInvert;
+        }
+        if (osc_conf & kOscConfInvert) {
+            acc = static_cast<uint32_t>(static_cast<int32_t>(end) + osc_left);
+            osc_left = static_cast<int32_t>(acc) - static_cast<int32_t>(start);
+        } else {
+            acc = static_cast<uint32_t>(static_cast<int32_t>(start) - osc_left);
+            osc_left = static_cast<int32_t>(end) - static_cast<int32_t>(acc);
+        }
+    } else {
+        osc_ctrl |= kOscCtrlDone;
+        acc = (osc_conf & kOscConfInvert) ? start : end;
+    }
+    return irq_triggered;
+}
+
+bool PgmSoundSystem::IcsVoice::update_volume_envelope() {
+    if ((vol_ctrl & (kVolCtrlDone | kVolCtrlStop)) != 0) {
+        return false;
+    }
+
+    if (vol_ctrl & kVolCtrlInvert) {
+        vol_acc -= vol_add;
+        vol_left = vol_acc - vol_start;
+    } else {
+        vol_acc += vol_add;
+        vol_left = vol_end - vol_acc;
+    }
+
+    if (vol_left > 0) return false;
+
+    bool irq_triggered = false;
+    if (vol_ctrl & kVolCtrlIrq) {
+        vol_ctrl |= kVolCtrlIrqPend;
+        irq_triggered = true;
+    }
+
+    if (vol_ctrl & kVolCtrlLoop) {
+        if (vol_ctrl & kVolCtrlBidir) {
+            vol_ctrl ^= kVolCtrlInvert;
+        }
+        vol_acc = (vol_ctrl & kVolCtrlInvert) ? vol_end : vol_start;
+    } else {
+        vol_ctrl |= kVolCtrlDone;
+        vol_acc = (vol_ctrl & kVolCtrlInvert) ? vol_start : vol_end;
+    }
+    return irq_triggered;
 }
 
 void PgmSoundSystem::ics_recalc_timer(int idx) {
@@ -133,8 +232,8 @@ void PgmSoundSystem::ics_recalc_irq() {
     bool irq = (irq_pending_ & irq_enabled_) != 0;
     for (int i = 0; !irq && i < 32; ++i) {
         const auto& v = voices_[i];
-        if ((v.osc_conf & 0xC0u) == 0xC0u) irq = true;
-        if ((v.vol_ctrl & 0xC0u) == 0xC0u) irq = true;
+        if ((v.osc_conf & kOscConfIrq) && (v.osc_conf & kOscConfIrqPend)) irq = true;
+        if ((v.vol_ctrl & kVolCtrlIrq) && (v.vol_ctrl & kVolCtrlIrqPend)) irq = true;
     }
     irq_on_ = irq;
 }
@@ -167,7 +266,7 @@ uint8_t PgmSoundSystem::ics_read(uint8_t offset) {
                     ret |= 0x01u;
                 }
                 for (int i = 0; i <= active_osc_ && i < 32; ++i) {
-                    if (voices_[i].osc_conf & 0x80u) {
+                    if (voices_[i].osc_conf & kOscConfIrqPend) {
                         ret |= 0x02u;
                         break;
                     }
@@ -221,21 +320,20 @@ uint16_t PgmSoundSystem::ics_reg_read() {
         case 0x0C: return static_cast<uint16_t>(v.vol_pan) << 8;
         case 0x0D: {
             const uint8_t res = v.vol_ctrl;
-            v.vol_ctrl &= 0x7Fu;
+            v.vol_ctrl &= ~kVolCtrlIrqPend;
             ics_recalc_irq();
             return static_cast<uint16_t>(res) << 8;
         }
         case 0x0E: return static_cast<uint16_t>(active_osc_) << 8;
         case 0x0F: {
-            // Oscillator interrupt source poll
             for (int i = 0; i <= active_osc_ && i < 32; ++i) {
-                if (voices_[i].osc_conf & 0x80u) {
-                    voices_[i].osc_conf &= 0x7Fu;
+                if (voices_[i].osc_conf & kOscConfIrqPend) {
+                    voices_[i].osc_conf &= ~kOscConfIrqPend;
                     ics_recalc_irq();
                     return static_cast<uint16_t>(i | 0x80u);
                 }
-                if (voices_[i].vol_ctrl & 0x80u) {
-                    voices_[i].vol_ctrl &= 0x7Fu;
+                if (voices_[i].vol_ctrl & kVolCtrlIrqPend) {
+                    voices_[i].vol_ctrl &= ~kVolCtrlIrqPend;
                     ics_recalc_irq();
                     return static_cast<uint16_t>(i | 0x40u);
                 }
@@ -244,22 +342,18 @@ uint16_t PgmSoundSystem::ics_reg_read() {
         }
         case 0x10: return static_cast<uint16_t>(v.osc_ctrl) << 8;
         case 0x11: return static_cast<uint16_t>(v.saddr) << 8;
-        case 0x40: // Timer 1 status / clear
+        case 0x40:
             irq_pending_ &= ~0x01u;
             ics_recalc_irq();
             return timers_[0].preset;
-        case 0x41: // Timer 2 status / clear
+        case 0x41:
             irq_pending_ &= ~0x02u;
             ics_recalc_irq();
             return timers_[1].preset;
-        case 0x43:
-            return static_cast<uint16_t>(irq_pending_ & 3u);
-        case 0x4A:
-            return irq_pending_;
-        case 0x4B:
-            return 0x80u;
-        case 0x4C:
-            return 0x01u; // ICS2115 revision
+        case 0x43: return static_cast<uint16_t>(irq_pending_ & 3u);
+        case 0x4A: return irq_pending_;
+        case 0x4B: return 0x80u;
+        case 0x4C: return 0x01u;
         default:
             if (reg_select_ < 0x20) return v.regs[reg_select_];
             if (reg_select_ >= 0x40 && reg_select_ < 0x80) return global_regs_[reg_select_ - 0x40];
@@ -308,15 +402,15 @@ void PgmSoundSystem::ics_reg_write(uint16_t data, uint16_t mask) {
             if (hi) v.vol_incr = static_cast<uint8_t>(data >> 8);
             break;
         case 0x07:
-            if (lo) v.vol_start = static_cast<uint32_t>(data & 0xFFu) << 18;
+            if (lo) v.vol_start = static_cast<int32_t>(data & 0xFFu) << 18;
             break;
         case 0x08:
-            if (lo) v.vol_end = static_cast<uint32_t>(data & 0xFFu) << 18;
+            if (lo) v.vol_end = static_cast<int32_t>(data & 0xFFu) << 18;
             break;
         case 0x09:
             if (hi) v.vol_regacc = static_cast<uint16_t>((v.vol_regacc & 0x00FFu) | (data & 0xFF00u));
             if (lo) v.vol_regacc = static_cast<uint16_t>((v.vol_regacc & 0xFF00u) | (data & 0x00FFu));
-            v.vol_acc = static_cast<uint32_t>(v.vol_regacc) << 10;
+            v.vol_acc = static_cast<int32_t>(v.vol_regacc) << 10;
             break;
         case 0x0A:
             if (hi) v.acc = (v.acc & 0x00FFFFFFu) | (static_cast<uint32_t>(data & 0xFF00u) << 16);
@@ -343,9 +437,9 @@ void PgmSoundSystem::ics_reg_write(uint16_t data, uint16_t mask) {
         case 0x10:
             if (hi) {
                 const uint8_t d = static_cast<uint8_t>(data >> 8);
-                v.osc_ctrl = d & 3u;
-                if ((v.osc_ctrl & 1u) != 0) {
-                    v.vol_ctrl |= 1u;
+                v.osc_ctrl = d & 0x03u;
+                if (v.osc_ctrl & kOscCtrlStop) {
+                    v.vol_ctrl |= kVolCtrlStop;
                 }
             }
             break;
@@ -390,16 +484,18 @@ void PgmSoundSystem::run_z80_cycles(int z80_cycles) {
         return;
     }
 
-    // ICS2115 runs at 4x Z80 clock (33.8688 MHz vs 8.4672 MHz)
-    ics_advance_timers(z80_cycles * 4);
-
     uint64_t pins = z80_impl_->pins;
+    int timer_sub = 0;
+
     for (int i = 0; i < z80_cycles; ++i) {
-        if (irq_on_) {
-            pins |= Z80_INT;
-        } else {
-            pins &= ~Z80_INT;
+        // Advance ICS2115 timers tightly every 16 Z80 cycles (64 ICS ticks)
+        if (++timer_sub >= 16) {
+            ics_advance_timers(timer_sub * 4);
+            timer_sub = 0;
         }
+
+        if (irq_on_) pins |= Z80_INT;
+        else         pins &= ~Z80_INT;
 
         if (z80_nmi_pending_) {
             pins |= Z80_NMI;
@@ -419,7 +515,6 @@ void PgmSoundSystem::run_z80_cycles(int z80_cycles) {
             }
         } else if (pins & Z80_IORQ) {
             if (pins & Z80_M1) {
-                // Interrupt acknowledge cycle (IM1 / IM0 vector 0xFF)
                 Z80_SET_DATA(pins, 0xFFu);
             } else {
                 const uint16_t port = Z80_GET_ADDR(pins);
@@ -450,6 +545,10 @@ void PgmSoundSystem::run_z80_cycles(int z80_cycles) {
             }
         }
     }
+
+    if (timer_sub > 0) {
+        ics_advance_timers(timer_sub * 4);
+    }
     z80_impl_->pins = pins;
 }
 
@@ -464,86 +563,86 @@ uint8_t PgmSoundSystem::ics_read_rom(const IcsVoice& v, uint32_t byte_addr) cons
 
 int32_t PgmSoundSystem::ics_get_sample(const IcsVoice& v) const {
     const uint32_t cur = v.acc >> 12;
-    const uint32_t nxt = cur + ((v.osc_conf & 0x10u) ? 2u : 1u);
+    uint32_t nxt = cur + 2u;
+    if ((v.osc_ctrl == 0) && (v.osc_conf & kOscConfLoop) && !(v.osc_conf & kOscConfBidir) &&
+        (v.osc_left < static_cast<int32_t>(v.fc << 2))) {
+        nxt = v.start >> 12;
+    }
 
     int32_t s1 = 0, s2 = 0;
-    if (v.osc_conf & 0x20u) {
-        // u-Law
+    if (v.osc_conf & kOscConfUlaw) {
         s1 = ulaw_table_[ics_read_rom(v, cur)];
-        s2 = ulaw_table_[ics_read_rom(v, nxt)];
-    } else if ((v.osc_conf & 0x10u) == 0) {
-        // Signed 8-bit PCM
+        s2 = ulaw_table_[ics_read_rom(v, cur + 1u)];
+    } else if ((v.osc_conf & kOscConf16Bit) == 0) {
         s1 = static_cast<int32_t>(static_cast<int8_t>(ics_read_rom(v, cur))) << 8;
-        s2 = static_cast<int32_t>(static_cast<int8_t>(ics_read_rom(v, nxt))) << 8;
+        s2 = static_cast<int32_t>(static_cast<int8_t>(ics_read_rom(v, cur + 1u))) << 8;
     } else {
-        // Signed 16-bit LE PCM
-        s1 = static_cast<int16_t>(ics_read_rom(v, cur) | (static_cast<uint16_t>(ics_read_rom(v, cur + 1)) << 8));
-        s2 = static_cast<int16_t>(ics_read_rom(v, nxt) | (static_cast<uint16_t>(ics_read_rom(v, nxt + 1)) << 8));
+        s1 = static_cast<int16_t>(ics_read_rom(v, cur) | (static_cast<uint16_t>(ics_read_rom(v, cur + 1u)) << 8));
+        s2 = static_cast<int16_t>(ics_read_rom(v, nxt) | (static_cast<uint16_t>(ics_read_rom(v, nxt + 1u)) << 8));
     }
 
     const int32_t fract = static_cast<int32_t>((v.acc & 0xFF8u) >> 3);
     return ((s1 << 9) + ((s2 - s1) * fract)) >> 9;
 }
 
+void PgmSoundSystem::ics_render_native_sample(int32_t& out_l, int32_t& out_r) {
+    int64_t sum_l = 0;
+    int64_t sum_r = 0;
+    bool irq_dirty = false;
+
+    for (int i = 0; i <= active_osc_ && i < 32; ++i) {
+        auto& v = voices_[i];
+        if (!v.playing()) continue;
+
+        // Exact MAME volume envelope step
+        const int shift = 10 - (1 << (3 * (v.vol_incr >> 6)));
+        v.vol_add = (shift >= 0)
+            ? static_cast<int32_t>(v.vol_incr & 0x3Fu) << shift
+            : static_cast<int32_t>(v.vol_incr & 0x3Fu) >> (-shift);
+
+        const int32_t volacc = (v.vol_acc >> 14) & 0x0FFF;
+        const int32_t vlefti  = volacc - static_cast<int32_t>(panlaw_table_[255u - v.vol_pan]);
+        const int32_t vrighti = volacc - static_cast<int32_t>(panlaw_table_[v.vol_pan]);
+        const int32_t vleft   = (vlefti > 0)  ? static_cast<int32_t>(vol_table_[std::min(4095, vlefti)])  : 0;
+        const int32_t vright  = (vrighti > 0) ? static_cast<int32_t>(vol_table_[std::min(4095, vrighti)]) : 0;
+
+        const int32_t sample = ics_get_sample(v);
+        sum_l += (static_cast<int64_t>(sample) * vleft) >> 15;
+        sum_r += (static_cast<int64_t>(sample) * vright) >> 15;
+
+        if (v.update_oscillator()) irq_dirty = true;
+        if (v.update_volume_envelope()) irq_dirty = true;
+    }
+
+    if (irq_dirty) {
+        ics_recalc_irq();
+    }
+
+    // Scale 32-voice sum cleanly (~0.25x gain -> loud, clear, zero clipping)
+    out_l = static_cast<int32_t>(std::clamp<int64_t>(sum_l >> 2, -32768, 32767));
+    out_r = static_cast<int32_t>(std::clamp<int64_t>(sum_r >> 2, -32768, 32767));
+}
+
 void PgmSoundSystem::mix_audio(int16_t* out_stereo_i16, int num_frames) {
     if (!out_stereo_i16 || num_frames <= 0) return;
 
-    // Native ICS2115 sample rate = 33868800 / ((active_osc + 1) * 32)
-    // Scale oscillator phase increment to host output rate (44100 Hz).
     const double native_rate = static_cast<double>(kIcsClockHz) / static_cast<double>((active_osc_ + 1) * 32);
-    const double rate_ratio = native_rate / static_cast<double>(kOutputRateHz);
+    const double step_ratio = native_rate / static_cast<double>(kOutputRateHz);
 
     for (int f = 0; f < num_frames; ++f) {
-        int64_t mix_l = 0;
-        int64_t mix_r = 0;
-
-        for (int i = 0; i <= active_osc_ && i < 32; ++i) {
-            auto& v = voices_[i];
-            if (!v.playing()) continue;
-
-            const int32_t raw = ics_get_sample(v);
-            const uint32_t vidx = std::min<uint32_t>(4095u, v.vol_acc >> 14);
-            const int32_t gain = vol_table_[vidx];
-            const int32_t scaled = (raw * gain) >> 14;
-
-            const int32_t pan_r = static_cast<int32_t>(v.vol_pan);
-            const int32_t pan_l = 255 - pan_r;
-            mix_l += (scaled * pan_l) >> 8;
-            mix_r += (scaled * pan_r) >> 8;
-
-            // Advance oscillator phase
-            const uint32_t step = static_cast<uint32_t>(static_cast<double>(v.fc << 2) * rate_ratio);
-            if ((v.osc_conf & 0x01u) == 0) {
-                v.acc += step;
-                if (v.acc >= v.end) {
-                    if (v.osc_conf & 0x02u) {
-                        v.acc = v.start + (v.acc - v.end);
-                    } else {
-                        v.osc_ctrl |= 1u;
-                        if (v.osc_conf & 0x40u) {
-                            v.osc_conf |= 0x80u;
-                            ics_recalc_irq();
-                        }
-                    }
-                }
-            } else {
-                if (v.acc <= v.start + step) {
-                    if (v.osc_conf & 0x02u) {
-                        v.acc = v.end;
-                    } else {
-                        v.osc_ctrl |= 1u;
-                    }
-                } else {
-                    v.acc -= step;
-                }
-            }
+        resample_phase_ += step_ratio;
+        while (resample_phase_ >= 1.0) {
+            prev_l_ = curr_l_;
+            prev_r_ = curr_r_;
+            ics_render_native_sample(curr_l_, curr_r_);
+            resample_phase_ -= 1.0;
         }
 
-        // Soft clip & boost to pleasant audible level
-        mix_l = std::clamp<int64_t>(mix_l / 2, -32768, 32767);
-        mix_r = std::clamp<int64_t>(mix_r / 2, -32768, 32767);
-        out_stereo_i16[f * 2 + 0] = static_cast<int16_t>(mix_l);
-        out_stereo_i16[f * 2 + 1] = static_cast<int16_t>(mix_r);
+        const double alpha = resample_phase_;
+        const int32_t l = static_cast<int32_t>(prev_l_ + (curr_l_ - prev_l_) * alpha);
+        const int32_t r = static_cast<int32_t>(prev_r_ + (curr_r_ - prev_r_) * alpha);
+        out_stereo_i16[f * 2 + 0] = static_cast<int16_t>(std::clamp(l, -32768, 32767));
+        out_stereo_i16[f * 2 + 1] = static_cast<int16_t>(std::clamp(r, -32768, 32767));
     }
 }
 
