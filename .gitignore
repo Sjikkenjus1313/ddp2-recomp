@@ -1,0 +1,41 @@
+# Build directories
+build/
+build-*/
+out/
+cmake-build-*/
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Compiled binaries & artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.o
+*.obj
+*.pdb
+
+# ROMs, saves, screenshots (never commit copyrighted ROM data)
+*.zip
+*.rom
+*.u1
+*.u2
+*.u5
+*.u7
+*.u8
+*.u20
+*.u21
+*.u23
+*.bin
+*.nv
+*.sav
+*.bmp
+*.png
+roms/
+screenshots/
