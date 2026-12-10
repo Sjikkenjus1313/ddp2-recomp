@@ -224,7 +224,7 @@ void PgmSoundSystem::ics_recalc_timer(int idx) {
     if (period != t.period_ics_ticks) {
         t.period_ics_ticks = period;
         t.countdown = static_cast<int64_t>(period);
-        t.enabled = (t.preset != 0 || t.scale != 0);
+        t.enabled = true;
     }
 }
 
@@ -305,40 +305,52 @@ void PgmSoundSystem::ics_write(uint8_t offset, uint8_t data) {
 uint16_t PgmSoundSystem::ics_reg_read() {
     auto& v = voices_[osc_select_ & 31u];
     switch (reg_select_) {
-        case 0x00: return static_cast<uint16_t>(v.osc_conf) << 8;
+        case 0x00: {
+            uint16_t ret = v.osc_conf;
+            if (v.osc_ctrl == 0) ret |= 0x08u;
+            else                 ret &= ~0x08u;
+            return static_cast<uint16_t>(ret << 8);
+        }
         case 0x01: return v.fc;
         case 0x02: return static_cast<uint16_t>(v.start >> 16);
-        case 0x03: return static_cast<uint16_t>(v.start & 0xFFFFu);
+        case 0x03: return static_cast<uint16_t>(v.start & 0xFF00u);
         case 0x04: return static_cast<uint16_t>(v.end >> 16);
-        case 0x05: return static_cast<uint16_t>(v.end & 0xFFFFu);
-        case 0x06: return static_cast<uint16_t>(v.vol_incr) << 8;
+        case 0x05: return static_cast<uint16_t>(v.end & 0xFF00u);
+        case 0x06: return v.vol_incr;
         case 0x07: return static_cast<uint16_t>(v.vol_start >> 18);
         case 0x08: return static_cast<uint16_t>(v.vol_end >> 18);
         case 0x09: return static_cast<uint16_t>(v.vol_acc >> 10);
         case 0x0A: return static_cast<uint16_t>(v.acc >> 16);
-        case 0x0B: return static_cast<uint16_t>(v.acc & 0xFFFFu);
+        case 0x0B: return static_cast<uint16_t>(v.acc & 0xFFF8u);
         case 0x0C: return static_cast<uint16_t>(v.vol_pan) << 8;
         case 0x0D: {
-            const uint8_t res = v.vol_ctrl;
-            v.vol_ctrl &= ~kVolCtrlIrqPend;
-            ics_recalc_irq();
-            return static_cast<uint16_t>(res) << 8;
+            // PGM Z80 sound drivers poll `while(!(read(0x0D) & 1))` on the high byte (port 0x8003).
+            uint16_t ret = 0x01u;
+            if (v.vol_ctrl & kVolCtrlIrq) {
+                ret |= 0x80u;
+            }
+            return static_cast<uint16_t>(ret << 8);
         }
-        case 0x0E: return static_cast<uint16_t>(active_osc_) << 8;
+        case 0x0E: return active_osc_;
         case 0x0F: {
+            uint16_t ret = 0xFFu;
             for (int i = 0; i <= active_osc_ && i < 32; ++i) {
-                if (voices_[i].osc_conf & kOscConfIrqPend) {
-                    voices_[i].osc_conf &= ~kOscConfIrqPend;
+                auto& vi = voices_[i];
+                if ((vi.osc_conf & kOscConfIrqPend) || (vi.vol_ctrl & kVolCtrlIrqPend)) {
+                    ret = static_cast<uint16_t>(i | 0xE0u);
+                    if (vi.osc_conf & kOscConfIrqPend) {
+                        vi.osc_conf &= ~kOscConfIrqPend;
+                        ret &= ~0x80u;
+                    }
+                    if (vi.vol_ctrl & kVolCtrlIrqPend) {
+                        vi.vol_ctrl &= ~kVolCtrlIrqPend;
+                        ret &= ~0x40u;
+                    }
                     ics_recalc_irq();
-                    return static_cast<uint16_t>(i | 0x80u);
-                }
-                if (voices_[i].vol_ctrl & kVolCtrlIrqPend) {
-                    voices_[i].vol_ctrl &= ~kVolCtrlIrqPend;
-                    ics_recalc_irq();
-                    return static_cast<uint16_t>(i | 0x40u);
+                    break;
                 }
             }
-            return 0xFFu;
+            return static_cast<uint16_t>(ret << 8);
         }
         case 0x10: return static_cast<uint16_t>(v.osc_ctrl) << 8;
         case 0x11: return static_cast<uint16_t>(v.saddr) << 8;
@@ -497,11 +509,11 @@ void PgmSoundSystem::run_z80_cycles(int z80_cycles) {
         if (irq_on_) pins |= Z80_INT;
         else         pins &= ~Z80_INT;
 
-        if (z80_nmi_pending_) {
+        if (pins & Z80_NMI) {
+            pins &= ~Z80_NMI;
+        } else if (z80_nmi_pending_) {
             pins |= Z80_NMI;
             z80_nmi_pending_ = false;
-        } else {
-            pins &= ~Z80_NMI;
         }
 
         pins = z80_tick(&z80_impl_->cpu, pins);

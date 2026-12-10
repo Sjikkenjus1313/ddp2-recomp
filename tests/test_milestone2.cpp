@@ -210,6 +210,36 @@ void test_z80_and_ics2115() {
     snd.ics_write(1, 0x4A); snd.ics_write(2, 0x01); // Enable Timer 1 IRQ
     snd.run_z80_cycles(64); // 256 ICS ticks -> Timer 1 fires
     CHECK((snd.ics_read(0) & 0x81u) == 0x81u, "ICS2115 status should report Timer 1 IRQ pending");
+
+    // Verify ICS2115 reg 0x0D high byte always returns bit 0 = 1 (required by PGM Z80 sound driver polling loop)
+    snd.ics_write(1, 0x0D);
+    CHECK((snd.ics_read(3) & 0x01u) == 0x01u, "ICS2115 reg 0x0D high byte bit 0 must be set");
+    // Verify ICS2115 reg 0x0F high byte returns 0xFF when no voice IRQ is pending
+    snd.ics_write(1, 0x0F);
+    CHECK(snd.ics_read(3) == 0xFFu, "ICS2115 reg 0x0F high byte must return 0xFF when idle");
+
+    // Verify back-to-back 68K -> Z80 NMI delivery (soundlatch[0] write -> NMI @ 0x0066 -> read 0x8200 -> echo to 0x8100)
+    //   0x0000: LD SP, 0xF000 (31 00 F0)
+    //   0x0003: JR -2         (18 FE)
+    //   0x0066: LD BC, 0x8200 (01 00 82)
+    //   0x0069: IN A, (C)     (ED 78)
+    //   0x006B: INC A         (3C)
+    //   0x006C: LD BC, 0x8100 (01 00 81)
+    //   0x006F: OUT (C), A    (ED 79)
+    //   0x0071: RETN          (ED 45)
+    ddp2::hw::PgmSoundSystem nmi_snd;
+    const uint8_t main_prog[] = { 0x31, 0x00, 0xF0, 0x18, 0xFE };
+    const uint8_t nmi_isr[]   = { 0x01, 0x00, 0x82, 0xED, 0x78, 0x3C, 0x01, 0x00, 0x81, 0xED, 0x79, 0xED, 0x45 };
+    for (size_t i = 0; i < sizeof(main_prog); ++i) nmi_snd.m68k_ram_write8(static_cast<uint16_t>(i), main_prog[i]);
+    for (size_t i = 0; i < sizeof(nmi_isr); ++i)   nmi_snd.m68k_ram_write8(static_cast<uint16_t>(0x0066u + i), nmi_isr[i]);
+    nmi_snd.m68k_z80_reset_write(0x5050u);
+    nmi_snd.run_z80_cycles(64);
+    nmi_snd.m68k_latch_write(0, 0x41u);
+    nmi_snd.run_z80_cycles(256);
+    CHECK(nmi_snd.m68k_latch_read(2) == 0x42u, "First Z80 NMI should read latch 0 and echo latch 0 + 1");
+    nmi_snd.m68k_latch_write(0, 0x7Eu);
+    nmi_snd.run_z80_cycles(256);
+    CHECK(nmi_snd.m68k_latch_read(2) == 0x7Fu, "Second consecutive Z80 NMI should re-trigger cleanly");
 }
 
 void test_pgm_machine_68k_boot() {

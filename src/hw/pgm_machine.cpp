@@ -213,13 +213,14 @@ uint8_t PgmMachine::bus_read8(uint32_t addr) {
     }
 
     // 0xC00000..0xC0000F : Sound latches & V3021 RTC (odd byte lanes)
-    if (a == 0xC00003u) return sound_.m68k_latch_read(0);
-    if (a == 0xC00005u) return sound_.m68k_latch_read(1);
+    if (a == 0xC00003u) { sound_.run_z80_cycles(64); return sound_.m68k_latch_read(0); }
+    if (a == 0xC00005u) { sound_.run_z80_cycles(64); return sound_.m68k_latch_read(1); }
     if (a == 0xC00007u) return rtc_.read();
-    if (a == 0xC0000Du) return sound_.m68k_latch_read(2);
+    if (a == 0xC0000Du) { sound_.run_z80_cycles(64); return sound_.m68k_latch_read(2); }
 
     // 0xC10000..0xC1FFFF : 64 KB Z80 RAM
     if (a >= 0xC10000u && a < 0xC20000u) {
+        sound_.run_z80_cycles(16);
         return sound_.m68k_ram_read8(static_cast<uint16_t>(a - 0xC10000u));
     }
 
@@ -270,10 +271,10 @@ uint16_t PgmMachine::bus_read16(uint32_t addr) {
     }
 
     // 0xC00000..0xC0000F : Sound latches & RTC
-    if (a == 0xC00002u) return sound_.m68k_latch_read(0);
-    if (a == 0xC00004u) return sound_.m68k_latch_read(1);
+    if (a == 0xC00002u) { sound_.run_z80_cycles(64); return sound_.m68k_latch_read(0); }
+    if (a == 0xC00004u) { sound_.run_z80_cycles(64); return sound_.m68k_latch_read(1); }
     if (a == 0xC00006u) return rtc_.read();
-    if (a == 0xC0000Cu) return sound_.m68k_latch_read(2);
+    if (a == 0xC0000Cu) { sound_.run_z80_cycles(64); return sound_.m68k_latch_read(2); }
 
     // 0xC08000..0xC08007 : Input Ports
     if (a == 0xC08000u) return read_port_p1p2();
@@ -283,6 +284,7 @@ uint16_t PgmMachine::bus_read16(uint32_t addr) {
 
     // 0xC10000..0xC1FFFF : 64 KB Z80 RAM
     if (a >= 0xC10000u && a < 0xC20000u) {
+        sound_.run_z80_cycles(16);
         const uint16_t off = static_cast<uint16_t>(a - 0xC10000u);
         return (static_cast<uint16_t>(sound_.m68k_ram_read8(off)) << 8)
              |  sound_.m68k_ram_read8(static_cast<uint16_t>(off + 1));
@@ -314,10 +316,10 @@ void PgmMachine::bus_write8(uint32_t addr, uint8_t val) {
     }
 
     // 0xC00000..0xC0000F : Sound latches & RTC
-    if (a == 0xC00003u) { sound_.m68k_latch_write(0, val); return; }
-    if (a == 0xC00005u) { sound_.m68k_latch_write(1, val); return; }
+    if (a == 0xC00003u) { sound_.m68k_latch_write(0, val); sound_.run_z80_cycles(256); return; }
+    if (a == 0xC00005u) { sound_.m68k_latch_write(1, val); sound_.run_z80_cycles(64);  return; }
     if (a == 0xC00007u) { rtc_.write(val); return; }
-    if (a == 0xC0000Du) { sound_.m68k_latch_write(2, val); return; }
+    if (a == 0xC0000Du) { sound_.m68k_latch_write(2, val); sound_.run_z80_cycles(64);  return; }
 
     // 0xC10000..0xC1FFFF : Z80 RAM
     if (a >= 0xC10000u && a < 0xC20000u) {
@@ -387,12 +389,12 @@ void PgmMachine::bus_write16(uint32_t addr, uint16_t val) {
     }
 
     // 0xC00000..0xC0000F : Sound latches, RTC, Z80 reset/ctrl
-    if (a == 0xC00002u) { sound_.m68k_latch_write(0, static_cast<uint8_t>(val & 0xFFu)); return; }
-    if (a == 0xC00004u) { sound_.m68k_latch_write(1, static_cast<uint8_t>(val & 0xFFu)); return; }
+    if (a == 0xC00002u) { sound_.m68k_latch_write(0, static_cast<uint8_t>(val & 0xFFu)); sound_.run_z80_cycles(256); return; }
+    if (a == 0xC00004u) { sound_.m68k_latch_write(1, static_cast<uint8_t>(val & 0xFFu)); sound_.run_z80_cycles(64);  return; }
     if (a == 0xC00006u) { rtc_.write(static_cast<uint8_t>(val & 0xFFu)); return; }
     if (a == 0xC00008u) { sound_.m68k_z80_reset_write(val); return; }
     if (a == 0xC0000Au) { sound_.m68k_z80_ctrl_write(val); return; }
-    if (a == 0xC0000Cu) { sound_.m68k_latch_write(2, static_cast<uint8_t>(val & 0xFFu)); return; }
+    if (a == 0xC0000Cu) { sound_.m68k_latch_write(2, static_cast<uint8_t>(val & 0xFFu)); sound_.run_z80_cycles(64);  return; }
 
     // 0xC08006 : Coin counter (ignored)
     if (a == 0xC08006u) return;
@@ -452,17 +454,15 @@ void PgmMachine::run_frame() {
     g_active_machine = this;
 
     // 20 MHz 68000 + 20 MHz ARM7 + 8.4672 MHz Z80 over 264 scanlines @ 59.185606 Hz
-    // Cycles per scanline:
-    //   68000 / ARM7: 20,000,000 / (59.185606 * 264) ~= 1280 cycles/line
-    //   Z80         :  8,467,200 / (59.185606 * 264) ~=  542 cycles/line
+    // Interleave all 3 CPUs in tight sub-line slices (4 slices/line) so 68K <-> ARM7
+    // and 68K <-> Z80 handshakes complete with hardware-like latency.
     constexpr int kM68kCyclesPerLine = 1280;
     constexpr int kArm7CyclesPerLine = 1280;
-    constexpr int kZ80CyclesPerLine  = 542;
-    // Interleave 68K & ARM7 in tight sub-line slices (4 slices/line = 320 cycles)
-    // so 68K <-> ARM7 FIQ latch polling completes with low latency!
-    constexpr int kSlicesPerLine = 4;
-    constexpr int kM68kSlice = kM68kCyclesPerLine / kSlicesPerLine;
-    constexpr int kArm7Slice = kArm7CyclesPerLine / kSlicesPerLine;
+    constexpr int kZ80CyclesPerLine  = 544;
+    constexpr int kSlicesPerLine     = 4;
+    constexpr int kM68kSlice         = kM68kCyclesPerLine / kSlicesPerLine;
+    constexpr int kArm7Slice         = kArm7CyclesPerLine / kSlicesPerLine;
+    constexpr int kZ80Slice          = kZ80CyclesPerLine  / kSlicesPerLine;
 
     for (int line = 0; line < kScanlinesPerFrame; ++line) {
         video_.set_vpos(static_cast<uint16_t>(line));
@@ -483,9 +483,8 @@ void PgmMachine::run_frame() {
         for (int s = 0; s < kSlicesPerLine; ++s) {
             m68k_execute(kM68kSlice);
             prot_.run_cycles(kArm7Slice);
+            sound_.run_z80_cycles(kZ80Slice);
         }
-
-        sound_.run_z80_cycles(kZ80CyclesPerLine);
     }
 
     video_.render_frame();
