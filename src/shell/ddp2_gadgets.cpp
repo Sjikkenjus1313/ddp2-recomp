@@ -42,12 +42,33 @@ uint32_t ram_be32(const std::array<uint8_t, 0x20000>& ram, uint32_t off) {
          |  static_cast<uint32_t>(ram[(a + 3u) & 0x1FFFFu]);
 }
 
+int32_t ram_s32(const std::array<uint8_t, 0x20000>& ram, uint32_t off) {
+    return static_cast<int32_t>(ram_be32(ram, off));
+}
+
+bool is_valid_bcd32(uint32_t v) {
+    for (int shift = 28; shift >= 0; shift -= 4) {
+        if (((v >> shift) & 0xFu) > 9u) return false;
+    }
+    return true;
+}
+
 uint64_t decode_bcd32(uint32_t v) {
     uint64_t out = 0;
     for (int shift = 28; shift >= 0; shift -= 4) {
         const uint32_t d = (v >> shift) & 0xFu;
         if (d > 9u) return static_cast<uint64_t>(v); // Fallback if not valid BCD
         out = out * 10u + d;
+    }
+    return out;
+}
+
+int decode_bcd16(uint16_t v) {
+    int out = 0;
+    for (int shift = 12; shift >= 0; shift -= 4) {
+        const uint32_t d = (static_cast<uint32_t>(v) >> shift) & 0xFu;
+        if (d > 9u) return static_cast<int>(v); // Fallback to binary if any hex nibble > 9
+        out = out * 10 + static_cast<int>(d);
     }
     return out;
 }
@@ -152,8 +173,39 @@ bool extract_state_mainram(const std::filesystem::path& path, std::array<uint8_t
     return f.gcount() == static_cast<std::streamsize>(out_ram.size());
 }
 
-Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion ver) {
+Ddp2RamMap default_ddp2_ram_map(GameVersion /*ver*/) {
+    // Verified directly from live DoDonPachi II: Bee Storm (IGS PGM, v102) 68000 Main RAM
+    // snapshots and cross-checked 1:1 against IGS023 TX VRAM HUD tiles.
+    // Applied as the built-in default across v102/v101/v100 (overridable via ddp2_rammap.ini).
     Ddp2RamMap map{};
+    map.calibrated            = true;
+    map.player_active_off     = 0x12602u; // 0x812602 (u16 BE != 0 while P1 is in gameplay)
+    map.score_off             = 0x15A38u; // 0x815A38 (u32 BE BCD: 8-digit P1 score)
+    map.score_bcd             = true;
+    map.stage_start_score_off = 0x15A7Eu; // 0x815A7E (u32 BE BCD: native score snapshot at stage start)
+    map.hiscore_off           = 0u;       // Tracked persistently in <set>_records.ini
+    map.stage_off             = 0x15A71u; // 0x815A70 low byte (1..7, already 1-based)
+    map.stage_base            = 0;
+    map.power_off             = 0x1260Bu; // 0x81260A low byte (0..3 -> Shot Power Lv 1..4)
+    map.lives_off             = 0x15A72u; // 0x815A72 (u8 reserve ships shown on HUD)
+    map.bombs_off             = 0x1260Fu; // 0x81260E low byte (0..5 bomb stock)
+    map.energy_off            = 0x15A20u; // 0x815A20 (u32 BE fixed-point 0..0x10000 gauge)
+    map.energy_32bit          = true;
+    map.energy_max            = 0x10000u;
+    map.chain_off             = 0x15A4Cu; // 0x815A4C (u16 BE BCD hit chain)
+    map.chain_bcd             = true;
+    map.boss_active_off       = 0x15A68u; // 0x815A68 (u16 BE != 0 during Stage Boss)
+    map.boss_ptr_table_off    = 0x16496u; // 0x816496 (12x u32 BE pointers to boss core & parts)
+    map.entity_table_off      = 0x0EFE2u; // 0x80EFE2 (enemy/boss entity pool, stride 0x192)
+    map.entity_stride         = 0x192u;
+    map.entity_count          = 16u;
+    map.entity_hp_field       = 0xC6u;    // Entity +0xC6: signed 32-bit BE HP
+    map.midboss_hp_threshold  = 8000;
+    return map;
+}
+
+Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion ver) {
+    Ddp2RamMap map = default_ddp2_ram_map(ver);
     const char* ver_sec = (ver == GameVersion::V102) ? "[v102]"
                         : (ver == GameVersion::V101) ? "[v101]" : "[v100]";
 
@@ -175,19 +227,26 @@ Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion v
         const std::string k = trim_str(line.substr(0, eq));
         const std::string v = trim_str(line.substr(eq + 1));
 
-        if (k == "score")            { map.score_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "score_bcd")   { map.score_bcd = (v == "1" || v == "true"); }
-        else if (k == "hiscore")     { map.hiscore_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "stage")       { map.stage_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "stage_base")  { map.stage_base = std::atoi(v.c_str()); }
-        else if (k == "power")       { map.power_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "lives")       { map.lives_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "bombs")       { map.bombs_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "energy")      { map.energy_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "energy_max")  { map.energy_max = std::max(1u, static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0))); }
-        else if (k == "chain")       { map.chain_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "boss_hp")     { map.boss_hp_off = parse_hex_or_dec(v); map.calibrated = true; }
-        else if (k == "boss_max_hp") { map.boss_max_hp_off = parse_hex_or_dec(v); }
+        if (k == "player_active")         { map.player_active_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "score")            { map.score_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "score_bcd")        { map.score_bcd = (v == "1" || v == "true"); }
+        else if (k == "stage_start_score"){ map.stage_start_score_off = parse_hex_or_dec(v); }
+        else if (k == "hiscore")          { map.hiscore_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "stage")            { map.stage_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "stage_base")       { map.stage_base = std::atoi(v.c_str()); }
+        else if (k == "power")            { map.power_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "lives")            { map.lives_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "bombs")            { map.bombs_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "energy")           { map.energy_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "energy_32bit")     { map.energy_32bit = (v == "1" || v == "true"); }
+        else if (k == "energy_max")       { map.energy_max = std::max(1u, static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0))); }
+        else if (k == "chain")            { map.chain_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "chain_bcd")        { map.chain_bcd = (v == "1" || v == "true"); }
+        else if (k == "boss_hp")          { map.boss_hp_off = parse_hex_or_dec(v); map.calibrated = true; }
+        else if (k == "boss_max_hp")      { map.boss_max_hp_off = parse_hex_or_dec(v); }
+        else if (k == "boss_active")      { map.boss_active_off = parse_hex_or_dec(v); }
+        else if (k == "boss_ptr_table")   { map.boss_ptr_table_off = parse_hex_or_dec(v); }
+        else if (k == "entity_table")     { map.entity_table_off = parse_hex_or_dec(v); }
     }
     return map;
 }
@@ -232,6 +291,7 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     rec_ = Ddp2StageRecords{};
     tel_ = Ddp2LiveTelemetry{};
     observed_boss_peak_hp_ = 0;
+    prev_boss_is_stage_ = false;
     records_dirty_ = false;
     if (!records_path_.empty()) {
         load_stage_records(records_path_, rec_);
@@ -241,23 +301,52 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
 }
 
 void Ddp2TelemetryTracker::update(const hw::PgmMachine& machine, double fps, bool is_native) {
+    update_from_ram(machine.main_ram(),
+                    machine.video().last_sprite_count(),
+                    machine.sound().active_voices(),
+                    fps, is_native, machine.native_ratio_percent());
+}
+
+void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& ram,
+                                           int sprite_count, int active_voices,
+                                           double fps, bool is_native, double native_ratio) {
     tel_.fps = fps;
     tel_.is_native = is_native;
-    tel_.native_ratio = machine.native_ratio_percent();
-    tel_.sprite_count = machine.video().last_sprite_count();
-    tel_.active_voices = machine.sound().active_voices();
+    tel_.native_ratio = native_ratio;
+    tel_.sprite_count = sprite_count;
+    tel_.active_voices = active_voices;
     tel_.ram_calibrated = map_.calibrated;
 
     if (!map_.calibrated) {
+        tel_.in_game = false;
         tel_.hiscore = rec_.all_time_high_score;
         return;
     }
 
-    const auto& ram = machine.main_ram();
+    // Check whether P1 is in active gameplay (prevents stale/zeroed values during title/attract)
+    bool in_game = true;
+    if (map_.player_active_off) {
+        in_game = (ram_be16(ram, map_.player_active_off) != 0u);
+    }
+    tel_.in_game = in_game;
+
+    if (!in_game) {
+        tel_.boss_active = false;
+        tel_.boss_is_stage_boss = false;
+        tel_.boss_parts_alive = 0;
+        tel_.boss_hp = 0;
+        tel_.boss_max_hp = 0;
+        tel_.boss_hp_pct = 0;
+        observed_boss_peak_hp_ = 0;
+        tel_.hiscore = rec_.all_time_high_score;
+        return;
+    }
 
     if (map_.score_off) {
         const uint32_t raw = ram_be32(ram, map_.score_off);
-        tel_.score = map_.score_bcd ? decode_bcd32(raw) : static_cast<uint64_t>(raw);
+        if (!map_.score_bcd || is_valid_bcd32(raw)) {
+            tel_.score = map_.score_bcd ? decode_bcd32(raw) : static_cast<uint64_t>(raw);
+        }
     }
     if (map_.hiscore_off) {
         const uint32_t raw = ram_be32(ram, map_.hiscore_off);
@@ -286,50 +375,147 @@ void Ddp2TelemetryTracker::update(const hw::PgmMachine& machine, double fps, boo
         tel_.bombs = std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
     }
     if (map_.energy_off) {
-        const uint32_t e = ram_be16(ram, map_.energy_off);
-        tel_.energy_pct = std::clamp(static_cast<int>((e * 100u) / std::max(1u, map_.energy_max)), 0, 100);
+        const uint32_t e = map_.energy_32bit ? ram_be32(ram, map_.energy_off)
+                                             : static_cast<uint32_t>(ram_be16(ram, map_.energy_off));
+        const uint64_t pct = (static_cast<uint64_t>(e) * 100ull) / std::max<uint64_t>(1ull, map_.energy_max);
+        tel_.energy_pct = std::clamp(static_cast<int>(pct), 0, 100);
     }
     if (map_.chain_off) {
-        tel_.chain_hits = static_cast<int>(ram_be16(ram, map_.chain_off));
+        const uint16_t raw_c = ram_be16(ram, map_.chain_off);
+        tel_.chain_hits = map_.chain_bcd ? decode_bcd16(raw_c) : static_cast<int>(raw_c);
     }
+
+    // ---- Boss / Midboss HP Tracking ----
+    bool boss_found = false;
+    bool is_stage_boss = false;
+    int  boss_hp = 0;
+    int  boss_parts = 0;
 
     if (map_.boss_hp_off) {
+        // Direct 16-bit override from ddp2_rammap.ini
         const int hp = static_cast<int>(ram_be16(ram, map_.boss_hp_off));
         if (hp > 0 && hp < 60000) {
-            tel_.boss_active = true;
-            tel_.boss_hp = hp;
-            if (map_.boss_max_hp_off) {
-                tel_.boss_max_hp = std::max(hp, static_cast<int>(ram_be16(ram, map_.boss_max_hp_off)));
-            } else {
-                observed_boss_peak_hp_ = std::max(observed_boss_peak_hp_, hp);
-                tel_.boss_max_hp = std::max(1, observed_boss_peak_hp_);
+            boss_found = true;
+            is_stage_boss = true;
+            boss_hp = hp;
+        }
+    } else {
+        const bool stage_boss_flag = (map_.boss_active_off != 0u) && (ram_be16(ram, map_.boss_active_off) != 0u);
+        if (stage_boss_flag && map_.boss_ptr_table_off != 0u) {
+            is_stage_boss = true;
+            int core_hp = 0;
+            int parts_hp_sum = 0;
+
+            for (uint32_t i = 0; i < 12u; ++i) {
+                const uint32_t ptr = ram_be32(ram, map_.boss_ptr_table_off + i * 4u);
+                if (ptr < 0x800000u || ptr + map_.entity_hp_field + 4u > 0x820000u) continue;
+                const uint32_t ent_off = ptr - 0x800000u;
+                const uint16_t flags = ram_be16(ram, ent_off);
+                if (flags == 0u) continue;
+                const int32_t hp = ram_s32(ram, ent_off + map_.entity_hp_field);
+                if (hp <= 0 || hp > 10000000) continue;
+
+                if (i == 0u) {
+                    core_hp = hp;
+                } else {
+                    ++boss_parts;
+                    parts_hp_sum += hp;
+                }
             }
-            tel_.boss_hp_pct = std::clamp((hp * 100) / std::max(1, tel_.boss_max_hp), 0, 100);
-        } else {
-            tel_.boss_active = false;
-            tel_.boss_hp = 0;
-            tel_.boss_max_hp = 0;
-            tel_.boss_hp_pct = 0;
-            observed_boss_peak_hp_ = 0;
+
+            if (core_hp > 0) {
+                boss_found = true;
+                boss_hp = core_hp;
+            } else if (parts_hp_sum > 0) {
+                boss_found = true;
+                boss_hp = parts_hp_sum;
+            }
+        }
+
+        // Fallback: if stage_boss_flag is set OR scanning for a Midboss in the entity pool
+        if (!boss_found && map_.entity_table_off != 0u && map_.entity_stride >= 0xD0u) {
+            int32_t best_hp = 0;
+            const int32_t min_hp = stage_boss_flag ? 1 : map_.midboss_hp_threshold;
+            for (uint32_t i = 0; i < map_.entity_count; ++i) {
+                const uint32_t ent_off = map_.entity_table_off + i * map_.entity_stride;
+                if (ent_off + map_.entity_hp_field + 4u > 0x20000u) break;
+                const uint16_t flags = ram_be16(ram, ent_off);
+                if (flags == 0u) continue;
+                const int32_t hp = ram_s32(ram, ent_off + map_.entity_hp_field);
+                if (hp >= min_hp && hp < 10000000 && hp > best_hp) {
+                    best_hp = hp;
+                }
+            }
+            if (best_hp > 0) {
+                boss_found = true;
+                is_stage_boss = stage_boss_flag;
+                boss_hp = best_hp;
+            }
         }
     }
 
-    // Track per-stage score delta & Personal Bests
-    if (tel_.score < rec_.prev_total_score) {
-        // New run started or savestate rewound
-        rec_.active_stage = tel_.stage;
-        rec_.stage_start_score = tel_.score;
-        rec_.current_stage_score = 0;
-    } else if (tel_.stage != rec_.active_stage) {
-        // Stage transition! Commit previous stage PB if beaten
-        const size_t prev_idx = static_cast<size_t>(std::clamp(rec_.active_stage, 1, 7) - 1);
-        if (rec_.current_stage_score > rec_.stage_best_score[prev_idx]) {
-            rec_.stage_best_score[prev_idx] = rec_.current_stage_score;
-            records_dirty_ = true;
+    if (boss_found) {
+        if (!tel_.boss_active || is_stage_boss != prev_boss_is_stage_) {
+            observed_boss_peak_hp_ = boss_hp;
+        } else if (boss_hp > observed_boss_peak_hp_) {
+            // New boss phase / form transition or savestate load with higher HP
+            observed_boss_peak_hp_ = boss_hp;
         }
-        rec_.active_stage = tel_.stage;
-        rec_.stage_start_score = tel_.score;
-        rec_.current_stage_score = 0;
+        prev_boss_is_stage_ = is_stage_boss;
+        tel_.boss_active = true;
+        tel_.boss_is_stage_boss = is_stage_boss;
+        tel_.boss_parts_alive = boss_parts;
+        tel_.boss_hp = boss_hp;
+        if (map_.boss_max_hp_off) {
+            tel_.boss_max_hp = std::max(boss_hp, static_cast<int>(ram_be16(ram, map_.boss_max_hp_off)));
+        } else {
+            tel_.boss_max_hp = std::max(1, observed_boss_peak_hp_);
+        }
+        tel_.boss_hp_pct = std::clamp(
+            static_cast<int>((static_cast<int64_t>(boss_hp) * 100 + tel_.boss_max_hp - 1) / tel_.boss_max_hp),
+            1, 100);
+    } else {
+        tel_.boss_active = false;
+        tel_.boss_is_stage_boss = false;
+        tel_.boss_parts_alive = 0;
+        tel_.boss_hp = 0;
+        tel_.boss_max_hp = 0;
+        tel_.boss_hp_pct = 0;
+        observed_boss_peak_hp_ = 0;
+        prev_boss_is_stage_ = false;
+    }
+
+    // ---- Track per-stage score delta & Personal Bests ----
+    bool used_native_stage_start = false;
+    if (map_.stage_start_score_off) {
+        const uint32_t raw_ss = ram_be32(ram, map_.stage_start_score_off);
+        if (!map_.score_bcd || is_valid_bcd32(raw_ss)) {
+            const uint64_t ss = map_.score_bcd ? decode_bcd32(raw_ss) : static_cast<uint64_t>(raw_ss);
+            if (ss <= tel_.score) {
+                rec_.active_stage = tel_.stage;
+                rec_.stage_start_score = ss;
+                used_native_stage_start = true;
+            }
+        }
+    }
+
+    if (!used_native_stage_start) {
+        if (tel_.score < rec_.prev_total_score) {
+            // New run started or savestate rewound
+            rec_.active_stage = tel_.stage;
+            rec_.stage_start_score = tel_.score;
+            rec_.current_stage_score = 0;
+        } else if (tel_.stage != rec_.active_stage) {
+            // Stage transition! Commit previous stage PB if beaten
+            const size_t prev_idx = static_cast<size_t>(std::clamp(rec_.active_stage, 1, 7) - 1);
+            if (rec_.current_stage_score > rec_.stage_best_score[prev_idx]) {
+                rec_.stage_best_score[prev_idx] = rec_.current_stage_score;
+                records_dirty_ = true;
+            }
+            rec_.active_stage = tel_.stage;
+            rec_.stage_start_score = tel_.score;
+            rec_.current_stage_score = 0;
+        }
     }
 
     rec_.prev_total_score = tel_.score;

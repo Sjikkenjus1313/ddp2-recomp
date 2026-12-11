@@ -339,6 +339,118 @@ void test_m2_gadgets_and_stage_records() {
     std::filesystem::remove(rec_path, ec);
 }
 
+void test_calibrated_ddp2_v102_telemetry() {
+    auto ram_set16 = [](std::array<uint8_t, 0x20000>& r, uint32_t off, uint16_t v) {
+        r[off] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        r[off + 1u] = static_cast<uint8_t>(v & 0xFFu);
+    };
+    auto ram_set32 = [](std::array<uint8_t, 0x20000>& r, uint32_t off, uint32_t v) {
+        r[off]      = static_cast<uint8_t>((v >> 24) & 0xFFu);
+        r[off + 1u] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        r[off + 2u] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        r[off + 3u] = static_cast<uint8_t>(v & 0xFFu);
+    };
+
+    const ddp2::Ddp2RamMap map = ddp2::default_ddp2_ram_map(ddp2::GameVersion::V102);
+    CHECK(map.calibrated);
+    CHECK(map.score_off == 0x15A38u);
+    CHECK(map.score_bcd);
+    CHECK(map.power_off == 0x1260Bu);
+    CHECK(map.boss_active_off == 0x15A68u);
+
+    ddp2::Ddp2TelemetryTracker tracker;
+    tracker.init(map, {});
+
+    std::array<uint8_t, 0x20000> ram{};
+    // 1. Title screen / attract standby (player_active == 0)
+    tracker.update_from_ram(ram, 10, 4, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().ram_calibrated);
+    CHECK(!tracker.telemetry().in_game);
+    CHECK(!tracker.telemetry().boss_active);
+
+    // 2. Active gameplay in Stage 2: Score 6,228,590 BCD, Stage Start 5,456,500 BCD, Power LV3 (raw=2),
+    //    Lives=2, Bombs=5, Energy=100% (0x10000), Chain=146 BCD (0x0146), normal enemy HP=1250
+    ram_set16(ram, 0x12602u, 1u);
+    ram_set32(ram, 0x15A38u, 0x06228590u);
+    ram_set32(ram, 0x15A7Eu, 0x05456500u);
+    ram[0x15A71u] = 2u; // Stage 2
+    ram[0x1260Bu] = 2u; // Power raw=2 -> LV 3/4 (+1 to MAX)
+    ram[0x15A72u] = 2u; // 2 reserve lives
+    ram[0x1260Fu] = 5u; // 5 bombs
+    ram_set32(ram, 0x15A20u, 0x00010000u); // 100% energy
+    ram_set16(ram, 0x15A4Cu, 0x0146u);     // 146 HIT
+    // Normal active enemy (1250 HP) + stale inactive entity (10316 HP, flags=0) must NOT trigger boss meter
+    ram_set16(ram, 0x0EFE2u, 0x0004u);
+    ram_set32(ram, 0x0EFE2u + 0xC6u, 1250u);
+    ram_set16(ram, 0x0EFE2u + 0x192u, 0x0000u);
+    ram_set32(ram, 0x0EFE2u + 0x192u + 0xC6u, 10316u);
+
+    tracker.update_from_ram(ram, 80, 12, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().in_game);
+    CHECK(tracker.telemetry().score == 6228590u);
+    CHECK(tracker.records().current_stage_score == 6228590u - 5456500u);
+    CHECK(tracker.telemetry().stage == 2);
+    CHECK(tracker.telemetry().power_level == 3);
+    CHECK(tracker.telemetry().power_to_max == 1);
+    CHECK(tracker.telemetry().lives == 2);
+    CHECK(tracker.telemetry().bombs == 5);
+    CHECK(tracker.telemetry().energy_pct == 100);
+    CHECK(tracker.telemetry().chain_hits == 146);
+    CHECK(!tracker.telemetry().boss_active);
+
+    // 3. Midboss spawns (0x815A68 == 0, Ent[1] active with 25,000 HP)
+    ram_set16(ram, 0x0EFE2u + 0x192u, 0x0004u);
+    ram_set32(ram, 0x0EFE2u + 0x192u + 0xC6u, 25000u);
+    tracker.update_from_ram(ram, 90, 14, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().boss_active);
+    CHECK(!tracker.telemetry().boss_is_stage_boss);
+    CHECK(tracker.telemetry().boss_hp == 25000);
+    CHECK(tracker.telemetry().boss_hp_pct == 100);
+    // Damage midboss to 50%
+    ram_set32(ram, 0x0EFE2u + 0x192u + 0xC6u, 12500u);
+    tracker.update_from_ram(ram, 90, 14, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().boss_hp_pct == 50);
+    // Midboss defeated
+    ram_set16(ram, 0x0EFE2u + 0x192u, 0x0000u);
+    tracker.update_from_ram(ram, 90, 14, 59.2, true, 100.0);
+    CHECK(!tracker.telemetry().boss_active);
+
+    // 4. Stage 2 Boss spawns: 0x815A68 = 1, Ent[0] core 150,000 HP + 2 active parts (70k, 50k)
+    ram_set16(ram, 0x15A68u, 1u);
+    ram_set32(ram, 0x16496u, 0x0080EFE2u); // p[0] = Core
+    ram_set32(ram, 0x1649Au, 0x0080FC72u); // p[1] = Part 1
+    ram_set32(ram, 0x1649Eu, 0x0080FF96u); // p[2] = Part 2
+    ram_set16(ram, 0x0EFE2u, 0x0004u);
+    ram_set32(ram, 0x0EFE2u + 0xC6u, 150000u);
+    ram_set16(ram, 0x0FC72u, 0x0004u);
+    ram_set32(ram, 0x0FC72u + 0xC6u, 70000u);
+    ram_set16(ram, 0x0FF96u, 0x0004u);
+    ram_set32(ram, 0x0FF96u + 0xC6u, 50000u);
+
+    tracker.update_from_ram(ram, 120, 18, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().boss_active);
+    CHECK(tracker.telemetry().boss_is_stage_boss);
+    CHECK(tracker.telemetry().boss_hp == 150000);
+    CHECK(tracker.telemetry().boss_max_hp == 150000);
+    CHECK(tracker.telemetry().boss_hp_pct == 100);
+    CHECK(tracker.telemetry().boss_parts_alive == 2);
+
+    // Damage boss core to 15,000 HP (10%) and destroy parts
+    ram_set32(ram, 0x0EFE2u + 0xC6u, 15000u);
+    ram_set32(ram, 0x0FC72u + 0xC6u, static_cast<uint32_t>(-49));
+    ram_set32(ram, 0x0FF96u + 0xC6u, static_cast<uint32_t>(-82));
+    tracker.update_from_ram(ram, 120, 18, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().boss_hp_pct == 10);
+    CHECK(tracker.telemetry().boss_parts_alive == 0);
+
+    // Boss dies: core HP = -36, 0x815A68 = 0
+    ram_set16(ram, 0x15A68u, 0u);
+    ram_set32(ram, 0x0EFE2u + 0xC6u, static_cast<uint32_t>(-36));
+    tracker.update_from_ram(ram, 100, 16, 59.2, true, 100.0);
+    CHECK(!tracker.telemetry().boss_active);
+    CHECK(tracker.telemetry().boss_hp == 0);
+}
+
 } // namespace
 
 int main() {
@@ -347,6 +459,7 @@ int main() {
     test_sprite_box_extraction();
     test_full_machine_savestate_determinism();
     test_m2_gadgets_and_stage_records();
+    test_calibrated_ddp2_v102_telemetry();
 
     if (g_failures > 0) {
         std::cerr << "Milestone 5 QoL tests FAILED with " << g_failures << " failure(s).\n";

@@ -24,19 +24,32 @@ struct StateSlotMeta {
 /// Zero means unmapped/uncalibrated for a given field.
 struct Ddp2RamMap {
     bool     calibrated = false;
-    uint32_t score_off = 0;       // 32-bit BE (or BCD if score_bcd=true)
+    uint32_t player_active_off = 0;     // 16-bit BE != 0 while P1 is in active gameplay
+    uint32_t score_off = 0;             // 32-bit BE (or BCD if score_bcd=true)
     bool     score_bcd = false;
-    uint32_t hiscore_off = 0;     // 32-bit BE
-    uint32_t stage_off = 0;       // 8-bit or 16-bit (0-based or 1-based -> stage_offset_add)
-    int      stage_base = 1;      // Add to raw byte to get 1..7
-    uint32_t power_off = 0;       // 8-bit (0..3 -> Lv 1..4)
-    uint32_t lives_off = 0;       // 8-bit
-    uint32_t bombs_off = 0;       // 8-bit (0..5)
-    uint32_t energy_off = 0;      // 16-bit energy gauge (0..energy_max)
+    uint32_t stage_start_score_off = 0; // 32-bit BE (same BCD mode as score) native stage-start snapshot
+    uint32_t hiscore_off = 0;           // 32-bit BE
+    uint32_t stage_off = 0;             // 8-bit stage value (+ stage_base -> 1..7)
+    int      stage_base = 1;            // Add to raw byte to get 1..7
+    uint32_t power_off = 0;             // 8-bit (0..3 -> Lv 1..4)
+    uint32_t lives_off = 0;             // 8-bit reserve ships
+    uint32_t bombs_off = 0;             // 8-bit (0..5)
+    uint32_t energy_off = 0;            // 16-bit or 32-bit energy/charge gauge (0..energy_max)
+    bool     energy_32bit = false;
     uint32_t energy_max = 100;
-    uint32_t chain_off = 0;       // 16-bit hit counter
-    uint32_t boss_hp_off = 0;     // 16-bit current boss/midboss HP
-    uint32_t boss_max_hp_off = 0; // 16-bit max HP (if 0, tracked dynamically from peak HP!)
+    uint32_t chain_off = 0;             // 16-bit hit counter
+    bool     chain_bcd = false;
+
+    // Boss & Midboss HP tracking: supports direct 16-bit HP override OR calibrated entity table
+    uint32_t boss_hp_off = 0;           // Optional direct 16-bit current boss HP
+    uint32_t boss_max_hp_off = 0;       // Optional direct 16-bit max HP (if 0, tracked from peak)
+    uint32_t boss_active_off = 0;       // 16-bit BE != 0 during Stage Boss encounter
+    uint32_t boss_ptr_table_off = 0;    // Up to 12x 32-bit BE pointers to active boss entities
+    uint32_t entity_table_off = 0;      // Base of enemy/boss entity pool (for midboss detection)
+    uint32_t entity_stride = 0x192u;    // Byte stride between entity structs
+    uint32_t entity_count = 16u;        // Number of entity slots to scan for midbosses
+    uint32_t entity_hp_field = 0xC6u;   // Signed 32-bit BE HP offset within entity struct
+    int32_t  midboss_hp_threshold = 8000;
 };
 
 /// Persisted All-Time High Score & Per-Stage Personal Best records (`<set>_records.ini`).
@@ -56,16 +69,19 @@ struct Ddp2StageRecords {
 /// Real-time gameplay & hardware snapshot rendered into the M2-style sidebars.
 struct Ddp2LiveTelemetry {
     bool     ram_calibrated = false;
+    bool     in_game = false;
     uint64_t score = 0;
     uint64_t hiscore = 0;
     int      stage = 1;            // 1..7
     int      power_level = 1;      // 1..4 (DDP2 has a 4-level shot/laser power system)
     int      power_to_max = 3;     // 4 - power_level
-    int      lives = 3;
+    int      lives = 2;            // Reserve ships shown on HUD
     int      bombs = 3;            // Max 5 in Bomb Type
     int      energy_pct = 0;       // 0..100%
     int      chain_hits = 0;
     bool     boss_active = false;
+    bool     boss_is_stage_boss = false;
+    int      boss_parts_alive = 0;
     int      boss_hp = 0;
     int      boss_max_hp = 0;
     int      boss_hp_pct = 0;      // 0..100%
@@ -87,7 +103,10 @@ bool inspect_state_slot(const std::filesystem::path& path, StateSlotMeta& out);
 /// Extract raw 128 KB 68000 Main RAM from a saved `.ddp2state` file (for RAM diff calibration).
 bool extract_state_mainram(const std::filesystem::path& path, std::array<uint8_t, 0x20000>& out_ram);
 
-/// Load per-version RAM map from optional `<rom_dir>/ddp2_rammap.ini` (returns default uncalibrated map if absent).
+/// Return the built-in calibrated 68000 Main RAM offset map for DoDonPachi II: Bee Storm.
+Ddp2RamMap default_ddp2_ram_map(GameVersion ver);
+
+/// Load per-version RAM map: starts from built-in calibrated defaults and applies optional `<rom_dir>/ddp2_rammap.ini` overrides.
 Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion ver);
 
 /// Load & save per-set stage PB & all-time high score records.
@@ -99,6 +118,9 @@ class Ddp2TelemetryTracker {
 public:
     void init(const Ddp2RamMap& map, const std::filesystem::path& records_path);
     void update(const hw::PgmMachine& machine, double fps, bool is_native);
+    void update_from_ram(const std::array<uint8_t, 0x20000>& ram,
+                         int sprite_count, int active_voices,
+                         double fps, bool is_native, double native_ratio);
     void flush_records();
 
     const Ddp2LiveTelemetry& telemetry() const { return tel_; }
@@ -111,6 +133,7 @@ private:
     Ddp2LiveTelemetry     tel_{};
     std::filesystem::path records_path_;
     int                   observed_boss_peak_hp_ = 0;
+    bool                  prev_boss_is_stage_ = false;
     bool                  records_dirty_ = false;
 };
 

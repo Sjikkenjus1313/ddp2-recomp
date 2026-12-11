@@ -247,7 +247,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
     fill_rect_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 16, kColPanelAlt);
     draw_text_argb(buf, kSideW, kSideH, 14, 56, "SCORE & STAGE PB", kColAccent, 0, 1);
 
-    if (tel.ram_calibrated) {
+    if (tel.ram_calibrated && tel.in_game) {
         draw_text_argb(buf, kSideW, kSideH, 14, 74, "TOTAL SCORE", kColTextDim, 0, 1);
         const std::string sc = format_commas(tel.score);
         draw_text_argb(buf, kSideW, kSideH, 14, 85, sc.c_str(), kColTitle, 0, 2);
@@ -268,7 +268,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         if (pb > 0) {
             const bool ahead = (rec.current_stage_score >= pb);
             const uint64_t diff = ahead ? (rec.current_stage_score - pb) : (pb - rec.current_stage_score);
-            const std::string dstr = (ahead ? "PB +" : "TO PB -") + format_commas(diff);
+            const std::string dstr = (ahead ? "NEW PB! +" : "TO PB -") + format_commas(diff);
             draw_text_argb(buf, kSideW, kSideH, 14, 154, dstr.c_str(), ahead ? kColGreen : kColAccent, 0, 1);
         }
 
@@ -280,6 +280,16 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         fill_rect_argb(buf, kSideW, kSideH, 14, 182, bar_w, 10, 0xFF1A2233u);
         fill_rect_argb(buf, kSideW, kSideH, 14, 182, fill_w, 10, (tel.score >= 400000000ull) ? kColGreen : kColAccent);
         draw_outline_argb(buf, kSideW, kSideH, 14, 182, bar_w, 10, kColBorder);
+    } else if (tel.ram_calibrated) {
+        draw_text_argb(buf, kSideW, kSideH, 14, 76, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
+        const std::string hi = format_commas(rec.all_time_high_score);
+        draw_text_argb(buf, kSideW, kSideH, 14, 88, hi.c_str(), kColGreen, 0, 2);
+
+        draw_text_argb(buf, kSideW, kSideH, 14, 114, "LIVE TELEMETRY: ARMED", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 128, "TITLE / ATTRACT STANDBY", kColText, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 144, "Insert Coin & Press Start", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 158, "to begin Stage PB & Score", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 172, "live tracking!", kColTextDim, 0, 1);
     } else {
         draw_text_argb(buf, kSideW, kSideH, 14, 76, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
         const std::string hi = format_commas(rec.all_time_high_score);
@@ -299,18 +309,19 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
     fill_rect_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 16, kColPanelAlt);
     draw_text_argb(buf, kSideW, kSideH, 14, 212, "SHOT POWER (4 LEVELS)", kColAccent, 0, 1);
 
-    const int plv = tel.ram_calibrated ? tel.power_level : 1;
+    const bool live_ship = tel.ram_calibrated && tel.in_game;
+    const int plv = live_ship ? tel.power_level : 1;
     const int pneed = 4 - plv;
     for (int i = 0; i < 4; ++i) {
         const int bx = 14 + i * 54;
-        const bool lit = tel.ram_calibrated && (i < plv);
+        const bool lit = live_ship && (i < plv);
         const uint32_t col = (i == 3) ? kColRed : ((i == 2) ? kColAccent : kColGreen);
         fill_rect_argb(buf, kSideW, kSideH, bx, 232, 48, 20, lit ? col : 0xFF1A2233u);
         draw_outline_argb(buf, kSideW, kSideH, bx, 232, 48, 20, lit ? 0xFFFFFFFFu : kColBorder);
         const char* plbl = (i == 3) ? "MAX" : (i == 2 ? "LV3" : (i == 1 ? "LV2" : "LV1"));
         draw_text_argb(buf, kSideW, kSideH, bx + 14, 238, plbl, lit ? 0xFF0A0E17u : kColTextDim, 0, 1);
     }
-    if (tel.ram_calibrated) {
+    if (live_ship) {
         char ptxt[48];
         if (pneed <= 0) {
             std::snprintf(ptxt, sizeof(ptxt), "MAX POWER REACHED (LV 4/4)");
@@ -329,10 +340,11 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         std::snprintf(ltxt, sizeof(ltxt), "LIVES: %d    CHAIN: %d HIT", tel.lives, tel.chain_hits);
         draw_text_argb(buf, kSideW, kSideH, 14, 294, ltxt, kColText, 0, 1);
 
-        // Energy bar
+        // Energy / Bomb Charge bar
         draw_text_argb(buf, kSideW, kSideH, 14, 310, "ENRG:", kColTextDim, 0, 1);
         fill_rect_argb(buf, kSideW, kSideH, 50, 310, 168, 9, 0xFF1A2233u);
-        fill_rect_argb(buf, kSideW, kSideH, 50, 310, (168 * tel.energy_pct) / 100, 9, kColGreen);
+        fill_rect_argb(buf, kSideW, kSideH, 50, 310, (168 * tel.energy_pct) / 100, 9,
+                       (tel.energy_pct >= 100) ? kColAccent : kColGreen);
         draw_outline_argb(buf, kSideW, kSideH, 50, 310, 168, 9, kColBorder);
     } else {
         draw_text_argb(buf, kSideW, kSideH, 14, 260, "DDP2 POWER: 4 LEVELS", kColText, 0, 1);
@@ -390,7 +402,10 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 108, kColPanel);
     draw_outline_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 108, tel.boss_active ? kColRed : kColBorder);
     fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 12, "BOSS / MIDBOSS VITALITY",
+    const char* boss_hdr = tel.boss_active
+        ? (tel.boss_is_stage_boss ? "STAGE BOSS VITALITY" : "MIDBOSS VITALITY")
+        : "BOSS / MIDBOSS VITALITY";
+    draw_text_argb(buf, kSideW, kSideH, 14, 12, boss_hdr,
                    tel.boss_active ? kColRed : kColAccent, 0, 1);
 
     // 20-segment high-visibility boss HP bar
@@ -407,12 +422,19 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
 
     if (tel.boss_active) {
         char btxt[64];
-        std::snprintf(btxt, sizeof(btxt), "VITALITY: %3d%%  (%d/%d)",
+        std::snprintf(btxt, sizeof(btxt), "VITALITY: %3d%% (%d/%d)",
                       tel.boss_hp_pct, tel.boss_hp, tel.boss_max_hp);
         draw_text_argb(buf, kSideW, kSideH, 14, 72, btxt,
                        (tel.boss_hp_pct <= 25) ? kColRed : kColTitle, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 88,
-                       (tel.boss_hp_pct <= 20) ? "WARNING: ALMOST DESTROYED!" : "ENGAGING TARGET...",
+        char stxt[64];
+        if (tel.boss_hp_pct <= 20) {
+            std::snprintf(stxt, sizeof(stxt), "WARNING: ALMOST DESTROYED!");
+        } else if (tel.boss_parts_alive > 0) {
+            std::snprintf(stxt, sizeof(stxt), "CORE LOCKED  (PARTS: %d)", tel.boss_parts_alive);
+        } else {
+            std::snprintf(stxt, sizeof(stxt), "ENGAGING TARGET...");
+        }
+        draw_text_argb(buf, kSideW, kSideH, 14, 88, stxt,
                        (tel.boss_hp_pct <= 20) ? kColRed : kColGreen, 0, 1);
     } else if (tel.ram_calibrated) {
         draw_text_argb(buf, kSideW, kSideH, 14, 74, "STANDBY - NO BOSS ACTIVE", kColTextDim, 0, 1);
@@ -431,7 +453,7 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
 
     for (int st = 1; st <= 7; ++st) {
         const int ry = 144 + (st - 1) * 23;
-        const bool active = tel.ram_calibrated && (st == tel.stage);
+        const bool active = tel.ram_calibrated && tel.in_game && (st == tel.stage);
         if (active) {
             fill_rect_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColRowSel);
             draw_outline_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColAccent);
@@ -445,13 +467,23 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         const uint64_t pb = rec.stage_best_score[static_cast<size_t>(st - 1)];
         char pbl[24];
         if (pb > 0) {
-            if (pb >= 1000000ull) std::snprintf(pbl, sizeof(pbl), "%lluM", static_cast<unsigned long long>(pb / 1000000ull));
-            else if (pb >= 1000ull) std::snprintf(pbl, sizeof(pbl), "%lluK", static_cast<unsigned long long>(pb / 1000ull));
-            else std::snprintf(pbl, sizeof(pbl), "%llu", static_cast<unsigned long long>(pb));
+            if (pb >= 10000000ull) {
+                std::snprintf(pbl, sizeof(pbl), "%llu.%lluM",
+                              static_cast<unsigned long long>(pb / 1000000ull),
+                              static_cast<unsigned long long>((pb / 100000ull) % 10ull));
+            } else if (pb >= 1000000ull) {
+                std::snprintf(pbl, sizeof(pbl), "%llu.%02lluM",
+                              static_cast<unsigned long long>(pb / 1000000ull),
+                              static_cast<unsigned long long>((pb / 10000ull) % 100ull));
+            } else if (pb >= 1000ull) {
+                std::snprintf(pbl, sizeof(pbl), "%lluK", static_cast<unsigned long long>(pb / 1000ull));
+            } else {
+                std::snprintf(pbl, sizeof(pbl), "%llu", static_cast<unsigned long long>(pb));
+            }
         } else {
             std::snprintf(pbl, sizeof(pbl), "---");
         }
-        draw_text_argb(buf, kSideW, kSideH, 186, ry + 6, pbl, pb > 0 ? kColGreen : kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 180, ry + 6, pbl, pb > 0 ? kColGreen : kColTextDim, 0, 1);
     }
 
     // Card 3: M2 Live Arcade Input & ICS2115 Audio Monitor (y: 320..472)
