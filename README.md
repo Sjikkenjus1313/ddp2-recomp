@@ -52,23 +52,24 @@ Supports **Keyboard**, **SDL2 GameControllers** (Xbox / PlayStation / Switch / 8
 | `C` / `L` | `Y` / `RB` / Button 2 | Button C — Energy / Hyper |
 | `5` / `Tab` | `Back` / `Select` | Coin 1 (Free Play ON by default; toggle in Launcher or `--no-freeplay`) |
 | `1` / `Enter` | `Start` | Player 1 Start |
-| `F1` | `L3` (Left Stick Click) | **Quick-Save State** to current slot (`<ROM_DIR>/states/<set>_slot#.ddp2state`) |
-| `F9` | `R3` (Right Stick Click) | **Quick-Load State** from current slot |
-| `[` / `]` | — | Switch Savestate Slot (`0` – `9`) |
+| `Esc` / `P` / `F5` | `Guide` or `Back + Start` | **In-Game Pause & Savestate Browser Menu** (pick slots `0–9`, Save/Load, Fullscreen, QoL settings, Return to Launcher) |
+| `F1` | `L3` (Left Stick Click) | **Quick-Save State** to active slot (`<ROM_DIR>/states/<set>_slot#.ddp2state`) |
+| `F9` | `R3` (Right Stick Click) | **Quick-Load State** from active slot |
+| `[` / `]` | — | Switch Active Savestate Slot (`0` – `9`) |
+| `Alt+Enter` | — | Toggle **Fullscreen Desktop** (or set `Display Mode: Fullscreen` in Launcher) |
+| `M` | — | Toggle **M2 ShotTriggers-Style Widescreen Side-Panel Gadgets** (Boss HP, Power LV 1–4, Stage PBs, Input & Audio Monitor) |
 | `F10` | — | **Practice Slow-Motion** (`100%` → `50%` → `25%`) |
 | `F11` | — | Cycle **Autofire Rate** (`OFF` / `30Hz` / `20Hz` / `15Hz` / `10Hz`) |
 | `H` | — | Toggle **Live Hitbox / Sprite Overlay** (bullet cores + ship crosshairs) |
 | `G` | — | Cycle **CRT Scanlines** (`OFF` / `25% Subtle` / `50% Arcade CRT`) |
 | `I` | — | Toggle **Integer Pixel-Perfect Scaling** (`Exact Integer` / `Aspect Fit`) |
 | `-` / `=` | — | **Master Audio Volume** Down / Up (10% steps) |
-| `Alt+Enter` | — | Toggle **Fullscreen Desktop** |
 | `F4` | — | Toggle **TATE (270° CCW)** / Native Landscape (448×224) |
-| `F5` / `F7` | — | Pause / Single-Frame Step |
+| `F7` | — | Single-Frame Step (while paused) |
 | `F6` | — | Mute / Unmute Audio |
-| `F8` | — | Toggle Telemetry HUD + Live 8-Way Input Display |
+| `F8` | — | Toggle Compact Telemetry HUD |
 | `F2` / `F3` | — | Arcade Test Mode / Soft Reset |
 | `F12` | — | Save BMP Screenshot (`ddp2_shot_###.bmp`) |
-| `Esc` | — | Return to Launcher / Quit (auto-saves NVRAM to `<ROM_DIR>/<set>.nv`) |
 
 ---
 

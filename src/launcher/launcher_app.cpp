@@ -200,24 +200,32 @@ LauncherSelection LauncherApp::run_once() {
     auto adjust_option = [&](int idx, int delta) {
         switch (idx) {
             case 0: config_.tate_mode = !config_.tate_mode; break;
-            case 1:
-                config_.scale += delta;
-                if (config_.scale < 1) config_.scale = 4;
-                if (config_.scale > 4) config_.scale = 1;
+            case 1: {
+                // 0..3 -> Window 1x..4x, 4 -> Fullscreen
+                int mode = config_.fullscreen ? 4 : (std::clamp(config_.scale, 1, 4) - 1);
+                mode = (mode + delta + 5) % 5;
+                if (mode == 4) {
+                    config_.fullscreen = true;
+                } else {
+                    config_.fullscreen = false;
+                    config_.scale = mode + 1;
+                }
                 break;
-            case 2: config_.integer_scaling = !config_.integer_scaling; break;
-            case 3: {
+            }
+            case 2: config_.side_gadgets = !config_.side_gadgets; break;
+            case 3: config_.integer_scaling = !config_.integer_scaling; break;
+            case 4: {
                 const int m = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
                 config_.scanlines = static_cast<ScanlineMode>(m);
                 break;
             }
-            case 4: {
+            case 5: {
                 const int r = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
                 config_.autofire_rate = static_cast<AutofireRate>(r);
                 break;
             }
-            case 5: config_.hitbox_overlay = !config_.hitbox_overlay; break;
-            case 6: {
+            case 6: config_.hitbox_overlay = !config_.hitbox_overlay; break;
+            case 7: {
                 // Step volume 0 (Muted) -> 10% .. 100%
                 int v = config_.enable_audio ? config_.volume_percent : 0;
                 v += delta * 10;
@@ -227,11 +235,10 @@ LauncherSelection LauncherApp::run_once() {
                 config_.volume_percent = (v > 0) ? v : 100;
                 break;
             }
-            case 7:
+            case 8:
                 config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2;
                 break;
-            case 8: config_.freeplay = !config_.freeplay; break;
-            case 9: config_.show_hud = !config_.show_hud; break;
+            case 9: config_.freeplay = !config_.freeplay; break;
             case 10: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
@@ -556,25 +563,29 @@ LauncherSelection LauncherApp::run_once() {
                           active_pane == 1 ? kColBorderHi : kColBorder);
 
         const char* opt_names[kNumOpts] = {
-            "Orientation", "Window Scale", "Pixel Scaling", "CRT Scanlines",
-            "Autofire (A)", "Hitbox Overlay", "Audio Volume", "PGM BIOS",
-            "Free Play DIP", "Telemetry HUD", "CPU Backend"
+            "Orientation", "Display Mode", "M2 Gadgets", "Pixel Scaling",
+            "CRT Scanlines", "Autofire (A)", "Hitbox Overlay", "Audio Volume",
+            "PGM BIOS", "Free Play DIP", "CPU Backend"
         };
         char opt_vals[kNumOpts][32];
         std::snprintf(opt_vals[0], 32, "%s", config_.tate_mode ? "TATE (270 CCW)" : "Landscape");
-        std::snprintf(opt_vals[1], 32, "%dx Window", config_.scale);
-        std::snprintf(opt_vals[2], 32, "%s", config_.integer_scaling ? "Exact Integer" : "Aspect Fit");
-        std::snprintf(opt_vals[3], 32, "%s", scanline_mode_name(config_.scanlines));
-        std::snprintf(opt_vals[4], 32, "%s", autofire_rate_short(config_.autofire_rate));
-        std::snprintf(opt_vals[5], 32, "%s", config_.hitbox_overlay ? "ON (Sprites)" : "OFF");
-        if (config_.enable_audio) {
-            std::snprintf(opt_vals[6], 32, "%d%% (44.1kHz)", config_.volume_percent);
+        if (config_.fullscreen) {
+            std::snprintf(opt_vals[1], 32, "Fullscreen");
         } else {
-            std::snprintf(opt_vals[6], 32, "Muted");
+            std::snprintf(opt_vals[1], 32, "Window %dx", config_.scale);
         }
-        std::snprintf(opt_vals[7], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
-        std::snprintf(opt_vals[8], 32, "%s", config_.freeplay ? "ON (Free)" : "OFF (Coins)");
-        std::snprintf(opt_vals[9], 32, "%s", config_.show_hud ? "Visible" : "Hidden");
+        std::snprintf(opt_vals[2], 32, "%s", config_.side_gadgets ? "ON (Sidebars)" : "OFF");
+        std::snprintf(opt_vals[3], 32, "%s", config_.integer_scaling ? "Exact Integer" : "Aspect Fit");
+        std::snprintf(opt_vals[4], 32, "%s", scanline_mode_name(config_.scanlines));
+        std::snprintf(opt_vals[5], 32, "%s", autofire_rate_short(config_.autofire_rate));
+        std::snprintf(opt_vals[6], 32, "%s", config_.hitbox_overlay ? "ON (Sprites)" : "OFF");
+        if (config_.enable_audio) {
+            std::snprintf(opt_vals[7], 32, "%d%% (44.1kHz)", config_.volume_percent);
+        } else {
+            std::snprintf(opt_vals[7], 32, "Muted");
+        }
+        std::snprintf(opt_vals[8], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
+        std::snprintf(opt_vals[9], 32, "%s", config_.freeplay ? "ON (Free)" : "OFF (Coins)");
         std::snprintf(opt_vals[10], 32, "%s", config_.prefer_native ? "Native Recomp" : "Musashi Ref");
 
         for (int oi = 0; oi < kNumOpts; ++oi) {
@@ -628,7 +639,7 @@ LauncherSelection LauncherApp::run_once() {
         // Footer bar
         fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, 438, kCanvasW, 22, kColPanel);
         draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 445,
-                       "IN-GAME: F1/L3 Save  F9/R3 Load  [/] Slot  F10 SlowMo  F11 Autofire  H Hitbox  G CRT  I Int",
+                       "IN-GAME: ESC/P Pause & Save Menu  Alt+Enter Fullscreen  F1/L3 Save  F9/R3 Load  H Hitbox",
                        kColTextDim, 0, 1);
 
         SDL_UpdateTexture(tex, nullptr, canvas.data(), kCanvasW * static_cast<int>(sizeof(uint32_t)));
@@ -674,6 +685,8 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         ShellConfig scfg;
         scfg.tate_mode = config_.tate_mode;
         scfg.scale = config_.scale;
+        scfg.fullscreen = config_.fullscreen;
+        scfg.side_gadgets = config_.side_gadgets;
         scfg.integer_scaling = config_.integer_scaling;
         scfg.scanlines = config_.scanlines;
         scfg.autofire_rate = config_.autofire_rate;
@@ -682,6 +695,7 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.volume_percent = config_.volume_percent;
         scfg.show_hud = config_.show_hud;
         scfg.freeplay = config_.freeplay;
+        scfg.rom_dir = rom_dir_;
         scfg.nvram_path = rom_dir_ / (loaded.set_name + ".nv");
         scfg.states_dir = rom_dir_ / "states";
         scfg.trace_out_path = trace_out_path;

@@ -81,6 +81,7 @@ add_library(ddp2_hw STATIC
     src/hw/pgm_machine.cpp
     src/recomp/recomp_runtime.cpp
     src/launcher/launcher_config.cpp
+    src/shell/ddp2_gadgets.cpp
 )
 target_include_directories(ddp2_hw PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

@@ -1,9 +1,12 @@
 #include "ddp2/shell_app.h"
+#include "ddp2/ddp2_gadgets.h"
 #include "ddp2/igs023_gfx.h"
+#include "ddp2/launcher_config.h"
 
 #include <SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -14,6 +17,25 @@
 namespace ddp2 {
 
 namespace {
+
+// Palette matching the arcade cabinet Launcher UI (ARGB8888)
+constexpr uint32_t kColBg         = 0xFF0A0E17u;
+constexpr uint32_t kColPanel      = 0xFF121927u;
+constexpr uint32_t kColPanelAlt   = 0xFF182235u;
+constexpr uint32_t kColBorder     = 0xFF2B3B58u;
+constexpr uint32_t kColAccent     = 0xFFFFB300u; // Bee gold
+constexpr uint32_t kColTitle      = 0xFFFFD54Fu;
+constexpr uint32_t kColText       = 0xFFE6EDF7u;
+constexpr uint32_t kColTextDim    = 0xFF7D8DA8u;
+constexpr uint32_t kColGreen      = 0xFF3DDB6Eu;
+constexpr uint32_t kColCyan       = 0xFF4FC3F7u;
+constexpr uint32_t kColRed        = 0xFFFF5252u;
+constexpr uint32_t kColRowSel     = 0xFF23334Eu;
+
+constexpr int kSideW = 240;
+constexpr int kSideH = 480;
+constexpr int kMenuW = 600;
+constexpr int kMenuH = 420;
 
 struct AudioRing {
     std::mutex mtx;
@@ -30,7 +52,6 @@ struct AudioRing {
 
     void push(const int16_t* samples, size_t count) {
         std::lock_guard<std::mutex> lock(mtx);
-        // Cap buffered latency to ~120ms (44100 * 2 * 0.12 ~= 10584 shorts)
         if (fifo.size() - read_pos > 12000) {
             fifo.clear();
             read_pos = 0;
@@ -74,7 +95,6 @@ void sdl_audio_callback(void* userdata, uint8_t* stream, int len) {
 void rotate_270_ccw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
     constexpr int W = hw::Igs023Video::kWidth;  // 448
     constexpr int H = hw::Igs023Video::kHeight; // 224
-    // Output is H wide (224) x W tall (448): dst(ox, oy) = src(W - 1 - oy, ox)
     for (int oy = 0; oy < W; ++oy) {
         const int sx = W - 1 - oy;
         uint32_t* row = dst_224x448 + static_cast<size_t>(oy) * H;
@@ -92,16 +112,26 @@ void draw_outline_argb(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
     fill_rect_argb(buf, w, h, x + rw - 1, y, 1, rh, col);
 }
 
+std::string format_commas(uint64_t val) {
+    std::string raw = std::to_string(val);
+    std::string out;
+    out.reserve(raw.size() + raw.size() / 3);
+    const size_t n = raw.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0 && ((n - i) % 3) == 0) out.push_back(',');
+        out.push_back(raw[i]);
+    }
+    return out;
+}
+
 void draw_hitbox_overlay(uint32_t* buf, int dw, int dh, bool tate,
                          const std::vector<hw::Igs023Video::SpriteBox>& boxes) {
     for (const auto& b : boxes) {
         if (b.w <= 0 || b.h <= 0) continue;
-        // Skip full-screen backdrop/effect quads to keep bullets & ships legible
         if (b.w > 160 && b.h > 160) continue;
 
         int dx = 0, dy = 0, rw = 0, rh = 0;
         if (tate) {
-            // dst(ox, oy) = src(447 - oy, ox) -> ox = y, oy = 448 - (x + w)
             dx = b.y;
             dy = hw::Igs023Video::kWidth - (b.x + b.w);
             rw = b.h;
@@ -118,52 +148,45 @@ void draw_hitbox_overlay(uint32_t* buf, int dw, int dh, bool tate,
         const int cx = dx + rw / 2;
         const int cy = dy + rh / 2;
         if (rw <= 20 && rh <= 20) {
-            // Small projectiles / bullets / gems: vivid magenta-red box + yellow core dot
             draw_outline_argb(buf, dw, dh, dx, dy, rw, rh, 0xFFFF3864u);
             fill_rect_argb(buf, dw, dh, cx - 1, cy - 1, 3, 3, 0xFFFFF040u);
         } else if (rw <= 72 && rh <= 72) {
-            // Ships / mid-size enemies: bright green box + center core crosshair
             draw_outline_argb(buf, dw, dh, dx, dy, rw, rh, 0xFF3DDB6Eu);
             fill_rect_argb(buf, dw, dh, cx - 3, cy, 7, 1, 0xFFFFE040u);
             fill_rect_argb(buf, dw, dh, cx, cy - 3, 1, 7, 0xFFFFE040u);
         } else {
-            // Large boss parts / UI panels: subtle cyan frame
             draw_outline_argb(buf, dw, dh, dx, dy, rw, rh, 0xFF4FC3F7u);
         }
     }
 }
 
-void draw_input_display(uint32_t* buf, int dw, int dh,
-                        const hw::PgmInputState& in, bool rapid_active) {
+void draw_compact_input_pill(uint32_t* buf, int dw, int dh,
+                             const hw::PgmInputState& in, bool rapid_active) {
     const int bx = 4;
     const int by = dh - 24;
     if (by < 26) return;
 
-    // Compact 88x20 translucent pill at bottom-left
     fill_rect_argb(buf, dw, dh, bx, by, 88, 20, 0xD00D121Cu);
-    draw_outline_argb(buf, dw, dh, bx, by, 88, 20, 0xFF2B3B58u);
+    draw_outline_argb(buf, dw, dh, bx, by, 88, 20, kColBorder);
 
-    // 8-way directional cross (3x3 mini blocks at bx+4, by+3)
     const uint32_t col_off = 0xFF2A3448u;
-    const uint32_t col_dir = 0xFFFFB300u;
     const int sx = bx + 5;
     const int sy = by + 3;
-    fill_rect_argb(buf, dw, dh, sx + 5, sy + 0, 4, 4, in.p1_up    ? col_dir : col_off);
-    fill_rect_argb(buf, dw, dh, sx + 5, sy + 10, 4, 4, in.p1_down ? col_dir : col_off);
-    fill_rect_argb(buf, dw, dh, sx + 0, sy + 5, 4, 4, in.p1_left  ? col_dir : col_off);
-    fill_rect_argb(buf, dw, dh, sx + 10, sy + 5, 4, 4, in.p1_right ? col_dir : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 5, sy + 0, 4, 4, in.p1_up    ? kColAccent : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 5, sy + 10, 4, 4, in.p1_down ? kColAccent : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 0, sy + 5, 4, 4, in.p1_left  ? kColAccent : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 10, sy + 5, 4, 4, in.p1_right ? kColAccent : col_off);
     fill_rect_argb(buf, dw, dh, sx + 5, sy + 5, 4, 4, 0xFF475569u);
 
-    // Arcade buttons [A] [B] [C] + [R] rapid indicator
     auto draw_btn = [&](int x, const char* lbl, bool active, uint32_t on_col) {
         fill_rect_argb(buf, dw, dh, x, by + 4, 13, 12, active ? on_col : 0xFF1E293Bu);
         draw_outline_argb(buf, dw, dh, x, by + 4, 13, 12, active ? 0xFFFFFFFFu : 0xFF3B4A66u);
-        draw_text_argb(buf, dw, dh, x + 4, by + 6, lbl, active ? 0xFF0A0D14u : 0xFF7D8DA8u, 0, 1);
+        draw_text_argb(buf, dw, dh, x + 4, by + 6, lbl, active ? 0xFF0A0D14u : kColTextDim, 0, 1);
     };
-    draw_btn(bx + 24, "A", in.p1_b1, 0xFFFF5A5Fu);
-    draw_btn(bx + 40, "B", in.p1_b2, 0xFF3DDB6Eu);
-    draw_btn(bx + 56, "C", in.p1_b3, 0xFF4FC3F7u);
-    draw_btn(bx + 72, "R", rapid_active, 0xFFFFD54Fu);
+    draw_btn(bx + 24, "A", in.p1_b1, kColRed);
+    draw_btn(bx + 40, "B", in.p1_b2, kColGreen);
+    draw_btn(bx + 56, "C", in.p1_b3, kColCyan);
+    draw_btn(bx + 72, "R", rapid_active, kColTitle);
 }
 
 void draw_scanlines_overlay(SDL_Renderer* renderer, const SDL_Rect& dst_rect,
@@ -173,7 +196,6 @@ void draw_scanlines_overlay(SDL_Renderer* renderer, const SDL_Rect& dst_rect,
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, alpha);
 
-    // Hardware PGM CRT has 224 physical scanlines (horizontal in landscape, vertical in TATE)
     constexpr int kHardwareLines = hw::Igs023Video::kHeight; // 224
     if (tate) {
         const double pitch = static_cast<double>(dst_rect.w) / static_cast<double>(kHardwareLines);
@@ -195,6 +217,398 @@ void draw_scanlines_overlay(SDL_Renderer* renderer, const SDL_Rect& dst_rect,
         }
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+// ============================================================================
+// M2 ShotTriggers-Style Left Sidebar (240x480)
+// ============================================================================
+void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
+                              const Ddp2LiveTelemetry& tel, const Ddp2StageRecords& rec,
+                              int active_slot, const StateSlotMeta& active_slot_meta,
+                              PracticeSpeed spd, AutofireRate af, bool hitbox, ScanlineMode crt,
+                              bool integer_scale) {
+    std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
+    draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
+
+    // Header banner
+    fill_rect_argb(buf, kSideW, kSideH, 1, 1, kSideW - 2, 42, kColPanel);
+    fill_rect_argb(buf, kSideW, kSideH, 1, 43, kSideW - 2, 2, kColAccent);
+    draw_text_argb(buf, kSideW, kSideH, 10, 7, "DODONPACHI II", kColTitle, 0, 2);
+    char sub[64];
+    std::snprintf(sub, sizeof(sub), "BEE STORM  V%u %s",
+                  game_version_number(roms.version), region_to_short_code(roms.region));
+    draw_text_argb(buf, kSideW, kSideH, 10, 28, sub, kColCyan, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 178, 28, tel.is_native ? "NATIVE" : "SHELL",
+                   tel.is_native ? kColGreen : kColAccent, 0, 1);
+
+    // Card 1: Score & Stage Personal Best Tracker (y: 52..202)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 148, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 148, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 56, "SCORE & STAGE PB", kColAccent, 0, 1);
+
+    if (tel.ram_calibrated) {
+        draw_text_argb(buf, kSideW, kSideH, 14, 74, "TOTAL SCORE", kColTextDim, 0, 1);
+        const std::string sc = format_commas(tel.score);
+        draw_text_argb(buf, kSideW, kSideH, 14, 85, sc.c_str(), kColTitle, 0, 2);
+
+        draw_text_argb(buf, kSideW, kSideH, 14, 105, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
+        const std::string hi = format_commas(tel.hiscore);
+        draw_text_argb(buf, kSideW, kSideH, 14, 115, hi.c_str(), kColGreen, 0, 1);
+
+        const size_t sidx = static_cast<size_t>(std::clamp(tel.stage, 1, 7) - 1);
+        const uint64_t pb = rec.stage_best_score[sidx];
+        char st_lbl[48];
+        std::snprintf(st_lbl, sizeof(st_lbl), "STAGE %d  NOW / BEST", tel.stage);
+        draw_text_argb(buf, kSideW, kSideH, 14, 130, st_lbl, kColCyan, 0, 1);
+        const std::string sline = format_commas(rec.current_stage_score) + " / " + format_commas(pb);
+        draw_text_argb(buf, kSideW, kSideH, 14, 141, sline.c_str(), kColText, 0, 1);
+
+        // Delta vs Stage PB
+        if (pb > 0) {
+            const bool ahead = (rec.current_stage_score >= pb);
+            const uint64_t diff = ahead ? (rec.current_stage_score - pb) : (pb - rec.current_stage_score);
+            const std::string dstr = (ahead ? "PB +" : "TO PB -") + format_commas(diff);
+            draw_text_argb(buf, kSideW, kSideH, 14, 154, dstr.c_str(), ahead ? kColGreen : kColAccent, 0, 1);
+        }
+
+        // TLB 400,000,000 Unlock Meter (Stage 7 Hibachi!)
+        draw_text_argb(buf, kSideW, kSideH, 14, 170, "STAGE 7 TLB (400M)", kColTextDim, 0, 1);
+        const int bar_w = kSideW - 30;
+        const int fill_w = static_cast<int>(std::min<uint64_t>(tel.score, 400000000ull) *
+                                            static_cast<uint64_t>(bar_w) / 400000000ull);
+        fill_rect_argb(buf, kSideW, kSideH, 14, 182, bar_w, 10, 0xFF1A2233u);
+        fill_rect_argb(buf, kSideW, kSideH, 14, 182, fill_w, 10, (tel.score >= 400000000ull) ? kColGreen : kColAccent);
+        draw_outline_argb(buf, kSideW, kSideH, 14, 182, bar_w, 10, kColBorder);
+    } else {
+        draw_text_argb(buf, kSideW, kSideH, 14, 76, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
+        const std::string hi = format_commas(rec.all_time_high_score);
+        draw_text_argb(buf, kSideW, kSideH, 14, 88, hi.c_str(), kColGreen, 0, 1);
+
+        draw_text_argb(buf, kSideW, kSideH, 14, 108, "LIVE RAM TELEMETRY:", kColAccent, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 120, "READY FOR RAM MAP", kColText, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 134, "Save 2 states & run:", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 146, "--diff-states A B", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 160, "or drop ddp2_rammap.ini", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 172, "into your ROM folder!", kColTextDim, 0, 1);
+    }
+
+    // Card 2: Ship Power Level (4-Level System) & Armament (y: 208..330)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 122, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 122, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 212, "SHOT POWER (4 LEVELS)", kColAccent, 0, 1);
+
+    const int plv = tel.ram_calibrated ? tel.power_level : 1;
+    const int pneed = 4 - plv;
+    for (int i = 0; i < 4; ++i) {
+        const int bx = 14 + i * 54;
+        const bool lit = tel.ram_calibrated && (i < plv);
+        const uint32_t col = (i == 3) ? kColRed : ((i == 2) ? kColAccent : kColGreen);
+        fill_rect_argb(buf, kSideW, kSideH, bx, 232, 48, 20, lit ? col : 0xFF1A2233u);
+        draw_outline_argb(buf, kSideW, kSideH, bx, 232, 48, 20, lit ? 0xFFFFFFFFu : kColBorder);
+        const char* plbl = (i == 3) ? "MAX" : (i == 2 ? "LV3" : (i == 1 ? "LV2" : "LV1"));
+        draw_text_argb(buf, kSideW, kSideH, bx + 14, 238, plbl, lit ? 0xFF0A0E17u : kColTextDim, 0, 1);
+    }
+    if (tel.ram_calibrated) {
+        char ptxt[48];
+        if (pneed <= 0) {
+            std::snprintf(ptxt, sizeof(ptxt), "MAX POWER REACHED (LV 4/4)");
+        } else {
+            std::snprintf(ptxt, sizeof(ptxt), "LV %d/4  (+%d P-UP TO MAX)", plv, pneed);
+        }
+        draw_text_argb(buf, kSideW, kSideH, 14, 258, ptxt, (pneed <= 0) ? kColRed : kColTitle, 0, 1);
+
+        // Bomb Stock (0..5) + Lives
+        draw_text_argb(buf, kSideW, kSideH, 14, 276, "BOMBS:", kColTextDim, 0, 1);
+        for (int b = 0; b < 5; ++b) {
+            fill_rect_argb(buf, kSideW, kSideH, 58 + b * 22, 275, 18, 10, (b < tel.bombs) ? kColCyan : 0xFF1A2233u);
+            draw_outline_argb(buf, kSideW, kSideH, 58 + b * 22, 275, 18, 10, kColBorder);
+        }
+        char ltxt[48];
+        std::snprintf(ltxt, sizeof(ltxt), "LIVES: %d    CHAIN: %d HIT", tel.lives, tel.chain_hits);
+        draw_text_argb(buf, kSideW, kSideH, 14, 294, ltxt, kColText, 0, 1);
+
+        // Energy bar
+        draw_text_argb(buf, kSideW, kSideH, 14, 310, "ENRG:", kColTextDim, 0, 1);
+        fill_rect_argb(buf, kSideW, kSideH, 50, 310, 168, 9, 0xFF1A2233u);
+        fill_rect_argb(buf, kSideW, kSideH, 50, 310, (168 * tel.energy_pct) / 100, 9, kColGreen);
+        draw_outline_argb(buf, kSideW, kSideH, 50, 310, 168, 9, kColBorder);
+    } else {
+        draw_text_argb(buf, kSideW, kSideH, 14, 260, "DDP2 POWER: 4 LEVELS", kColText, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 274, "Start LV1 -> +3 'P' = MAX", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 290, "Max Bombs: 5 (Bomb Type)", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 304, "Grazing refills Energy!", kColTextDim, 0, 1);
+    }
+
+    // Card 3: Active Savestate Slot & QoL Controls (y: 338..472)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 338, kSideW - 16, 134, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 338, kSideW - 16, 134, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 338, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 342, "SAVESTATE & PRACTICE", kColAccent, 0, 1);
+
+    char slot_hdr[48];
+    std::snprintf(slot_hdr, sizeof(slot_hdr), "ACTIVE SLOT: %d", active_slot);
+    fill_rect_argb(buf, kSideW, kSideH, 14, 360, kSideW - 28, 34, kColRowSel);
+    draw_outline_argb(buf, kSideW, kSideH, 14, 360, kSideW - 28, 34, kColAccent);
+    draw_text_argb(buf, kSideW, kSideH, 20, 366, slot_hdr, kColTitle, 0, 1);
+    if (active_slot_meta.exists) {
+        draw_text_argb(buf, kSideW, kSideH, 148, 366, "[SAVED]", kColGreen, 0, 1);
+        char sdet[48];
+        std::snprintf(sdet, sizeof(sdet), "F:%llu  %s",
+                      static_cast<unsigned long long>(active_slot_meta.frame_count),
+                      active_slot_meta.timestamp_str.c_str());
+        draw_text_argb(buf, kSideW, kSideH, 20, 380, sdet, kColCyan, 0, 1);
+    } else {
+        draw_text_argb(buf, kSideW, kSideH, 148, 366, "[EMPTY]", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 20, 380, "Press F1/L3 or ESC Menu", kColTextDim, 0, 1);
+    }
+
+    char q1[64], q2[64];
+    std::snprintf(q1, sizeof(q1), "SPEED: %-4s   AUTO: %-4s",
+                  practice_speed_short(spd), autofire_rate_short(af));
+    std::snprintf(q2, sizeof(q2), "HB:%-3s  CRT:%-3s  INT:%-3s",
+                  hitbox ? "ON" : "OFF",
+                  (crt == ScanlineMode::Off) ? "OFF" : (crt == ScanlineMode::Subtle ? "25%" : "50%"),
+                  integer_scale ? "ON" : "FIT");
+    draw_text_argb(buf, kSideW, kSideH, 14, 404, q1, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 418, q2, kColCyan, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 438, "ESC/P: Pause & Slot Menu", kColTitle, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 452, "F1/L3 Save  F9/R3 Load", kColTextDim, 0, 1);
+}
+
+// ============================================================================
+// M2 ShotTriggers-Style Right Sidebar (240x480)
+// ============================================================================
+void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
+                               const Ddp2StageRecords& rec, const hw::PgmInputState& in,
+                               bool rapid_active, int volume_percent, bool muted) {
+    std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
+    draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
+
+    // Card 1: Boss / Midboss Vitality Meter (y: 8..116)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 108, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 108, tel.boss_active ? kColRed : kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 12, "BOSS / MIDBOSS VITALITY",
+                   tel.boss_active ? kColRed : kColAccent, 0, 1);
+
+    // 20-segment high-visibility boss HP bar
+    constexpr int kSegs = 20;
+    const int lit_segs = tel.boss_active ? ((tel.boss_hp_pct * kSegs + 99) / 100) : 0;
+    for (int i = 0; i < kSegs; ++i) {
+        const int sx = 14 + i * 10;
+        const bool lit = (i < lit_segs);
+        const uint32_t col = (tel.boss_hp_pct <= 25) ? kColRed
+                           : (tel.boss_hp_pct <= 60) ? kColAccent : kColGreen;
+        fill_rect_argb(buf, kSideW, kSideH, sx, 34, 8, 28, lit ? col : 0xFF1A2233u);
+    }
+    draw_outline_argb(buf, kSideW, kSideH, 12, 32, 204, 32, kColBorder);
+
+    if (tel.boss_active) {
+        char btxt[64];
+        std::snprintf(btxt, sizeof(btxt), "VITALITY: %3d%%  (%d/%d)",
+                      tel.boss_hp_pct, tel.boss_hp, tel.boss_max_hp);
+        draw_text_argb(buf, kSideW, kSideH, 14, 72, btxt,
+                       (tel.boss_hp_pct <= 25) ? kColRed : kColTitle, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 88,
+                       (tel.boss_hp_pct <= 20) ? "WARNING: ALMOST DESTROYED!" : "ENGAGING TARGET...",
+                       (tel.boss_hp_pct <= 20) ? kColRed : kColGreen, 0, 1);
+    } else if (tel.ram_calibrated) {
+        draw_text_argb(buf, kSideW, kSideH, 14, 74, "STANDBY - NO BOSS ACTIVE", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 90, "Auto-locks on Mid/End Boss", kColCyan, 0, 1);
+    } else {
+        draw_text_argb(buf, kSideW, kSideH, 14, 72, "BOSS HP METER STANDBY", kColTitle, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 88, "Awaiting v102 RAM offset", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 100, "(ddp2_rammap.ini)", kColCyan, 0, 1);
+    }
+
+    // Card 2: 7-Stage Progress & Per-Stage Personal Bests (y: 124..312)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 124, kSideW - 16, 188, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 124, kSideW - 16, 188, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 124, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 128, "STAGE LADDER & BESTS", kColAccent, 0, 1);
+
+    for (int st = 1; st <= 7; ++st) {
+        const int ry = 144 + (st - 1) * 23;
+        const bool active = tel.ram_calibrated && (st == tel.stage);
+        if (active) {
+            fill_rect_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColRowSel);
+            draw_outline_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColAccent);
+        } else if ((st & 1) == 0) {
+            fill_rect_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColPanelAlt);
+        }
+        char slbl[48];
+        std::snprintf(slbl, sizeof(slbl), "%sS%d %.12s", active ? ">" : " ", st, ddp2_stage_name(st));
+        draw_text_argb(buf, kSideW, kSideH, 14, ry + 6, slbl, active ? kColTitle : kColText, 0, 1);
+
+        const uint64_t pb = rec.stage_best_score[static_cast<size_t>(st - 1)];
+        char pbl[24];
+        if (pb > 0) {
+            if (pb >= 1000000ull) std::snprintf(pbl, sizeof(pbl), "%lluM", static_cast<unsigned long long>(pb / 1000000ull));
+            else if (pb >= 1000ull) std::snprintf(pbl, sizeof(pbl), "%lluK", static_cast<unsigned long long>(pb / 1000ull));
+            else std::snprintf(pbl, sizeof(pbl), "%llu", static_cast<unsigned long long>(pb));
+        } else {
+            std::snprintf(pbl, sizeof(pbl), "---");
+        }
+        draw_text_argb(buf, kSideW, kSideH, 186, ry + 6, pbl, pb > 0 ? kColGreen : kColTextDim, 0, 1);
+    }
+
+    // Card 3: M2 Live Arcade Input & ICS2115 Audio Monitor (y: 320..472)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 152, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 152, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 324, "M2 INPUT & AUDIO MONITOR", kColAccent, 0, 1);
+
+    // 8-Way Arcade Stick Gate (left side of card)
+    const int gx = 20, gy = 346;
+    fill_rect_argb(buf, kSideW, kSideH, gx, gy, 54, 54, 0xFF0E1420u);
+    draw_outline_argb(buf, kSideW, kSideH, gx, gy, 54, 54, kColBorder);
+    const uint32_t d_off = 0xFF232E42u;
+    fill_rect_argb(buf, kSideW, kSideH, gx + 20, gy + 4,  14, 14, in.p1_up    ? kColAccent : d_off);
+    fill_rect_argb(buf, kSideW, kSideH, gx + 20, gy + 36, 14, 14, in.p1_down  ? kColAccent : d_off);
+    fill_rect_argb(buf, kSideW, kSideH, gx + 4,  gy + 20, 14, 14, in.p1_left  ? kColAccent : d_off);
+    fill_rect_argb(buf, kSideW, kSideH, gx + 36, gy + 20, 14, 14, in.p1_right ? kColAccent : d_off);
+    // Ball-top shifted in live input direction
+    const int dx = (in.p1_right ? 8 : 0) - (in.p1_left ? 8 : 0);
+    const int dy = (in.p1_down  ? 8 : 0) - (in.p1_up   ? 8 : 0);
+    fill_rect_argb(buf, kSideW, kSideH, gx + 21 + dx, gy + 21 + dy, 12, 12, kColRed);
+    draw_outline_argb(buf, kSideW, kSideH, gx + 21 + dx, gy + 21 + dy, 12, 12, 0xFFFFFFFFu);
+
+    // 4 Arcade Buttons (right side of card)
+    auto draw_big_btn = [&](int bx, int by, const char* lbl, bool active, uint32_t col) {
+        fill_rect_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? col : 0xFF1A2233u);
+        draw_outline_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? 0xFFFFFFFFu : kColBorder);
+        draw_text_argb(buf, kSideW, kSideH, bx + 6, by + 7, lbl, active ? 0xFF0A0E17u : kColTextDim, 0, 1);
+    };
+    draw_big_btn(88,  346, "A: SHOT", in.p1_b1, kColRed);
+    draw_big_btn(156, 346, "B: BOMB", in.p1_b2, kColGreen);
+    draw_big_btn(88,  376, "C: ENRG", in.p1_b3, kColCyan);
+    draw_big_btn(156, 376, "R: AUTO", rapid_active, kColTitle);
+
+    // ICS2115 32-Voice Polyphony Bar + FPS/Volume
+    char vtxt[48];
+    std::snprintf(vtxt, sizeof(vtxt), "ICS2115 VOICES: %2d/32", tel.active_voices);
+    draw_text_argb(buf, kSideW, kSideH, 14, 412, vtxt, kColCyan, 0, 1);
+    fill_rect_argb(buf, kSideW, kSideH, 14, 424, 212, 10, 0xFF1A2233u);
+    const int vw = (212 * std::clamp(tel.active_voices, 0, 32)) / 32;
+    fill_rect_argb(buf, kSideW, kSideH, 14, 424, vw, 10, (tel.active_voices > 24) ? kColAccent : kColGreen);
+    draw_outline_argb(buf, kSideW, kSideH, 14, 424, 212, 10, kColBorder);
+
+    char ftxt[64];
+    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f  SPR:%3d  VOL:%s",
+                  tel.fps, tel.sprite_count,
+                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
+    draw_text_argb(buf, kSideW, kSideH, 14, 444, ftxt, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 456, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
+}
+
+// ============================================================================
+// In-Game Pause & Savestate Browser Modal (600x420)
+// ============================================================================
+constexpr int kPauseActionCount = 12;
+
+void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int active_slot,
+                       const std::array<StateSlotMeta, 10>& slots,
+                       bool fullscreen, bool side_gadgets, PracticeSpeed spd,
+                       AutofireRate af, bool hitbox, ScanlineMode crt,
+                       int volume_percent, bool muted) {
+    std::fill(buf, buf + static_cast<size_t>(kMenuW) * kMenuH, kColBg);
+    draw_outline_argb(buf, kMenuW, kMenuH, 0, 0, kMenuW, kMenuH, kColAccent);
+    draw_outline_argb(buf, kMenuW, kMenuH, 1, 1, kMenuW - 2, kMenuH - 2, kColAccent);
+
+    // Header
+    fill_rect_argb(buf, kMenuW, kMenuH, 2, 2, kMenuW - 4, 38, kColPanel);
+    fill_rect_argb(buf, kMenuW, kMenuH, 2, 40, kMenuW - 4, 2, kColAccent);
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 10, "PAUSED - SAVESTATES & SETTINGS", kColTitle, 0, 2);
+
+    char sbadge[32];
+    std::snprintf(sbadge, sizeof(sbadge), "ACTIVE: SLOT %d", active_slot);
+    draw_text_argb(buf, kMenuW, kMenuH, 468, 16, sbadge, kColGreen, 0, 1);
+
+    // Left Column: Actions & Live Settings (x: 14..284, y: 52..374)
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 48, "GAME & QOL MENU",
+                   active_pane == 0 ? kColAccent : kColTextDim, 0, 1);
+    fill_rect_argb(buf, kMenuW, kMenuH, 14, 60, 272, 318, kColPanel);
+    draw_outline_argb(buf, kMenuW, kMenuH, 14, 60, 272, 318,
+                      active_pane == 0 ? kColAccent : kColBorder);
+
+    char labels[kPauseActionCount][48];
+    std::snprintf(labels[0],  48, "RESUME GAME");
+    std::snprintf(labels[1],  48, "SAVE TO SLOT %d", active_slot);
+    std::snprintf(labels[2],  48, "LOAD FROM SLOT %d", active_slot);
+    std::snprintf(labels[3],  48, "DISPLAY: %s", fullscreen ? "FULLSCREEN" : "WINDOWED");
+    std::snprintf(labels[4],  48, "M2 GADGETS: %s", side_gadgets ? "ON" : "OFF");
+    std::snprintf(labels[5],  48, "SLOW-MO: %s", practice_speed_short(spd));
+    std::snprintf(labels[6],  48, "AUTOFIRE: %s", autofire_rate_short(af));
+    std::snprintf(labels[7],  48, "HITBOX OVERLAY: %s", hitbox ? "ON" : "OFF");
+    std::snprintf(labels[8],  48, "CRT SCANLINES: %s", scanline_mode_name(crt));
+    std::snprintf(labels[9],  48, "VOLUME: %s", muted ? "MUTED" : (std::to_string(volume_percent) + "%").c_str());
+    std::snprintf(labels[10], 48, "SOFT RESET MACHINE");
+    std::snprintf(labels[11], 48, "RETURN TO LAUNCHER");
+
+    for (int i = 0; i < kPauseActionCount; ++i) {
+        const int ry = 66 + i * 25;
+        const bool sel = (active_pane == 0 && i == action_idx);
+        if (sel) {
+            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 264, 22, kColRowSel);
+            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 264, 22, kColAccent);
+        }
+        uint32_t col = sel ? kColTitle : kColText;
+        if (i == 0) col = sel ? kColGreen : kColGreen;
+        if (i == 11) col = sel ? kColRed : 0xFFFF8A80u;
+        draw_text_argb(buf, kMenuW, kMenuH, 26, ry + 7, labels[i], col, 0, 1);
+    }
+
+    // Right Column: 10-Slot Visual Savestate Browser (x: 298..586, y: 60..378)
+    draw_text_argb(buf, kMenuW, kMenuH, 300, 48, "SAVESTATE SLOTS (0 - 9)",
+                   active_pane == 1 ? kColAccent : kColTextDim, 0, 1);
+    fill_rect_argb(buf, kMenuW, kMenuH, 298, 60, 288, 318, kColPanel);
+    draw_outline_argb(buf, kMenuW, kMenuH, 298, 60, 288, 318,
+                      active_pane == 1 ? kColAccent : kColBorder);
+
+    for (int s = 0; s < 10; ++s) {
+        const int ry = 66 + s * 27;
+        const bool sel = (s == active_slot);
+        if (sel) {
+            fill_rect_argb(buf, kMenuW, kMenuH, 302, ry, 280, 24, kColRowSel);
+            draw_outline_argb(buf, kMenuW, kMenuH, 302, ry, 280, 24,
+                              active_pane == 1 ? kColAccent : kColCyan);
+        } else if ((s & 1) == 1) {
+            fill_rect_argb(buf, kMenuW, kMenuH, 302, ry, 280, 24, kColPanelAlt);
+        }
+
+        char sname[32];
+        std::snprintf(sname, sizeof(sname), "%sSLOT %d", sel ? ">" : " ", s);
+        draw_text_argb(buf, kMenuW, kMenuH, 308, ry + 8, sname, sel ? kColTitle : kColText, 0, 1);
+
+        if (slots[static_cast<size_t>(s)].exists) {
+            draw_text_argb(buf, kMenuW, kMenuH, 366, ry + 8, "SAVED", kColGreen, 0, 1);
+            char meta[48];
+            std::snprintf(meta, sizeof(meta), "F:%-6llu %s",
+                          static_cast<unsigned long long>(slots[static_cast<size_t>(s)].frame_count),
+                          slots[static_cast<size_t>(s)].timestamp_str.c_str());
+            draw_text_argb(buf, kMenuW, kMenuH, 414, ry + 8, meta, kColCyan, 0, 1);
+        } else {
+            draw_text_argb(buf, kMenuW, kMenuH, 366, ry + 8, "EMPTY", kColTextDim, 0, 1);
+        }
+    }
+
+    // Quick Save / Quick Load clickable buttons at bottom of slot column
+    fill_rect_argb(buf, kMenuW, kMenuH, 306, 342, 130, 28, 0xFF1F6F43u);
+    draw_outline_argb(buf, kMenuW, kMenuH, 306, 342, 130, 28, kColGreen);
+    draw_text_argb(buf, kMenuW, kMenuH, 326, 352, "SAVE (S / F1)", 0xFFFFFFFFu, 0, 1);
+
+    const bool has_slot = slots[static_cast<size_t>(active_slot)].exists;
+    fill_rect_argb(buf, kMenuW, kMenuH, 448, 342, 130, 28, has_slot ? 0xFF1B4F72u : kColPanelAlt);
+    draw_outline_argb(buf, kMenuW, kMenuH, 448, 342, 130, 28, has_slot ? kColCyan : kColBorder);
+    draw_text_argb(buf, kMenuW, kMenuH, 468, 352, "LOAD (L / F9)", has_slot ? 0xFFFFFFFFu : kColTextDim, 0, 1);
+
+    // Footer hints
+    fill_rect_argb(buf, kMenuW, kMenuH, 2, 388, kMenuW - 4, 30, kColPanel);
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 398,
+                   "UP/DN: Select   TAB/LEFT/RIGHT: Switch Column   ENTER/A: Confirm   ESC/B: Resume",
+                   kColTextDim, 0, 1);
 }
 
 struct PadState {
@@ -256,7 +670,6 @@ struct PadState {
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT)  || lx < -kDeadzone) in.p1_left  = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx >  kDeadzone) in.p1_right = true;
 
-            // A = Manual Shot / Hold for Laser; X or RT = Rapid-Fire Shot A (acts as Shot when AF=OFF)
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A))             in.p1_b1 = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_X) || rt > 10000) rapid_fire_held = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B))             in.p1_b2 = true;
@@ -322,6 +735,8 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       config_(config),
       tate_mode_(config.tate_mode),
       integer_scaling_(config.integer_scaling),
+      fullscreen_(config.fullscreen),
+      side_gadgets_(config.side_gadgets),
       scanlines_(config.scanlines),
       autofire_rate_(config.autofire_rate),
       hitbox_overlay_(config.hitbox_overlay),
@@ -403,11 +818,15 @@ int ShellApp::run() {
     const std::string title = std::string("DoDonPachi II: Bee Storm - ")
                             + (is_native ? "Native Recompiled [" : "PGM Shell [")
                             + roms_.set_name + "]";
+    uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    if (fullscreen_) {
+        win_flags |= static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP);
+    }
     SDL_Window* window = SDL_CreateWindow(
         title.c_str(),
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         win_w, win_h,
-        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
+        win_flags
     );
     if (!window) {
         std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -428,7 +847,6 @@ int ShellApp::run() {
         return 1;
     }
 
-    // Two streaming textures: 448x224 landscape and 224x448 TATE
     SDL_Texture* tex_land = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         hw::Igs023Video::kWidth, hw::Igs023Video::kHeight
@@ -437,8 +855,16 @@ int ShellApp::run() {
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         hw::Igs023Video::kHeight, hw::Igs023Video::kWidth
     );
+    SDL_Texture* tex_left_side = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kSideW, kSideH
+    );
+    SDL_Texture* tex_right_side = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kSideW, kSideH
+    );
+    SDL_Texture* tex_pause = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kMenuW, kMenuH
+    );
 
-    // Optional SDL2 Audio device
     AudioRing audio_ring;
     audio_ring.muted = muted_;
     audio_ring.volume_percent = volume_percent_;
@@ -457,7 +883,27 @@ int ShellApp::run() {
         }
     }
 
+    // Initialize M2 Telemetry & Stage PB Tracker + Savestate Slot Cache
+    const std::filesystem::path data_dir = !config_.rom_dir.empty()
+        ? config_.rom_dir
+        : (!config_.nvram_path.empty() ? config_.nvram_path.parent_path() : std::filesystem::path("."));
+    Ddp2TelemetryTracker tracker;
+    tracker.init(load_ddp2_ram_map(data_dir, roms_.version),
+                 data_dir / (roms_.set_name + "_records.ini"));
+
+    std::array<StateSlotMeta, 10> slot_metas{};
+    auto refresh_all_slots = [&]() {
+        for (int s = 0; s < 10; ++s) {
+            inspect_state_slot(slot_path(s), slot_metas[static_cast<size_t>(s)]);
+        }
+    };
+    refresh_all_slots();
+
     std::vector<uint32_t> display_buf(static_cast<size_t>(hw::Igs023Video::kWidth) * hw::Igs023Video::kHeight);
+    std::vector<uint32_t> left_side_buf(static_cast<size_t>(kSideW) * kSideH);
+    std::vector<uint32_t> right_side_buf(static_cast<size_t>(kSideW) * kSideH);
+    std::vector<uint32_t> pause_buf(static_cast<size_t>(kMenuW) * kMenuH);
+
     constexpr int kAudioSamplesPerFrame = static_cast<int>(hw::PgmSoundSystem::kOutputRateHz / hw::PgmMachine::kFrameRateHz + 0.5);
     std::vector<int16_t> frame_audio(static_cast<size_t>(kAudioSamplesPerFrame) * 2);
 
@@ -471,13 +917,19 @@ int ShellApp::run() {
 
     AutofireGenerator autofire_gen;
     std::string toast_msg;
-    uint32_t toast_color = 0xFFFFD54Fu;
+    uint32_t toast_color = kColTitle;
     uint32_t toast_until_ms = 0;
 
-    auto show_toast = [&](const std::string& msg, uint32_t col = 0xFFFFD54Fu) {
+    auto show_toast = [&](const std::string& msg, uint32_t col = kColTitle) {
         toast_msg = msg;
         toast_color = col;
         toast_until_ms = SDL_GetTicks() + 1800u;
+    };
+
+    auto toggle_fullscreen = [&]() {
+        fullscreen_ = !fullscreen_;
+        SDL_SetWindowFullscreen(window, fullscreen_ ? static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u);
+        show_toast(fullscreen_ ? "FULLSCREEN: ON" : "FULLSCREEN: WINDOWED");
     };
 
     auto do_save_state = [&]() {
@@ -487,32 +939,114 @@ int ShellApp::run() {
             std::filesystem::create_directories(p.parent_path(), ec);
         }
         if (machine_.save_state_file(p)) {
-            show_toast("SAVED STATE SLOT " + std::to_string(state_slot_), 0xFF3DDB6Eu);
+            inspect_state_slot(p, slot_metas[static_cast<size_t>(state_slot_)]);
+            show_toast("SAVED STATE SLOT " + std::to_string(state_slot_), kColGreen);
             std::printf("[State] Saved slot %d -> %s\n", state_slot_, p.string().c_str());
             std::fflush(stdout);
         } else {
-            show_toast("SAVE FAILED (SLOT " + std::to_string(state_slot_) + ")", 0xFFFF5A5Fu);
+            show_toast("SAVE FAILED (SLOT " + std::to_string(state_slot_) + ")", kColRed);
         }
     };
 
-    auto do_load_state = [&]() {
+    auto do_load_state = [&]() -> bool {
         const auto p = slot_path(state_slot_);
         if (machine_.load_state_file(p)) {
             audio_ring.clear();
             autofire_gen.reset();
             next_frame_tick = SDL_GetPerformanceCounter();
-            show_toast("LOADED STATE SLOT " + std::to_string(state_slot_), 0xFF4FC3F7u);
+            show_toast("LOADED STATE SLOT " + std::to_string(state_slot_), kColCyan);
             std::printf("[State] Loaded slot %d <- %s\n", state_slot_, p.string().c_str());
             std::fflush(stdout);
-        } else {
-            show_toast("NO STATE IN SLOT " + std::to_string(state_slot_), 0xFFFF5A5Fu);
+            return true;
         }
+        show_toast("NO STATE IN SLOT " + std::to_string(state_slot_), kColRed);
+        return false;
+    };
+
+    // Pause menu UI state
+    int menu_pane = 0;   // 0 = Actions, 1 = Savestate Slots (0..9)
+    int menu_action = 0; // 0..kPauseActionCount-1
+    SDL_Rect pause_dst_rect{};
+
+    auto open_pause_menu = [&]() {
+        pause_menu_open_ = true;
+        paused_ = true;
+        audio_ring.clear();
+        refresh_all_slots();
+    };
+    auto close_pause_menu = [&]() {
+        pause_menu_open_ = false;
+        paused_ = false;
+        next_frame_tick = SDL_GetPerformanceCounter();
     };
 
     bool running = true;
     bool step_one_frame = false;
 
+    auto execute_pause_action = [&](int act, int delta) {
+        switch (act) {
+            case 0: close_pause_menu(); break;
+            case 1: do_save_state(); break;
+            case 2: if (do_load_state()) close_pause_menu(); break;
+            case 3: toggle_fullscreen(); break;
+            case 4:
+                side_gadgets_ = !side_gadgets_;
+                show_toast(side_gadgets_ ? "M2 SIDE GADGETS: ON" : "M2 SIDE GADGETS: OFF");
+                break;
+            case 5:
+                practice_speed_ = static_cast<PracticeSpeed>((static_cast<int>(practice_speed_) + delta + 3) % 3);
+                break;
+            case 6:
+                autofire_rate_ = static_cast<AutofireRate>((static_cast<int>(autofire_rate_) + delta + 5) % 5);
+                autofire_gen.reset();
+                break;
+            case 7: hitbox_overlay_ = !hitbox_overlay_; break;
+            case 8:
+                scanlines_ = static_cast<ScanlineMode>((static_cast<int>(scanlines_) + delta + 3) % 3);
+                break;
+            case 9: {
+                int v = muted_ ? 0 : volume_percent_;
+                v += delta * 10;
+                if (v < 0) v = 100;
+                if (v > 100) v = 0;
+                muted_ = (v == 0);
+                if (v > 0) volume_percent_ = v;
+                audio_ring.muted = muted_;
+                audio_ring.volume_percent = volume_percent_;
+                break;
+            }
+            case 10:
+                machine_.reset();
+                audio_ring.clear();
+                autofire_gen.reset();
+                close_pause_menu();
+                show_toast("MACHINE RESET", kColAccent);
+                break;
+            case 11:
+                running = false;
+                break;
+            default: break;
+        }
+    };
+
     while (running) {
+        int cur_w = 0, cur_h = 0;
+        SDL_GetRendererOutputSize(renderer, &cur_w, &cur_h);
+
+        // Compute centered Pause Menu rect for mouse hit-testing
+        {
+            const double ma = static_cast<double>(kMenuW) / static_cast<double>(kMenuH);
+            const int max_w = static_cast<int>(cur_w * 0.90);
+            const int max_h = static_cast<int>(cur_h * 0.90);
+            int mw = std::min(kMenuW * 2, max_w);
+            int mh = static_cast<int>(mw / ma + 0.5);
+            if (mh > max_h) {
+                mh = max_h;
+                mw = static_cast<int>(mh * ma + 0.5);
+            }
+            pause_dst_rect = { (cur_w - mw) / 2, (cur_h - mh) / 2, mw, mh };
+        }
+
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
@@ -526,136 +1060,304 @@ int ShellApp::run() {
                     pad.close();
                     pad.scan_all();
                 }
-            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
-                    do_save_state();
-                } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
-                    do_load_state();
-                }
-            } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
-                const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
-                if (alt_held && (ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER)) {
-                    fullscreen_ = !fullscreen_;
-                    SDL_SetWindowFullscreen(window, fullscreen_ ? static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u);
-                    show_toast(fullscreen_ ? "FULLSCREEN: ON" : "FULLSCREEN: WINDOWED");
-                    continue;
-                }
-                switch (ev.key.keysym.sym) {
-                    case SDLK_ESCAPE:
-                        running = false;
-                        break;
-                    case SDLK_F1:
-                        do_save_state();
-                        break;
-                    case SDLK_F9:
-                        do_load_state();
-                        break;
-                    case SDLK_LEFTBRACKET:
-                        state_slot_ = (state_slot_ + 9) % 10;
-                        show_toast("STATE SLOT: " + std::to_string(state_slot_));
-                        break;
-                    case SDLK_RIGHTBRACKET:
-                        state_slot_ = (state_slot_ + 1) % 10;
-                        show_toast("STATE SLOT: " + std::to_string(state_slot_));
-                        break;
-                    case SDLK_F3:
-                        machine_.reset();
-                        audio_ring.clear();
-                        autofire_gen.reset();
-                        show_toast("MACHINE RESET", 0xFFFFB300u);
-                        break;
-                    case SDLK_F4:
-                        tate_mode_ = !tate_mode_;
-                        if (!fullscreen_) {
-                            compute_window_dims(win_w, win_h);
-                            SDL_SetWindowSize(window, win_w, win_h);
-                        }
-                        show_toast(tate_mode_ ? "DISPLAY: TATE (270 CCW)" : "DISPLAY: LANDSCAPE");
-                        break;
-                    case SDLK_F5:
-                        paused_ = !paused_;
-                        if (paused_) audio_ring.clear();
-                        show_toast(paused_ ? "PAUSED (F7: STEP)" : "RESUMED");
-                        break;
-                    case SDLK_F6:
-                        muted_ = !muted_;
-                        audio_ring.muted = muted_;
-                        show_toast(muted_ ? "AUDIO: MUTED" : ("AUDIO: " + std::to_string(volume_percent_) + "%"));
-                        break;
-                    case SDLK_F7:
-                        if (paused_) {
-                            step_one_frame = true;
-                        }
-                        break;
-                    case SDLK_F8:
-                        show_hud_ = !show_hud_;
-                        break;
-                    case SDLK_F10:
-                        practice_speed_ = static_cast<PracticeSpeed>((static_cast<uint8_t>(practice_speed_) + 1u) % 3u);
-                        next_frame_tick = SDL_GetPerformanceCounter();
-                        if (practice_speed_ != PracticeSpeed::Full) audio_ring.clear();
-                        show_toast(std::string("SPEED: ") + practice_speed_short(practice_speed_));
-                        break;
-                    case SDLK_F11:
-                        autofire_rate_ = static_cast<AutofireRate>((static_cast<uint8_t>(autofire_rate_) + 1u) % 5u);
-                        autofire_gen.reset();
-                        show_toast(std::string("AUTOFIRE: ") + autofire_rate_name(autofire_rate_));
-                        break;
-                    case SDLK_h:
-                        hitbox_overlay_ = !hitbox_overlay_;
-                        show_toast(hitbox_overlay_ ? "HITBOX OVERLAY: ON" : "HITBOX OVERLAY: OFF",
-                                   hitbox_overlay_ ? 0xFF3DDB6Eu : 0xFFFFD54Fu);
-                        break;
-                    case SDLK_g:
-                        scanlines_ = static_cast<ScanlineMode>((static_cast<uint8_t>(scanlines_) + 1u) % 3u);
-                        show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
-                        break;
-                    case SDLK_i:
-                        integer_scaling_ = !integer_scaling_;
-                        show_toast(integer_scaling_ ? "INTEGER SCALING: ON" : "INTEGER SCALING: FIT");
-                        break;
-                    case SDLK_MINUS:
-                    case SDLK_KP_MINUS:
-                        volume_percent_ = std::max(0, volume_percent_ - 10);
-                        audio_ring.volume_percent = volume_percent_;
-                        show_toast("VOLUME: " + std::to_string(volume_percent_) + "%");
-                        break;
-                    case SDLK_EQUALS:
-                    case SDLK_KP_PLUS:
-                        volume_percent_ = std::min(100, volume_percent_ + 10);
-                        muted_ = false;
-                        audio_ring.muted = false;
-                        audio_ring.volume_percent = volume_percent_;
-                        show_toast("VOLUME: " + std::to_string(volume_percent_) + "%");
-                        break;
-                    case SDLK_F12: {
-                        char fname[64];
-                        std::snprintf(fname, sizeof(fname), "ddp2_shot_%03d.bmp", shot_num++);
-                        const int sw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
-                        const int sh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
-                        SDL_Surface* surf = SDL_CreateRGBSurfaceFrom(
-                            display_buf.data(), sw, sh, 32, sw * 4,
-                            0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u
-                        );
-                        if (surf) {
-                            SDL_SaveBMP(surf, fname);
-                            SDL_FreeSurface(surf);
-                            show_toast(std::string("SHOT: ") + fname, 0xFF3DDB6Eu);
-                            std::printf("[Shell] Saved screenshot: %s\n", fname);
-                            std::fflush(stdout);
-                        }
-                        break;
+            } else if (pause_menu_open_) {
+                // ============================================================
+                // Pause & Savestate Menu Input Handling (Keyboard / Pad / Mouse)
+                // ============================================================
+                if (ev.type == SDL_KEYDOWN) {
+                    const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
+                    if (alt_held && (ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER)) {
+                        toggle_fullscreen();
+                        continue;
                     }
-                    default:
-                        break;
+                    switch (ev.key.keysym.sym) {
+                        case SDLK_ESCAPE:
+                        case SDLK_p:
+                        case SDLK_F5:
+                            close_pause_menu();
+                            break;
+                        case SDLK_TAB:
+                            menu_pane = 1 - menu_pane;
+                            break;
+                        case SDLK_UP:
+                        case SDLK_w:
+                            if (menu_pane == 0) menu_action = (menu_action + kPauseActionCount - 1) % kPauseActionCount;
+                            else                state_slot_ = (state_slot_ + 9) % 10;
+                            break;
+                        case SDLK_DOWN:
+                        case SDLK_s:
+                            if (ev.key.keysym.sym == SDLK_s && menu_pane == 1) {
+                                do_save_state();
+                            } else if (menu_pane == 0) {
+                                menu_action = (menu_action + 1) % kPauseActionCount;
+                            } else {
+                                state_slot_ = (state_slot_ + 1) % 10;
+                            }
+                            break;
+                        case SDLK_LEFT:
+                        case SDLK_a:
+                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) {
+                                execute_pause_action(menu_action, -1);
+                            } else {
+                                menu_pane = 1 - menu_pane;
+                            }
+                            break;
+                        case SDLK_RIGHT:
+                        case SDLK_d:
+                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) {
+                                execute_pause_action(menu_action, +1);
+                            } else {
+                                menu_pane = 1 - menu_pane;
+                            }
+                            break;
+                        case SDLK_RETURN:
+                        case SDLK_KP_ENTER:
+                        case SDLK_SPACE:
+                            if (menu_pane == 0) {
+                                execute_pause_action(menu_action, +1);
+                            } else {
+                                if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
+                                    if (do_load_state()) close_pause_menu();
+                                } else {
+                                    do_save_state();
+                                }
+                            }
+                            break;
+                        case SDLK_F1:
+                            do_save_state();
+                            break;
+                        case SDLK_F9:
+                        case SDLK_l:
+                            if (do_load_state()) close_pause_menu();
+                            break;
+                        case SDLK_F7:
+                            step_one_frame = true;
+                            break;
+                        case SDLK_LEFTBRACKET:
+                            state_slot_ = (state_slot_ + 9) % 10;
+                            break;
+                        case SDLK_RIGHTBRACKET:
+                            state_slot_ = (state_slot_ + 1) % 10;
+                            break;
+                        default: break;
+                    }
+                } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    switch (ev.cbutton.button) {
+                        case SDL_CONTROLLER_BUTTON_B:
+                        case SDL_CONTROLLER_BUTTON_GUIDE:
+                            close_pause_menu();
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                            if (menu_pane == 0) menu_action = (menu_action + kPauseActionCount - 1) % kPauseActionCount;
+                            else                state_slot_ = (state_slot_ + 9) % 10;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                            if (menu_pane == 0) menu_action = (menu_action + 1) % kPauseActionCount;
+                            else                state_slot_ = (state_slot_ + 1) % 10;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) execute_pause_action(menu_action, -1);
+                            else menu_pane = 0;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) execute_pause_action(menu_action, +1);
+                            else menu_pane = 1;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+                        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                        case SDL_CONTROLLER_BUTTON_Y:
+                            menu_pane = 1 - menu_pane;
+                            break;
+                        case SDL_CONTROLLER_BUTTON_X:
+                        case SDL_CONTROLLER_BUTTON_LEFTSTICK:
+                            do_save_state();
+                            break;
+                        case SDL_CONTROLLER_BUTTON_RIGHTSTICK:
+                            if (do_load_state()) close_pause_menu();
+                            break;
+                        case SDL_CONTROLLER_BUTTON_A:
+                        case SDL_CONTROLLER_BUTTON_START:
+                            if (menu_pane == 0) {
+                                execute_pause_action(menu_action, +1);
+                            } else {
+                                if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
+                                    if (do_load_state()) close_pause_menu();
+                                } else {
+                                    do_save_state();
+                                }
+                            }
+                            break;
+                        default: break;
+                    }
+                } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
+                    if (pause_dst_rect.w > 0 && pause_dst_rect.h > 0) {
+                        const int mx = (ev.button.x - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
+                        const int my = (ev.button.y - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
+                        // Action rows (x: 18..282, y: 66..366)
+                        if (mx >= 18 && mx < 282 && my >= 66 && my < 66 + kPauseActionCount * 25) {
+                            menu_pane = 0;
+                            menu_action = (my - 66) / 25;
+                            execute_pause_action(menu_action, +1);
+                        }
+                        // Slot rows (x: 302..582, y: 66..336)
+                        if (mx >= 302 && mx < 582 && my >= 66 && my < 66 + 10 * 27) {
+                            menu_pane = 1;
+                            state_slot_ = (my - 66) / 27;
+                            if (ev.button.clicks >= 2 && slot_metas[static_cast<size_t>(state_slot_)].exists) {
+                                if (do_load_state()) close_pause_menu();
+                            }
+                        }
+                        // SAVE / LOAD buttons
+                        if (mx >= 306 && mx < 436 && my >= 342 && my < 370) {
+                            do_save_state();
+                        } else if (mx >= 448 && mx < 578 && my >= 342 && my < 370) {
+                            if (do_load_state()) close_pause_menu();
+                        }
+                    }
+                }
+            } else {
+                // ============================================================
+                // Live Gameplay Input & QoL Hotkeys
+                // ============================================================
+                if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
+                        do_save_state();
+                    } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+                        do_load_state();
+                    } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                        open_pause_menu();
+                    } else if (pad.controller &&
+                               ((ev.cbutton.button == SDL_CONTROLLER_BUTTON_START &&
+                                 SDL_GameControllerGetButton(pad.controller, SDL_CONTROLLER_BUTTON_BACK)) ||
+                                (ev.cbutton.button == SDL_CONTROLLER_BUTTON_BACK &&
+                                 SDL_GameControllerGetButton(pad.controller, SDL_CONTROLLER_BUTTON_START)))) {
+                        open_pause_menu();
+                    }
+                } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
+                    const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
+                    if (alt_held && (ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER)) {
+                        toggle_fullscreen();
+                        continue;
+                    }
+                    switch (ev.key.keysym.sym) {
+                        case SDLK_ESCAPE:
+                        case SDLK_p:
+                        case SDLK_F5:
+                            open_pause_menu();
+                            break;
+                        case SDLK_F1:
+                            do_save_state();
+                            break;
+                        case SDLK_F9:
+                            do_load_state();
+                            break;
+                        case SDLK_LEFTBRACKET:
+                            state_slot_ = (state_slot_ + 9) % 10;
+                            show_toast("ACTIVE SLOT: " + std::to_string(state_slot_) +
+                                       (slot_metas[static_cast<size_t>(state_slot_)].exists ? " [SAVED]" : " [EMPTY]"));
+                            break;
+                        case SDLK_RIGHTBRACKET:
+                            state_slot_ = (state_slot_ + 1) % 10;
+                            show_toast("ACTIVE SLOT: " + std::to_string(state_slot_) +
+                                       (slot_metas[static_cast<size_t>(state_slot_)].exists ? " [SAVED]" : " [EMPTY]"));
+                            break;
+                        case SDLK_F3:
+                            machine_.reset();
+                            audio_ring.clear();
+                            autofire_gen.reset();
+                            show_toast("MACHINE RESET", kColAccent);
+                            break;
+                        case SDLK_F4:
+                            tate_mode_ = !tate_mode_;
+                            if (!fullscreen_) {
+                                compute_window_dims(win_w, win_h);
+                                SDL_SetWindowSize(window, win_w, win_h);
+                            }
+                            show_toast(tate_mode_ ? "DISPLAY: TATE (270 CCW)" : "DISPLAY: LANDSCAPE");
+                            break;
+                        case SDLK_F6:
+                            muted_ = !muted_;
+                            audio_ring.muted = muted_;
+                            show_toast(muted_ ? "AUDIO: MUTED" : ("AUDIO: " + std::to_string(volume_percent_) + "%"));
+                            break;
+                        case SDLK_F7:
+                            if (paused_) step_one_frame = true;
+                            break;
+                        case SDLK_F8:
+                            show_hud_ = !show_hud_;
+                            break;
+                        case SDLK_F10:
+                            practice_speed_ = static_cast<PracticeSpeed>((static_cast<uint8_t>(practice_speed_) + 1u) % 3u);
+                            next_frame_tick = SDL_GetPerformanceCounter();
+                            if (practice_speed_ != PracticeSpeed::Full) audio_ring.clear();
+                            show_toast(std::string("SPEED: ") + practice_speed_short(practice_speed_));
+                            break;
+                        case SDLK_F11:
+                            autofire_rate_ = static_cast<AutofireRate>((static_cast<uint8_t>(autofire_rate_) + 1u) % 5u);
+                            autofire_gen.reset();
+                            show_toast(std::string("AUTOFIRE: ") + autofire_rate_name(autofire_rate_));
+                            break;
+                        case SDLK_h:
+                            hitbox_overlay_ = !hitbox_overlay_;
+                            show_toast(hitbox_overlay_ ? "HITBOX OVERLAY: ON" : "HITBOX OVERLAY: OFF",
+                                       hitbox_overlay_ ? kColGreen : kColTitle);
+                            break;
+                        case SDLK_g:
+                            scanlines_ = static_cast<ScanlineMode>((static_cast<uint8_t>(scanlines_) + 1u) % 3u);
+                            show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
+                            break;
+                        case SDLK_i:
+                            integer_scaling_ = !integer_scaling_;
+                            show_toast(integer_scaling_ ? "INTEGER SCALING: ON" : "INTEGER SCALING: FIT");
+                            break;
+                        case SDLK_m:
+                            side_gadgets_ = !side_gadgets_;
+                            show_toast(side_gadgets_ ? "M2 SIDE GADGETS: ON" : "M2 SIDE GADGETS: OFF");
+                            break;
+                        case SDLK_MINUS:
+                        case SDLK_KP_MINUS:
+                            volume_percent_ = std::max(0, volume_percent_ - 10);
+                            audio_ring.volume_percent = volume_percent_;
+                            show_toast("VOLUME: " + std::to_string(volume_percent_) + "%");
+                            break;
+                        case SDLK_EQUALS:
+                        case SDLK_KP_PLUS:
+                            volume_percent_ = std::min(100, volume_percent_ + 10);
+                            muted_ = false;
+                            audio_ring.muted = false;
+                            audio_ring.volume_percent = volume_percent_;
+                            show_toast("VOLUME: " + std::to_string(volume_percent_) + "%");
+                            break;
+                        case SDLK_F12: {
+                            char fname[64];
+                            std::snprintf(fname, sizeof(fname), "ddp2_shot_%03d.bmp", shot_num++);
+                            const int sw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
+                            const int sh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
+                            SDL_Surface* surf = SDL_CreateRGBSurfaceFrom(
+                                display_buf.data(), sw, sh, 32, sw * 4,
+                                0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u
+                            );
+                            if (surf) {
+                                SDL_SaveBMP(surf, fname);
+                                SDL_FreeSurface(surf);
+                                show_toast(std::string("SHOT: ") + fname, kColGreen);
+                                std::printf("[Shell] Saved screenshot: %s\n", fname);
+                                std::fflush(stdout);
+                            }
+                            break;
+                        }
+                        default: break;
+                    }
                 }
             }
         }
 
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
         bool rapid_fire_held = false;
-        update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys);
-        pad.merge_into(machine_.inputs(), rapid_fire_held);
+        if (!pause_menu_open_) {
+            update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys);
+            pad.merge_into(machine_.inputs(), rapid_fire_held);
+        }
 
         if (!paused_ || step_one_frame) {
             const bool stepped = step_one_frame;
@@ -666,7 +1368,6 @@ int ShellApp::run() {
             machine_.run_frame();
             if (audio_dev != 0) {
                 machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
-                // Keep audio crisp during normal speed; avoid choppy stretch during slow-mo/step
                 if (!stepped && practice_speed_ == PracticeSpeed::Full) {
                     audio_ring.push(frame_audio.data(), frame_audio.size());
                 }
@@ -674,72 +1375,11 @@ int ShellApp::run() {
             fps_frames++;
         }
 
-        // Prepare display texture (TATE 224x448 or Landscape 448x224)
+        tracker.update(machine_, measured_fps, is_native);
+
+        // Compute centered playfield viewport
         const int dw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
         const int dh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
-        if (tate_mode_) {
-            rotate_270_ccw(machine_.video().framebuffer_argb(), display_buf.data());
-        } else {
-            std::memcpy(display_buf.data(), machine_.video().framebuffer_argb(),
-                        display_buf.size() * sizeof(uint32_t));
-        }
-
-        // Live Hitbox / Sprite Bounding Box Overlay (toggle H)
-        if (hitbox_overlay_) {
-            draw_hitbox_overlay(display_buf.data(), dw, dh, tate_mode_,
-                                machine_.video().active_sprite_boxes());
-        }
-
-        // Optional compact telemetry bar + live Shmup Input Display (toggle F8)
-        if (show_hud_) {
-            fill_rect_argb(display_buf.data(), dw, dh, 0, 0, dw, 22, 0xE010141Eu);
-            char line1[128], line2[128];
-            const char* spd = paused_ ? "PAUSE" : practice_speed_short(practice_speed_);
-            if (is_native) {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f NAT:%5.1f%% %s",
-                              measured_fps, machine_.native_ratio_percent(), spd);
-            } else {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f EMU %s %s",
-                              measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
-            }
-            if (tate_mode_) {
-                std::snprintf(line2, sizeof(line2), "S%d AF:%-4s V:%3s %s",
-                              state_slot_,
-                              autofire_rate_short(autofire_rate_),
-                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
-                              hitbox_overlay_ ? "HB" : "");
-            } else {
-                std::snprintf(line2, sizeof(line2), "SLOT:%d AF:%-4s VOL:%3s%% SPR:%3d VOX:%2d %s",
-                              state_slot_,
-                              autofire_rate_short(autofire_rate_),
-                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
-                              machine_.video().last_sprite_count(),
-                              machine_.sound().active_voices(),
-                              hitbox_overlay_ ? "[HITBOX]" : "");
-            }
-            draw_text_argb(display_buf.data(), dw, dh, 4, 2, line1,
-                           paused_ ? 0xFFF5A623u : (machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u), 0, 1);
-            draw_text_argb(display_buf.data(), dw, dh, 4, 12, line2, 0xFF4FC3F7u, 0, 1);
-
-            draw_input_display(display_buf.data(), dw, dh, machine_.inputs(), rapid_fire_held);
-        }
-
-        // Timed Toast Notification Banner (savestate, autofire, slow-mo, scanlines, volume)
-        if (!toast_msg.empty() && SDL_GetTicks() < toast_until_ms) {
-            const int tw = std::min(dw - 8, static_cast<int>(toast_msg.size()) * 6 + 12);
-            const int tx = (dw - tw) / 2;
-            const int ty = show_hud_ ? 26 : 6;
-            fill_rect_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, 0xE8101828u);
-            draw_outline_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, toast_color);
-            draw_text_argb(display_buf.data(), dw, dh, tx + 6, ty + 4, toast_msg.c_str(), toast_color, 0, 1);
-        }
-
-        SDL_Texture* active_tex = tate_mode_ ? tex_tate : tex_land;
-        SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
-
-        // Destination viewport: Exact Integer Scaling or Aspect-Preserving Fit
-        int cur_w = 0, cur_h = 0;
-        SDL_GetRendererOutputSize(renderer, &cur_w, &cur_h);
         SDL_Rect dst_rect{};
         if (integer_scaling_ && cur_w >= dw && cur_h >= dh) {
             const int mult = std::max(1, std::min(cur_w / dw, cur_h / dh));
@@ -763,10 +1403,130 @@ int ShellApp::run() {
             }
         }
 
-        SDL_SetRenderDrawColor(renderer, 8, 10, 14, 255);
+        // Determine if widescreen sidebars have enough room for M2 Side-Panel Gadgets
+        const int left_margin  = dst_rect.x;
+        const int right_margin = cur_w - (dst_rect.x + dst_rect.w);
+        const bool show_sidebars = side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
+
+        // Prepare game framebuffer texture
+        if (tate_mode_) {
+            rotate_270_ccw(machine_.video().framebuffer_argb(), display_buf.data());
+        } else {
+            std::memcpy(display_buf.data(), machine_.video().framebuffer_argb(),
+                        display_buf.size() * sizeof(uint32_t));
+        }
+
+        if (hitbox_overlay_) {
+            draw_hitbox_overlay(display_buf.data(), dw, dh, tate_mode_,
+                                machine_.video().active_sprite_boxes());
+        }
+
+        // Compact on-screen HUD (kept minimal when M2 sidebars are active!)
+        if (show_hud_ && !show_sidebars) {
+            fill_rect_argb(display_buf.data(), dw, dh, 0, 0, dw, 22, 0xE010141Eu);
+            char line1[128], line2[128];
+            const char* spd = paused_ ? "PAUSE" : practice_speed_short(practice_speed_);
+            if (is_native) {
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f NAT:%5.1f%% %s",
+                              measured_fps, machine_.native_ratio_percent(), spd);
+            } else {
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f EMU %s %s",
+                              measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
+            }
+            if (tate_mode_) {
+                std::snprintf(line2, sizeof(line2), "S%d:%c AF:%-4s V:%3s %s",
+                              state_slot_,
+                              slot_metas[static_cast<size_t>(state_slot_)].exists ? '*' : '-',
+                              autofire_rate_short(autofire_rate_),
+                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
+                              hitbox_overlay_ ? "HB" : "");
+            } else {
+                std::snprintf(line2, sizeof(line2), "SLOT:%d(%s) AF:%-4s VOL:%3s%% SPR:%3d VOX:%2d %s",
+                              state_slot_,
+                              slot_metas[static_cast<size_t>(state_slot_)].exists ? "SAVED" : "EMPTY",
+                              autofire_rate_short(autofire_rate_),
+                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
+                              machine_.video().last_sprite_count(),
+                              machine_.sound().active_voices(),
+                              hitbox_overlay_ ? "[HITBOX]" : "");
+            }
+            draw_text_argb(display_buf.data(), dw, dh, 4, 2, line1,
+                           paused_ ? 0xFFF5A623u : (machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u), 0, 1);
+            draw_text_argb(display_buf.data(), dw, dh, 4, 12, line2, kColCyan, 0, 1);
+            draw_compact_input_pill(display_buf.data(), dw, dh, machine_.inputs(), rapid_fire_held);
+        }
+
+        // Timed Toast Notification Banner
+        if (!toast_msg.empty() && SDL_GetTicks() < toast_until_ms) {
+            const int tw = std::min(dw - 8, static_cast<int>(toast_msg.size()) * 6 + 12);
+            const int tx = (dw - tw) / 2;
+            const int ty = (show_hud_ && !show_sidebars) ? 26 : 6;
+            fill_rect_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, 0xE8101828u);
+            draw_outline_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, toast_color);
+            draw_text_argb(display_buf.data(), dw, dh, tx + 6, ty + 4, toast_msg.c_str(), toast_color, 0, 1);
+        }
+
+        SDL_Texture* active_tex = tate_mode_ ? tex_tate : tex_land;
+        SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
+
+        SDL_SetRenderDrawColor(renderer, 8, 10, 16, 255);
         SDL_RenderClear(renderer);
+
+        // Render M2 ShotTriggers-style Left & Right Sidebars in the pillarbox margins!
+        if (show_sidebars) {
+            render_left_gadget_panel(left_side_buf.data(), roms_,
+                                     tracker.telemetry(), tracker.records(),
+                                     state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
+                                     practice_speed_, autofire_rate_, hitbox_overlay_,
+                                     scanlines_, integer_scaling_);
+            render_right_gadget_panel(right_side_buf.data(),
+                                      tracker.telemetry(), tracker.records(),
+                                      machine_.inputs(), rapid_fire_held,
+                                      volume_percent_, muted_);
+
+            SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
+            SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
+
+            auto fit_side_rect = [](int region_x, int region_w, int screen_h) -> SDL_Rect {
+                const int pad_x = std::max(8, region_w / 18);
+                const int pad_y = std::max(8, screen_h / 36);
+                const int avail_w = std::max(1, region_w - pad_x * 2);
+                const int avail_h = std::max(1, screen_h - pad_y * 2);
+                const double sa = static_cast<double>(kSideW) / static_cast<double>(kSideH);
+                int rw = avail_w;
+                int rh = static_cast<int>(rw / sa + 0.5);
+                if (rh > avail_h) {
+                    rh = avail_h;
+                    rw = static_cast<int>(rh * sa + 0.5);
+                }
+                return SDL_Rect{ region_x + (region_w - rw) / 2, (screen_h - rh) / 2, rw, rh };
+            };
+
+            const SDL_Rect l_rect = fit_side_rect(0, left_margin, cur_h);
+            const SDL_Rect r_rect = fit_side_rect(dst_rect.x + dst_rect.w, right_margin, cur_h);
+            SDL_RenderCopy(renderer, tex_left_side, nullptr, &l_rect);
+            SDL_RenderCopy(renderer, tex_right_side, nullptr, &r_rect);
+        }
+
+        // Draw center game playfield + optional CRT scanlines
         SDL_RenderCopy(renderer, active_tex, nullptr, &dst_rect);
         draw_scanlines_overlay(renderer, dst_rect, tate_mode_, scanlines_);
+
+        // Draw In-Game Pause & Savestate Browser Modal if open
+        if (pause_menu_open_) {
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 168);
+            SDL_Rect full_screen{0, 0, cur_w, cur_h};
+            SDL_RenderFillRect(renderer, &full_screen);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+
+            render_pause_menu(pause_buf.data(), menu_pane, menu_action, state_slot_, slot_metas,
+                              fullscreen_, side_gadgets_, practice_speed_, autofire_rate_,
+                              hitbox_overlay_, scanlines_, volume_percent_, muted_);
+            SDL_UpdateTexture(tex_pause, nullptr, pause_buf.data(), kMenuW * 4);
+            SDL_RenderCopy(renderer, tex_pause, nullptr, &pause_dst_rect);
+        }
+
         SDL_RenderPresent(renderer);
 
         // Accurate 59.1856 Hz frame pacing (scaled by Practice Slow-Motion multiplier)
@@ -780,7 +1540,6 @@ int ShellApp::run() {
                 SDL_Delay(static_cast<uint32_t>(remain_ms - 1.0));
             }
         } else if (now - next_frame_tick > perf_freq / 4) {
-            // Resync if window was dragged/paused
             next_frame_tick = now;
         }
 
@@ -792,10 +1551,15 @@ int ShellApp::run() {
         }
     }
 
+    tracker.flush_records();
+
     if (audio_dev != 0) {
         SDL_CloseAudioDevice(audio_dev);
     }
     pad.close();
+    SDL_DestroyTexture(tex_pause);
+    SDL_DestroyTexture(tex_right_side);
+    SDL_DestroyTexture(tex_left_side);
     SDL_DestroyTexture(tex_tate);
     SDL_DestroyTexture(tex_land);
     SDL_DestroyRenderer(renderer);

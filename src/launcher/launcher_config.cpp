@@ -143,6 +143,10 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
         } else if (key == "scale") {
             const int sc = std::atoi(val.c_str());
             if (sc >= 1 && sc <= 4) out_cfg.scale = sc;
+        } else if (key == "fullscreen") {
+            out_cfg.fullscreen = parse_bool(val, out_cfg.fullscreen);
+        } else if (key == "side_gadgets") {
+            out_cfg.side_gadgets = parse_bool(val, out_cfg.side_gadgets);
         } else if (key == "integer_scaling") {
             out_cfg.integer_scaling = parse_bool(val, out_cfg.integer_scaling);
         } else if (key == "scanlines") {
@@ -179,6 +183,8 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "bios = " << (cfg.bios == PgmBiosVersion::V1 ? "v1" : "v2") << "\n";
     f << "tate = " << (cfg.tate_mode ? 1 : 0) << "\n";
     f << "scale = " << std::clamp(cfg.scale, 1, 4) << "\n";
+    f << "fullscreen = " << (cfg.fullscreen ? 1 : 0) << "\n";
+    f << "side_gadgets = " << (cfg.side_gadgets ? 1 : 0) << "\n";
     f << "integer_scaling = " << (cfg.integer_scaling ? 1 : 0) << "\n";
     f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
     f << "autofire = " << static_cast<int>(cfg.autofire_rate) << "\n";

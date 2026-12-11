@@ -19,6 +19,8 @@ struct LauncherConfig {
     PgmBiosVersion bios    = PgmBiosVersion::V2;
     bool           tate_mode = true;
     int            scale = 2;
+    bool           fullscreen = false;
+    bool           side_gadgets = true; // M2 ShotTriggers-style widescreen sidebars
     bool           integer_scaling = false;
     ScanlineMode   scanlines = ScanlineMode::Off;
     AutofireRate   autofire_rate = AutofireRate::Hz30;

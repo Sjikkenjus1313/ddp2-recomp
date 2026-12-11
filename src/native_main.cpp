@@ -1,4 +1,5 @@
 #include "ddp2/crc32.h"
+#include "ddp2/ddp2_gadgets.h"
 #include "ddp2/hw/pgm_machine.h"
 #include "ddp2/launcher_app.h"
 #include "ddp2/launcher_config.h"
@@ -29,21 +30,24 @@ void print_usage(const char* prog) {
         << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
         << "  --bios <v1|v2>           Select PGM BIOS revision\n"
         << "  --landscape              Start in native 448x224 landscape (default: TATE 270 CCW)\n"
+        << "  --fullscreen             Start directly in Fullscreen Desktop mode with M2 Side Gadgets\n"
+        << "  --no-gadgets             Disable M2-style widescreen side-panel gadgets\n"
         << "  --scale <1..4>           Initial window scale (default: 2)\n"
         << "  --mute                   Start with audio muted\n"
-        << "  --no-hud                 Hide telemetry + input display (toggle anytime with F8)\n"
+        << "  --no-hud                 Hide compact HUD overlay (toggle anytime with F8)\n"
         << "  --no-freeplay            Disable Free Play DIP switch (use 5/Tab/Back for Coin)\n"
         << "  --miss-trace-out <file>  Record any unlifted fallback PCs for re-lifting to 100% native\n"
         << "  --headless-frames <N>    Run N frames natively headless and report native % + boot status\n"
         << "  --verify-parity <N>      Compare N frames natively vs Musashi reference oracle\n"
+        << "  --diff-states <A> <B>    Compare 68000 Main RAM between two .ddp2state files (--inc/--dec/--val N)\n"
         << "  -h, --help               Show this help\n\n"
         << "Controls (Keyboard + GameController / Arcade Stick):\n"
         << "  Arrows/WASD/D-Pad/Stick : Move        Z/J/Space/A : Shot/Laser   V/LShift/X/RT : Rapid Shot\n"
         << "  X/K/B : Bomb (B)        C/L/Y/RB : Energy (C)   5/Tab/Back : Coin 1   1/Enter/Start : P1 Start\n"
-        << "  F1/L3 : Quick-Save      F9/R3 : Quick-Load      [ / ] : Slot 0-9      F10 : Slow-Mo (100/50/25%)\n"
-        << "  F11 : Autofire Rate     H : Hitbox Overlay      G : CRT Scanlines     I : Integer Scaling\n"
-        << "  - / = : Volume          Alt+Enter : Fullscreen  F4 : TATE/Landscape   F5/F7 : Pause/Step\n"
-        << "  F2 : Test Mode  F3 : Reset  F6 : Mute  F8 : HUD+Inputs  F12 : Screenshot  Esc : Launcher\n";
+        << "  Esc/P/F5 / Guide : Pause & Savestate Menu       Alt+Enter : Fullscreen    M : M2 Side Gadgets\n"
+        << "  F1/L3 : Quick-Save      F9/R3 : Quick-Load      [ / ] : Slot 0-9          F10 : Slow-Mo\n"
+        << "  F11 : Autofire Rate     H : Hitbox Overlay      G : CRT Scanlines         I : Integer Scaling\n"
+        << "  - / = : Volume          F2 : Test   F3 : Reset  F4 : TATE/Landscape       F12 : Screenshot\n";
 }
 
 std::filesystem::path default_rom_dir() {
@@ -70,11 +74,25 @@ int main(int argc, char** argv) {
     int headless_frames = 0;
     int verify_parity_frames = 0;
 
+    std::filesystem::path diff_a, diff_b;
+    std::string diff_mode = "all";
+    uint32_t diff_val = 0;
+
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
             print_usage(argv[0]);
             return 0;
+        } else if (arg == "--diff-states" && i + 2 < argc) {
+            diff_a = argv[++i];
+            diff_b = argv[++i];
+        } else if (arg == "--inc") {
+            diff_mode = "inc";
+        } else if (arg == "--dec") {
+            diff_mode = "dec";
+        } else if (arg == "--val" && i + 1 < argc) {
+            diff_mode = "val";
+            diff_val = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 0));
         } else if (arg == "--rom-dir" && i + 1 < argc) {
             load_opts.rom_dir = argv[++i];
             rom_dir_set = true;
@@ -100,6 +118,12 @@ int main(int argc, char** argv) {
         } else if (arg == "--landscape") {
             shell_cfg.tate_mode = false;
             launcher_cfg.tate_mode = false;
+        } else if (arg == "--fullscreen") {
+            shell_cfg.fullscreen = true;
+            launcher_cfg.fullscreen = true;
+        } else if (arg == "--no-gadgets") {
+            shell_cfg.side_gadgets = false;
+            launcher_cfg.side_gadgets = false;
         } else if (arg == "--scale" && i + 1 < argc) {
             shell_cfg.scale = std::atoi(argv[++i]);
             launcher_cfg.scale = shell_cfg.scale;
@@ -126,6 +150,10 @@ int main(int argc, char** argv) {
             print_usage(argv[0]);
             return 2;
         }
+    }
+
+    if (!diff_a.empty() && !diff_b.empty()) {
+        return ddp2::run_savestate_ram_diff(diff_a, diff_b, diff_mode, diff_val);
     }
 
     if (!rom_dir_set) {
@@ -167,6 +195,7 @@ int main(int argc, char** argv) {
               << "  insns=" << mod->instruction_count << "\n";
 
     shell_cfg.recomp_module = mod;
+    shell_cfg.rom_dir = load_opts.rom_dir;
     shell_cfg.nvram_path = load_opts.rom_dir / (loaded.set_name + ".nv");
     shell_cfg.states_dir = load_opts.rom_dir / "states";
 

@@ -92,6 +92,12 @@ int main(int argc, char** argv) {
         } else if (arg == "--landscape") {
             shell_cfg.tate_mode = false;
             launcher_cfg.tate_mode = false;
+        } else if (arg == "--fullscreen") {
+            shell_cfg.fullscreen = true;
+            launcher_cfg.fullscreen = true;
+        } else if (arg == "--no-gadgets") {
+            shell_cfg.side_gadgets = false;
+            launcher_cfg.side_gadgets = false;
         } else if (arg == "--scale" && i + 1 < argc) {
             shell_cfg.scale = std::atoi(argv[++i]);
             launcher_cfg.scale = shell_cfg.scale;
@@ -135,6 +141,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    shell_cfg.rom_dir = load_opts.rom_dir;
     shell_cfg.nvram_path = load_opts.rom_dir / (loaded.set_name + ".nv");
     shell_cfg.states_dir = load_opts.rom_dir / "states";
 

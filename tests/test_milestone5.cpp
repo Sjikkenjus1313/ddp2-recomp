@@ -1,4 +1,5 @@
 #include "ddp2/crc32.h"
+#include "ddp2/ddp2_gadgets.h"
 #include "ddp2/hw/pgm_machine.h"
 #include "ddp2/launcher_config.h"
 #include "ddp2/qol.h"
@@ -91,6 +92,8 @@ void test_config_m5_roundtrip() {
     saved.region = ddp2::GameRegion::Japan;
     saved.tate_mode = false;
     saved.scale = 3;
+    saved.fullscreen = true;
+    saved.side_gadgets = false;
     saved.integer_scaling = true;
     saved.scanlines = ddp2::ScanlineMode::Arcade;
     saved.autofire_rate = ddp2::AutofireRate::Hz15;
@@ -108,6 +111,8 @@ void test_config_m5_roundtrip() {
     CHECK(loaded.region == ddp2::GameRegion::Japan);
     CHECK(loaded.tate_mode == false);
     CHECK(loaded.scale == 3);
+    CHECK(loaded.fullscreen == true);
+    CHECK(loaded.side_gadgets == false);
     CHECK(loaded.integer_scaling == true);
     CHECK(loaded.scanlines == ddp2::ScanlineMode::Arcade);
     CHECK(loaded.autofire_rate == ddp2::AutofireRate::Hz15);
@@ -239,7 +244,97 @@ void test_full_machine_savestate_determinism() {
     CHECK(restored_ram_crc == expected_ram_crc);
     CHECK(restored_fb_crc == expected_fb_crc);
 
+    // Inspect slot header metadata & Main RAM extraction
+    ddp2::StateSlotMeta meta{};
+    CHECK(ddp2::inspect_state_slot(tmp_state, meta));
+    CHECK(meta.exists);
+    CHECK(meta.frame_count == 3u);
+    CHECK(!meta.timestamp_str.empty());
+
+    std::array<uint8_t, 0x20000> extracted_ram{};
+    CHECK(ddp2::extract_state_mainram(tmp_state, extracted_ram));
+    // Verify saved state RAM matches reloaded machine RAM right after load
+    CHECK(mach.load_state_file(tmp_state));
+    CHECK(extracted_ram == mach.main_ram());
+
     std::filesystem::remove(tmp_state, ec);
+}
+
+void test_m2_gadgets_and_stage_records() {
+    const auto rec_path = std::filesystem::temp_directory_path() / "ddp2_m5_records_test.ini";
+    std::error_code ec;
+    std::filesystem::remove(rec_path, ec);
+
+    // Build synthetic machine with known RAM offsets for Score, Stage, Power, Boss HP
+    ddp2::LoadedRomSet roms;
+    roms.set_name = "ddp2_test";
+    roms.maincpu.assign(0x300000, 0);
+    roms.prot_arm_int.assign(0x4000, 0);
+    roms.prot_arm_ext.assign(0x20000, 0);
+    roms.igs023_tiles.assign(0x40000, 0);
+    roms.igs023_sprcol.assign(0x40000, 0);
+    roms.igs023_sprmask.assign(0x40000, 0);
+    roms.ics2115_audio.assign(0x40000, 0);
+    write_be32(roms.maincpu, 0x0000, 0x0081F000u);
+    write_be32(roms.maincpu, 0x0004, 0x00000400u);
+    write_be16(roms.maincpu, 0x0400, 0x60FEu); // BRA.S $0400
+
+    ddp2::hw::PgmMachine mach;
+    mach.init(roms);
+
+    ddp2::Ddp2RamMap map{};
+    map.calibrated = true;
+    map.score_off = 0x1000u;
+    map.stage_off = 0x1004u;
+    map.stage_base = 1;
+    map.power_off = 0x1005u;
+    map.bombs_off = 0x1006u;
+    map.boss_hp_off = 0x1008u;
+
+    ddp2::Ddp2TelemetryTracker tracker;
+    tracker.init(map, rec_path);
+
+    // Stage 1, Power Lv 2 (raw=1 -> 2 to MAX), Score 150,000, Boss HP 4000 (peak)
+    mach.bus_write32(0x801000u, 150000u);
+    mach.bus_write8(0x801004u, 0u);  // Stage 1
+    mach.bus_write8(0x801005u, 1u);  // Power Lv 2
+    mach.bus_write8(0x801006u, 4u);  // 4 Bombs
+    mach.bus_write16(0x801008u, 4000u);
+    tracker.update(mach, 59.2, true);
+
+    CHECK(tracker.telemetry().score == 150000u);
+    CHECK(tracker.telemetry().stage == 1);
+    CHECK(tracker.telemetry().power_level == 2);
+    CHECK(tracker.telemetry().power_to_max == 2);
+    CHECK(tracker.telemetry().bombs == 4);
+    CHECK(tracker.telemetry().boss_active);
+    CHECK(tracker.telemetry().boss_hp_pct == 100);
+
+    // Damage boss to 1000/4000 -> 25% vitality, pick up 2 power-ups -> MAX (Lv 4)
+    mach.bus_write16(0x801008u, 1000u);
+    mach.bus_write8(0x801005u, 3u);
+    mach.bus_write32(0x801000u, 250000u);
+    tracker.update(mach, 59.2, true);
+    CHECK(tracker.telemetry().boss_hp_pct == 25);
+    CHECK(tracker.telemetry().power_level == 4);
+    CHECK(tracker.telemetry().power_to_max == 0);
+    CHECK(tracker.records().stage_best_score[0] == 250000u);
+
+    // Advance to Stage 2 and earn 80,000 in Stage 2 (total 330,000)
+    mach.bus_write8(0x801004u, 1u);
+    mach.bus_write32(0x801000u, 330000u);
+    tracker.update(mach, 59.2, true);
+    CHECK(tracker.telemetry().stage == 2);
+    CHECK(tracker.records().stage_best_score[0] == 250000u);
+    CHECK(tracker.records().all_time_high_score == 330000u);
+
+    tracker.flush_records();
+    ddp2::Ddp2StageRecords reloaded{};
+    CHECK(ddp2::load_stage_records(rec_path, reloaded));
+    CHECK(reloaded.all_time_high_score == 330000u);
+    CHECK(reloaded.stage_best_score[0] == 250000u);
+
+    std::filesystem::remove(rec_path, ec);
 }
 
 } // namespace
@@ -249,6 +344,7 @@ int main() {
     test_config_m5_roundtrip();
     test_sprite_box_extraction();
     test_full_machine_savestate_determinism();
+    test_m2_gadgets_and_stage_records();
 
     if (g_failures > 0) {
         std::cerr << "Milestone 5 QoL tests FAILED with " << g_failures << " failure(s).\n";
