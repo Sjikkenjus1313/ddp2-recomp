@@ -113,7 +113,7 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" \
 echo "[3/4] Building targets..."
 cmake --build "${BUILD_DIR}" --parallel
 
-echo "[4/4] Running automated unit tests (Milestone 1-4)..."
+echo "[4/4] Running automated unit tests (Milestone 1-5)..."
 ctest --test-dir "${BUILD_DIR}" --output-on-failure
 
 VIEWER_BIN="${BUILD_DIR}/ddp2_viewer.exe"

@@ -42,5 +42,5 @@ screenshots/
 generated/
 *trace*.txt
 ddp2_config.ini
-
-
+states/
+*.ddp2state

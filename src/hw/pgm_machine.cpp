@@ -1,4 +1,6 @@
 #include "ddp2/hw/pgm_machine.h"
+#include "ddp2/crc32.h"
+#include "ddp2/hw/state_serializer.h"
 
 extern "C" {
 #include "m68k.h"
@@ -595,6 +597,138 @@ bool PgmMachine::write_trace_file(const std::filesystem::path& path) const {
         f << buf;
     }
     return f.good();
+}
+
+namespace {
+
+struct SavestateHeader {
+    char     magic[8];
+    uint32_t version;
+    uint32_t payload_size;
+    uint32_t payload_crc32;
+};
+
+constexpr char     kStateMagic[8] = { 'D', 'D', 'P', '2', 'S', 'T', '0', '1' };
+constexpr uint32_t kStateVersion  = 1u;
+
+} // namespace
+
+bool PgmMachine::save_state_to_buffer(std::vector<uint8_t>& out) const {
+    // Capture canonical MC68000 architectural state (works identically for Recompiled & Musashi!)
+    recomp::M68kState cpu_state{};
+    if (cpu_backend_ == CpuBackend::Recompiled) {
+        cpu_state = recomp_cpu_.state();
+    } else {
+        cpu_state.sr = static_cast<uint16_t>(m68k_get_reg(nullptr, M68K_REG_SR) & 0xA71Fu);
+        for (int i = 0; i < 8; ++i) {
+            cpu_state.d[i] = m68k_get_reg(nullptr, static_cast<m68k_register_t>(M68K_REG_D0 + i));
+            cpu_state.a[i] = m68k_get_reg(nullptr, static_cast<m68k_register_t>(M68K_REG_A0 + i));
+        }
+        if (cpu_state.sr & 0x2000u) {
+            cpu_state.usp = m68k_get_reg(nullptr, M68K_REG_USP);
+            cpu_state.ssp = cpu_state.a[7];
+        } else {
+            cpu_state.ssp = m68k_get_reg(nullptr, M68K_REG_ISP);
+            cpu_state.usp = cpu_state.a[7];
+        }
+        cpu_state.pc = m68k_get_reg(nullptr, M68K_REG_PC) & 0xFFFFFFu;
+        cpu_state.irq_level = video_.irq6_pending() ? 6u : (video_.irq4_pending() ? 4u : 0u);
+    }
+
+    std::vector<uint8_t> payload;
+    payload.reserve(400u * 1024u);
+    StateWriter w(payload);
+
+    w.write_pod(cpu_state);
+    w.write_array(mainram_);
+    w.write_pod(irq4_line_accum_);
+    w.write_pod(frame_count_);
+    w.write_pod(reached_cart_code_);
+    video_.save_state(w);
+    prot_.save_state(w);
+    sound_.save_state(w);
+    rtc_.save_state(w);
+
+    SavestateHeader hdr{};
+    std::memcpy(hdr.magic, kStateMagic, sizeof(kStateMagic));
+    hdr.version = kStateVersion;
+    hdr.payload_size = static_cast<uint32_t>(payload.size());
+    hdr.payload_crc32 = crc32_compute(payload.data(), payload.size());
+
+    out.clear();
+    out.resize(sizeof(hdr) + payload.size());
+    std::memcpy(out.data(), &hdr, sizeof(hdr));
+    std::memcpy(out.data() + sizeof(hdr), payload.data(), payload.size());
+    return true;
+}
+
+bool PgmMachine::load_state_from_buffer(const uint8_t* data, size_t size) {
+    if (!data || size < sizeof(SavestateHeader)) return false;
+
+    SavestateHeader hdr{};
+    std::memcpy(&hdr, data, sizeof(hdr));
+    if (std::memcmp(hdr.magic, kStateMagic, sizeof(kStateMagic)) != 0) return false;
+    if (hdr.version != kStateVersion) return false;
+    if (sizeof(hdr) + hdr.payload_size != size) return false;
+
+    const uint8_t* payload = data + sizeof(hdr);
+    const uint32_t actual_crc = crc32_compute(payload, hdr.payload_size);
+    if (actual_crc != hdr.payload_crc32) return false;
+
+    StateReader r(payload, hdr.payload_size);
+    recomp::M68kState cpu_state{};
+    if (!r.read_pod(cpu_state)) return false;
+    if (!r.read_array(mainram_)) return false;
+    if (!r.read_pod(irq4_line_accum_)) return false;
+    if (!r.read_pod(frame_count_)) return false;
+    if (!r.read_pod(reached_cart_code_)) return false;
+    if (!video_.load_state(r)) return false;
+    if (!prot_.load_state(r)) return false;
+    if (!sound_.load_state(r)) return false;
+    if (!rtc_.load_state(r)) return false;
+
+    // Restore 68000 state to BOTH RecompCpu and Musashi so states stay portable across backends
+    recomp_cpu_.state() = cpu_state;
+
+    g_active_machine = this;
+    m68k_set_reg(M68K_REG_SR, cpu_state.sr & 0xA71Fu);
+    for (int i = 0; i < 8; ++i) {
+        m68k_set_reg(static_cast<m68k_register_t>(M68K_REG_D0 + i), cpu_state.d[i]);
+        m68k_set_reg(static_cast<m68k_register_t>(M68K_REG_A0 + i), cpu_state.a[i]);
+    }
+    if (cpu_state.sr & 0x2000u) {
+        m68k_set_reg(M68K_REG_USP, cpu_state.usp);
+    } else {
+        m68k_set_reg(M68K_REG_ISP, cpu_state.ssp);
+    }
+    m68k_set_reg(M68K_REG_PC, cpu_state.pc & 0xFFFFFFu);
+    update_m68k_irqs();
+    return true;
+}
+
+bool PgmMachine::save_state_file(const std::filesystem::path& path) const {
+    std::vector<uint8_t> buf;
+    if (!save_state_to_buffer(buf)) return false;
+
+    std::error_code ec;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    return f.good();
+}
+
+bool PgmMachine::load_state_file(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    const std::streamsize sz = f.tellg();
+    if (sz <= 0) return false;
+    f.seekg(0, std::ios::beg);
+    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+    if (!f.read(reinterpret_cast<char*>(buf.data()), sz)) return false;
+    return load_state_from_buffer(buf.data(), buf.size());
 }
 
 } // namespace ddp2::hw

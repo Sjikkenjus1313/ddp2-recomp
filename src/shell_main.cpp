@@ -15,7 +15,7 @@ namespace {
 
 void print_usage(const char* prog) {
     std::cout
-        << "DoDonPachi II: Bee Storm (IGS PGM) - Native PGM Shell (Milestone 2/4)\n\n"
+        << "DoDonPachi II: Bee Storm (IGS PGM) - Native PGM Shell (Milestones 2-5)\n\n"
         << "Usage:\n"
         << "  " << prog << " [ROM_DIR] [options]\n\n"
         << "Options:\n"
@@ -25,17 +25,19 @@ void print_usage(const char* prog) {
         << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
         << "  --bios <v1|v2>           Select PGM BIOS revision\n"
         << "  --landscape              Start in native 448x224 landscape (default: TATE 270 CCW)\n"
-        << "  --scale <1..4>           Initial integer window scale (default: 2)\n"
+        << "  --scale <1..4>           Initial window scale (default: 2)\n"
         << "  --mute                   Start with audio muted\n"
-        << "  --no-hud                 Hide telemetry overlay (toggle anytime with F8)\n"
+        << "  --no-hud                 Hide telemetry + input display (toggle anytime with F8)\n"
         << "  --no-freeplay            Disable Free Play DIP switch (use 5/Tab for Coin)\n"
         << "  --trace-out <file>       Record executed 68000 PCs for Milestone 3 recompiler\n"
         << "  --headless-frames <N>    Run N frames headless and print boot diagnostics\n"
         << "  -h, --help               Show this help\n\n"
         << "Controls:\n"
-        << "  Arrows / WASD : Move         Z/J/Space : Shot (A)    X/K : Bomb (B)    C/L : Energy (C)\n"
-        << "  5 / Tab       : Coin 1       1 / Enter : P1 Start    F2  : Test Mode   F3  : Reset\n"
-        << "  F4 : Toggle TATE/Landscape   F5 : Pause   F6 : Mute  F8  : Toggle HUD  F12 : Screenshot\n";
+        << "  Arrows/WASD : Move      Z/J/Space : Shot/Laser   V/LShift : Rapid Shot  X/K : Bomb   C/L : Energy\n"
+        << "  5/Tab : Coin 1          1/Enter : P1 Start       F1/L3 : Quick-Save     F9/R3 : Quick-Load\n"
+        << "  [ / ] : Slot 0-9        F10 : Slow-Mo            F11 : Autofire         H : Hitbox Overlay\n"
+        << "  G : CRT Scanlines       I : Integer Scale        -/= : Volume           Alt+Enter : Fullscreen\n"
+        << "  F2 : Test  F3 : Reset  F4 : TATE  F5/F7 : Pause/Step  F6 : Mute  F8 : HUD  F12 : Screenshot\n";
 }
 
 std::filesystem::path default_rom_dir() {
@@ -134,6 +136,7 @@ int main(int argc, char** argv) {
     }
 
     shell_cfg.nvram_path = load_opts.rom_dir / (loaded.set_name + ".nv");
+    shell_cfg.states_dir = load_opts.rom_dir / "states";
 
     if (headless_frames > 0) {
         std::cout << "[Headless Boot Check] Running " << headless_frames << " frames...\n";

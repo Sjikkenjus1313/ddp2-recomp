@@ -93,6 +93,12 @@ public:
     bool load_nvram(const std::filesystem::path& path);
     bool save_nvram(const std::filesystem::path& path) const;
 
+    /// Full hardware savestates (68000/RecompCpu + 128KB RAM + IGS023 + ARM7/IGS027A + Z80/ICS2115 + RTC).
+    bool save_state_to_buffer(std::vector<uint8_t>& out) const;
+    bool load_state_from_buffer(const uint8_t* data, size_t size);
+    bool save_state_file(const std::filesystem::path& path) const;
+    bool load_state_file(const std::filesystem::path& path);
+
     /// Input state
     PgmInputState& inputs() { return inputs_; }
     const PgmInputState& inputs() const { return inputs_; }
@@ -104,6 +110,7 @@ public:
     const Igs027aProt& prot() const { return prot_; }
     PgmSoundSystem& sound() { return sound_; }
     const PgmSoundSystem& sound() const { return sound_; }
+    const std::array<uint8_t, 0x20000>& main_ram() const { return mainram_; }
 
     /// 68000 Bus Accessors (used by Musashi in M2 and statically recompiled C++ in M3!)
     uint8_t  bus_read8(uint32_t addr);

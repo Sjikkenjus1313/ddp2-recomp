@@ -1,4 +1,5 @@
 #include "ddp2/hw/igs027a_prot.h"
+#include "ddp2/hw/state_serializer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -230,6 +231,33 @@ void Igs027aProt::arm_write8(uint32_t addr, uint8_t val) {
     } else if (addr == 0x38000000u) {
         latch_arm_to_68k_ = (latch_arm_to_68k_ & ~0xFFu) | val;
     }
+}
+
+void Igs027aProt::save_state(StateWriter& w) const {
+    cpu_.save_state(w);
+    w.write_array(scratch_ram_);
+    w.write_array(arm_ram_);
+    w.write_array(shareram_);
+    w.write_array(xor_ram_);
+    w.write_array(xor_table_);
+    w.write_pod(latch_68k_to_arm_);
+    w.write_pod(latch_arm_to_68k_);
+    w.write_pod(fiq_count_);
+    w.write_pod(xor_writes_);
+}
+
+bool Igs027aProt::load_state(StateReader& r) {
+    if (!cpu_.load_state(r)) return false;
+    r.read_array(scratch_ram_);
+    r.read_array(arm_ram_);
+    r.read_array(shareram_);
+    r.read_array(xor_ram_);
+    r.read_array(xor_table_);
+    r.read_pod(latch_68k_to_arm_);
+    r.read_pod(latch_arm_to_68k_);
+    r.read_pod(fiq_count_);
+    r.read_pod(xor_writes_);
+    return r.ok();
 }
 
 } // namespace ddp2::hw

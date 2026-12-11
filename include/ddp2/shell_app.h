@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ddp2/hw/pgm_machine.h"
+#include "ddp2/qol.h"
 #include "ddp2/rom_loader.h"
 
 #include <filesystem>
@@ -11,16 +12,22 @@ namespace ddp2 {
 struct ShellConfig {
     bool tate_mode = true;         // Default vertical (270 deg CCW) for DoDonPachi II
     int  scale = 2;                // 2x -> 448x896 TATE or 896x448 Landscape
+    bool integer_scaling = false;  // Snap viewport to exact integer multiple inside window
+    ScanlineMode scanlines = ScanlineMode::Off;
+    AutofireRate autofire_rate = AutofireRate::Hz30;
+    bool hitbox_overlay = false;   // Live sprite/bullet bounding box + core overlay (toggle H)
     bool enable_audio = true;
-    bool show_hud = true;          // Show compact telemetry bar at top (toggle F8)
+    int  volume_percent = 100;     // Master audio volume 0..100%
+    bool show_hud = true;          // Compact telemetry + input display (toggle F8)
     bool freeplay = true;
     std::filesystem::path nvram_path;
+    std::filesystem::path states_dir;
     std::filesystem::path trace_out_path;
     std::filesystem::path miss_trace_out_path;
     const recomp::RecompModuleDescriptor* recomp_module = nullptr;
 };
 
-/// Interactive SDL2 Native IGS PGM Shell / Recompiled Runtime (Milestone 2 & 3).
+/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5).
 class ShellApp {
 public:
     ShellApp(const LoadedRomSet& roms, const ShellConfig& config);
@@ -29,15 +36,25 @@ public:
     int run();
 
 private:
+    std::filesystem::path slot_path(int slot) const;
+
     const LoadedRomSet& roms_;
     ShellConfig config_;
     hw::PgmMachine machine_;
 
     bool tate_mode_ = true;
+    bool integer_scaling_ = false;
+    bool fullscreen_ = false;
+    ScanlineMode scanlines_ = ScanlineMode::Off;
+    AutofireRate autofire_rate_ = AutofireRate::Hz30;
+    PracticeSpeed practice_speed_ = PracticeSpeed::Full;
+    bool hitbox_overlay_ = false;
     bool show_hud_ = true;
     bool paused_ = false;
     bool muted_ = false;
+    int  volume_percent_ = 100;
     int  scale_ = 2;
+    int  state_slot_ = 0;
 };
 
 } // namespace ddp2

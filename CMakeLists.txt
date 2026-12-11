@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )
@@ -235,4 +235,13 @@ if(DDP2_BUILD_TESTS)
         ddp2_warnings
     )
     add_test(NAME milestone4_launcher_tests COMMAND ddp2_launcher_tests)
+
+    add_executable(ddp2_qol_tests
+        tests/test_milestone5.cpp
+    )
+    target_link_libraries(ddp2_qol_tests PRIVATE
+        ddp2_hw
+        ddp2_warnings
+    )
+    add_test(NAME milestone5_qol_tests COMMAND ddp2_qol_tests)
 endif()

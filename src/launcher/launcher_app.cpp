@@ -125,7 +125,7 @@ LauncherSelection LauncherApp::run_once() {
     pad.scan_all();
 
     SDL_Window* window = SDL_CreateWindow(
-        "DoDonPachi II: Bee Storm - Multi-Version & 6-Region Launcher (M4)",
+        "DoDonPachi II: Bee Storm - Native PC Launcher",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         960, 690,
         SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
@@ -185,10 +185,10 @@ LauncherSelection LauncherApp::run_once() {
         }
     }
 
-    // Pane 0 = Regions (0..5), Pane 1 = Options (0..6)
+    // Pane 0 = Regions (0..5), Pane 1 = Options (0..10)
     int active_pane = 0;
     int sel_opt_idx = 0;
-    constexpr int kNumOpts = 7;
+    constexpr int kNumOpts = 11;
     std::string status_banner;
     uint32_t status_color = kColTextDim;
 
@@ -205,13 +205,34 @@ LauncherSelection LauncherApp::run_once() {
                 if (config_.scale < 1) config_.scale = 4;
                 if (config_.scale > 4) config_.scale = 1;
                 break;
-            case 2:
+            case 2: config_.integer_scaling = !config_.integer_scaling; break;
+            case 3: {
+                const int m = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
+                config_.scanlines = static_cast<ScanlineMode>(m);
+                break;
+            }
+            case 4: {
+                const int r = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
+                config_.autofire_rate = static_cast<AutofireRate>(r);
+                break;
+            }
+            case 5: config_.hitbox_overlay = !config_.hitbox_overlay; break;
+            case 6: {
+                // Step volume 0 (Muted) -> 10% .. 100%
+                int v = config_.enable_audio ? config_.volume_percent : 0;
+                v += delta * 10;
+                if (v < 0) v = 100;
+                if (v > 100) v = 0;
+                config_.enable_audio = (v > 0);
+                config_.volume_percent = (v > 0) ? v : 100;
+                break;
+            }
+            case 7:
                 config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2;
                 break;
-            case 3: config_.freeplay = !config_.freeplay; break;
-            case 4: config_.enable_audio = !config_.enable_audio; break;
-            case 5: config_.show_hud = !config_.show_hud; break;
-            case 6: config_.prefer_native = !config_.prefer_native; break;
+            case 8: config_.freeplay = !config_.freeplay; break;
+            case 9: config_.show_hud = !config_.show_hud; break;
+            case 10: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
     };
@@ -394,9 +415,9 @@ LauncherSelection LauncherApp::run_once() {
                         status_banner.clear();
                         if (ev.button.clicks >= 2 && try_launch()) running = false;
                     }
-                    // Option rows (x: 356..624, y: 122..332)
-                    if (cx >= 356 && cx < 624 && cy >= 122 && cy < 122 + kNumOpts * 29) {
-                        sel_opt_idx = (cy - 122) / 29;
+                    // Option rows (x: 356..624, y: 120..329)
+                    if (cx >= 356 && cx < 624 && cy >= 120 && cy < 120 + kNumOpts * 19) {
+                        sel_opt_idx = (cy - 120) / 19;
                         active_pane = 1;
                         adjust_option(sel_opt_idx, +1);
                     }
@@ -535,28 +556,37 @@ LauncherSelection LauncherApp::run_once() {
                           active_pane == 1 ? kColBorderHi : kColBorder);
 
         const char* opt_names[kNumOpts] = {
-            "Orientation", "Window Scale", "PGM BIOS", "Free Play DIP",
-            "Audio", "Telemetry HUD", "CPU Backend"
+            "Orientation", "Window Scale", "Pixel Scaling", "CRT Scanlines",
+            "Autofire (A)", "Hitbox Overlay", "Audio Volume", "PGM BIOS",
+            "Free Play DIP", "Telemetry HUD", "CPU Backend"
         };
         char opt_vals[kNumOpts][32];
         std::snprintf(opt_vals[0], 32, "%s", config_.tate_mode ? "TATE (270 CCW)" : "Landscape");
-        std::snprintf(opt_vals[1], 32, "%dx Integer", config_.scale);
-        std::snprintf(opt_vals[2], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
-        std::snprintf(opt_vals[3], 32, "%s", config_.freeplay ? "ON (Free Play)" : "OFF (Coins)");
-        std::snprintf(opt_vals[4], 32, "%s", config_.enable_audio ? "ON (44.1kHz)" : "Muted");
-        std::snprintf(opt_vals[5], 32, "%s", config_.show_hud ? "Visible" : "Hidden");
-        std::snprintf(opt_vals[6], 32, "%s", config_.prefer_native ? "Native Recomp" : "Musashi Ref");
+        std::snprintf(opt_vals[1], 32, "%dx Window", config_.scale);
+        std::snprintf(opt_vals[2], 32, "%s", config_.integer_scaling ? "Exact Integer" : "Aspect Fit");
+        std::snprintf(opt_vals[3], 32, "%s", scanline_mode_name(config_.scanlines));
+        std::snprintf(opt_vals[4], 32, "%s", autofire_rate_short(config_.autofire_rate));
+        std::snprintf(opt_vals[5], 32, "%s", config_.hitbox_overlay ? "ON (Sprites)" : "OFF");
+        if (config_.enable_audio) {
+            std::snprintf(opt_vals[6], 32, "%d%% (44.1kHz)", config_.volume_percent);
+        } else {
+            std::snprintf(opt_vals[6], 32, "Muted");
+        }
+        std::snprintf(opt_vals[7], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
+        std::snprintf(opt_vals[8], 32, "%s", config_.freeplay ? "ON (Free)" : "OFF (Coins)");
+        std::snprintf(opt_vals[9], 32, "%s", config_.show_hud ? "Visible" : "Hidden");
+        std::snprintf(opt_vals[10], 32, "%s", config_.prefer_native ? "Native Recomp" : "Musashi Ref");
 
         for (int oi = 0; oi < kNumOpts; ++oi) {
-            const int oy = 122 + oi * 29;
+            const int oy = 120 + oi * 19;
             const bool sel = (active_pane == 1 && oi == sel_opt_idx);
             if (sel) {
-                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 25, kColRowSel);
-                draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 25, kColAccent);
+                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 17, kColRowSel);
+                draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 17, kColAccent);
             }
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 366, oy + 9, opt_names[oi],
+            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 366, oy + 5, opt_names[oi],
                            sel ? kColTitle : kColTextDim, 0, 1);
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 474, oy + 9, opt_vals[oi],
+            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 468, oy + 5, opt_vals[oi],
                            sel ? kColReadyNat : kColText, 0, 1);
         }
 
@@ -580,7 +610,7 @@ LauncherSelection LauncherApp::run_once() {
             draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 24, 364, det2, dcol, 0, 1);
         }
 
-        // Launch Button & Hints
+        // Launch Button & Hints (left hint column strictly <= x=344 so zero overlap with button at x=356)
         const bool can_launch = (cur.status != SetAvailability::MissingRom);
         fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 356, 392, 268, 36,
                        can_launch ? kColBtnLaunchHi : kColPanelAlt);
@@ -591,14 +621,14 @@ LauncherSelection LauncherApp::run_once() {
                        can_launch ? 0xFFFFFFFFu : kColMissing, 0, 1);
 
         draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 396,
-                       "UP/DOWN: Select   TAB/X: Switch Pane   Q/E or LB/RB: Version", kColTextDim, 0, 1);
+                       "UP/DN: Select  TAB/X: Pane  Q/E or LB/RB: Version", kColTextDim, 0, 1);
         draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 412,
-                       "LEFT/RIGHT: Change Option   F5: Rescan ROMs   ESC/B: Quit", kColTextDim, 0, 1);
+                       "LEFT/RIGHT: Option  F5: Rescan  ESC/B: Quit", kColTextDim, 0, 1);
 
         // Footer bar
         fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, 438, kCanvasW, 22, kColPanel);
         draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 445,
-                       "TIP: Drop ddp2j.zip / ddp2101.zip / ddp2100.zip into ROM folder & press F5 to unlock more sets!",
+                       "IN-GAME: F1/L3 Save  F9/R3 Load  [/] Slot  F10 SlowMo  F11 Autofire  H Hitbox  G CRT  I Int",
                        kColTextDim, 0, 1);
 
         SDL_UpdateTexture(tex, nullptr, canvas.data(), kCanvasW * static_cast<int>(sizeof(uint32_t)));
@@ -644,10 +674,16 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         ShellConfig scfg;
         scfg.tate_mode = config_.tate_mode;
         scfg.scale = config_.scale;
+        scfg.integer_scaling = config_.integer_scaling;
+        scfg.scanlines = config_.scanlines;
+        scfg.autofire_rate = config_.autofire_rate;
+        scfg.hitbox_overlay = config_.hitbox_overlay;
         scfg.enable_audio = config_.enable_audio;
+        scfg.volume_percent = config_.volume_percent;
         scfg.show_hud = config_.show_hud;
         scfg.freeplay = config_.freeplay;
         scfg.nvram_path = rom_dir_ / (loaded.set_name + ".nv");
+        scfg.states_dir = rom_dir_ / "states";
         scfg.trace_out_path = trace_out_path;
         scfg.miss_trace_out_path = miss_trace_out_path;
         scfg.recomp_module = sel.selected_module;

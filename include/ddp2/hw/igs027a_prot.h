@@ -51,6 +51,9 @@ public:
     /// Exact MAME `pgm_ddp2_decrypt` on a 16-bit LE word buffer (exposed for unit tests).
     static void decrypt_ddp2_external_rom(std::vector<uint32_t>& ext_rom_words);
 
+    void save_state(class StateWriter& w) const;
+    bool load_state(class StateReader& r);
+
 private:
     Arm7Cpu cpu_;
 

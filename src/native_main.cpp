@@ -18,7 +18,7 @@ namespace {
 
 void print_usage(const char* prog) {
     std::cout
-        << "DoDonPachi II: Bee Storm - Native Statically Recompiled PC Executable (Milestone 3/4)\n\n"
+        << "DoDonPachi II: Bee Storm - Native Statically Recompiled PC Executable (Milestones 3-5)\n\n"
         << "Usage:\n"
         << "  " << prog << " [ROM_DIR] [options]\n\n"
         << "Options:\n"
@@ -29,18 +29,21 @@ void print_usage(const char* prog) {
         << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
         << "  --bios <v1|v2>           Select PGM BIOS revision\n"
         << "  --landscape              Start in native 448x224 landscape (default: TATE 270 CCW)\n"
-        << "  --scale <1..4>           Initial integer window scale (default: 2)\n"
+        << "  --scale <1..4>           Initial window scale (default: 2)\n"
         << "  --mute                   Start with audio muted\n"
-        << "  --no-hud                 Hide telemetry overlay (toggle anytime with F8)\n"
+        << "  --no-hud                 Hide telemetry + input display (toggle anytime with F8)\n"
         << "  --no-freeplay            Disable Free Play DIP switch (use 5/Tab/Back for Coin)\n"
         << "  --miss-trace-out <file>  Record any unlifted fallback PCs for re-lifting to 100% native\n"
         << "  --headless-frames <N>    Run N frames natively headless and report native % + boot status\n"
         << "  --verify-parity <N>      Compare N frames natively vs Musashi reference oracle\n"
         << "  -h, --help               Show this help\n\n"
         << "Controls (Keyboard + GameController / Arcade Stick):\n"
-        << "  Arrows/WASD/D-Pad/Stick : Move       Z/J/Space/A/X : Shot (A)   X/K/B/Y : Bomb (B)\n"
-        << "  C/L/RB : Energy (C)     5/Tab/Back : Coin 1   1/Enter/Start : P1 Start\n"
-        << "  F2 : Test Mode  F3 : Reset  F4 : TATE/Landscape  F5 : Pause  F6 : Mute  F8 : HUD  F12 : Shot\n";
+        << "  Arrows/WASD/D-Pad/Stick : Move        Z/J/Space/A : Shot/Laser   V/LShift/X/RT : Rapid Shot\n"
+        << "  X/K/B : Bomb (B)        C/L/Y/RB : Energy (C)   5/Tab/Back : Coin 1   1/Enter/Start : P1 Start\n"
+        << "  F1/L3 : Quick-Save      F9/R3 : Quick-Load      [ / ] : Slot 0-9      F10 : Slow-Mo (100/50/25%)\n"
+        << "  F11 : Autofire Rate     H : Hitbox Overlay      G : CRT Scanlines     I : Integer Scaling\n"
+        << "  - / = : Volume          Alt+Enter : Fullscreen  F4 : TATE/Landscape   F5/F7 : Pause/Step\n"
+        << "  F2 : Test Mode  F3 : Reset  F6 : Mute  F8 : HUD+Inputs  F12 : Screenshot  Esc : Launcher\n";
 }
 
 std::filesystem::path default_rom_dir() {
@@ -165,6 +168,7 @@ int main(int argc, char** argv) {
 
     shell_cfg.recomp_module = mod;
     shell_cfg.nvram_path = load_opts.rom_dir / (loaded.set_name + ".nv");
+    shell_cfg.states_dir = load_opts.rom_dir / "states";
 
     if (verify_parity_frames > 0) {
         std::cout << "[Parity Check] Running " << verify_parity_frames

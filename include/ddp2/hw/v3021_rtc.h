@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ddp2/hw/state_serializer.h"
+
 #include <array>
 #include <cstdint>
 
@@ -18,6 +20,9 @@ public:
 
     /// Sync internal BCD clock registers from host local time.
     void sync_from_host_clock();
+
+    void save_state(StateWriter& w) const;
+    bool load_state(StateReader& r);
 
 private:
     void pulse_cs();

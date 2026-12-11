@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace ddp2 {
@@ -18,6 +20,13 @@ struct AudioRing {
     std::vector<int16_t> fifo;
     size_t read_pos = 0;
     bool muted = false;
+    int volume_percent = 100;
+
+    void clear() {
+        std::lock_guard<std::mutex> lock(mtx);
+        fifo.clear();
+        read_pos = 0;
+    }
 
     void push(const int16_t* samples, size_t count) {
         std::lock_guard<std::mutex> lock(mtx);
@@ -37,8 +46,16 @@ struct AudioRing {
         std::lock_guard<std::mutex> lock(mtx);
         const size_t avail = fifo.size() - read_pos;
         const size_t n = std::min(avail, count);
-        if (!muted && n > 0) {
-            std::memcpy(dst, fifo.data() + read_pos, n * sizeof(int16_t));
+        const int vol = std::clamp(volume_percent, 0, 100);
+        if (!muted && vol > 0 && n > 0) {
+            if (vol >= 100) {
+                std::memcpy(dst, fifo.data() + read_pos, n * sizeof(int16_t));
+            } else {
+                const int16_t* src = fifo.data() + read_pos;
+                for (size_t i = 0; i < n; ++i) {
+                    dst[i] = static_cast<int16_t>((static_cast<int32_t>(src[i]) * vol) / 100);
+                }
+            }
         } else if (n > 0) {
             std::memset(dst, 0, n * sizeof(int16_t));
         }
@@ -65,6 +82,119 @@ void rotate_270_ccw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
             row[ox] = src_448x224[static_cast<size_t>(ox) * W + sx];
         }
     }
+}
+
+void draw_outline_argb(uint32_t* buf, int w, int h, int x, int y, int rw, int rh, uint32_t col) {
+    if (rw <= 0 || rh <= 0) return;
+    fill_rect_argb(buf, w, h, x, y, rw, 1, col);
+    fill_rect_argb(buf, w, h, x, y + rh - 1, rw, 1, col);
+    fill_rect_argb(buf, w, h, x, y, 1, rh, col);
+    fill_rect_argb(buf, w, h, x + rw - 1, y, 1, rh, col);
+}
+
+void draw_hitbox_overlay(uint32_t* buf, int dw, int dh, bool tate,
+                         const std::vector<hw::Igs023Video::SpriteBox>& boxes) {
+    for (const auto& b : boxes) {
+        if (b.w <= 0 || b.h <= 0) continue;
+        // Skip full-screen backdrop/effect quads to keep bullets & ships legible
+        if (b.w > 160 && b.h > 160) continue;
+
+        int dx = 0, dy = 0, rw = 0, rh = 0;
+        if (tate) {
+            // dst(ox, oy) = src(447 - oy, ox) -> ox = y, oy = 448 - (x + w)
+            dx = b.y;
+            dy = hw::Igs023Video::kWidth - (b.x + b.w);
+            rw = b.h;
+            rh = b.w;
+        } else {
+            dx = b.x;
+            dy = b.y;
+            rw = b.w;
+            rh = b.h;
+        }
+
+        if (dx + rw <= 0 || dy + rh <= 0 || dx >= dw || dy >= dh) continue;
+
+        const int cx = dx + rw / 2;
+        const int cy = dy + rh / 2;
+        if (rw <= 20 && rh <= 20) {
+            // Small projectiles / bullets / gems: vivid magenta-red box + yellow core dot
+            draw_outline_argb(buf, dw, dh, dx, dy, rw, rh, 0xFFFF3864u);
+            fill_rect_argb(buf, dw, dh, cx - 1, cy - 1, 3, 3, 0xFFFFF040u);
+        } else if (rw <= 72 && rh <= 72) {
+            // Ships / mid-size enemies: bright green box + center core crosshair
+            draw_outline_argb(buf, dw, dh, dx, dy, rw, rh, 0xFF3DDB6Eu);
+            fill_rect_argb(buf, dw, dh, cx - 3, cy, 7, 1, 0xFFFFE040u);
+            fill_rect_argb(buf, dw, dh, cx, cy - 3, 1, 7, 0xFFFFE040u);
+        } else {
+            // Large boss parts / UI panels: subtle cyan frame
+            draw_outline_argb(buf, dw, dh, dx, dy, rw, rh, 0xFF4FC3F7u);
+        }
+    }
+}
+
+void draw_input_display(uint32_t* buf, int dw, int dh,
+                        const hw::PgmInputState& in, bool rapid_active) {
+    const int bx = 4;
+    const int by = dh - 24;
+    if (by < 26) return;
+
+    // Compact 88x20 translucent pill at bottom-left
+    fill_rect_argb(buf, dw, dh, bx, by, 88, 20, 0xD00D121Cu);
+    draw_outline_argb(buf, dw, dh, bx, by, 88, 20, 0xFF2B3B58u);
+
+    // 8-way directional cross (3x3 mini blocks at bx+4, by+3)
+    const uint32_t col_off = 0xFF2A3448u;
+    const uint32_t col_dir = 0xFFFFB300u;
+    const int sx = bx + 5;
+    const int sy = by + 3;
+    fill_rect_argb(buf, dw, dh, sx + 5, sy + 0, 4, 4, in.p1_up    ? col_dir : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 5, sy + 10, 4, 4, in.p1_down ? col_dir : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 0, sy + 5, 4, 4, in.p1_left  ? col_dir : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 10, sy + 5, 4, 4, in.p1_right ? col_dir : col_off);
+    fill_rect_argb(buf, dw, dh, sx + 5, sy + 5, 4, 4, 0xFF475569u);
+
+    // Arcade buttons [A] [B] [C] + [R] rapid indicator
+    auto draw_btn = [&](int x, const char* lbl, bool active, uint32_t on_col) {
+        fill_rect_argb(buf, dw, dh, x, by + 4, 13, 12, active ? on_col : 0xFF1E293Bu);
+        draw_outline_argb(buf, dw, dh, x, by + 4, 13, 12, active ? 0xFFFFFFFFu : 0xFF3B4A66u);
+        draw_text_argb(buf, dw, dh, x + 4, by + 6, lbl, active ? 0xFF0A0D14u : 0xFF7D8DA8u, 0, 1);
+    };
+    draw_btn(bx + 24, "A", in.p1_b1, 0xFFFF5A5Fu);
+    draw_btn(bx + 40, "B", in.p1_b2, 0xFF3DDB6Eu);
+    draw_btn(bx + 56, "C", in.p1_b3, 0xFF4FC3F7u);
+    draw_btn(bx + 72, "R", rapid_active, 0xFFFFD54Fu);
+}
+
+void draw_scanlines_overlay(SDL_Renderer* renderer, const SDL_Rect& dst_rect,
+                            bool tate, ScanlineMode mode) {
+    if (mode == ScanlineMode::Off || dst_rect.w <= 0 || dst_rect.h <= 0) return;
+    const uint8_t alpha = (mode == ScanlineMode::Arcade) ? 128u : 64u;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, alpha);
+
+    // Hardware PGM CRT has 224 physical scanlines (horizontal in landscape, vertical in TATE)
+    constexpr int kHardwareLines = hw::Igs023Video::kHeight; // 224
+    if (tate) {
+        const double pitch = static_cast<double>(dst_rect.w) / static_cast<double>(kHardwareLines);
+        if (pitch < 1.5) return;
+        const int bar_w = std::max(1, static_cast<int>(pitch * 0.45));
+        for (int i = 0; i < kHardwareLines; ++i) {
+            const int x = dst_rect.x + static_cast<int>(i * pitch + pitch * 0.5);
+            SDL_Rect r{x, dst_rect.y, bar_w, dst_rect.h};
+            SDL_RenderFillRect(renderer, &r);
+        }
+    } else {
+        const double pitch = static_cast<double>(dst_rect.h) / static_cast<double>(kHardwareLines);
+        if (pitch < 1.5) return;
+        const int bar_h = std::max(1, static_cast<int>(pitch * 0.45));
+        for (int i = 0; i < kHardwareLines; ++i) {
+            const int y = dst_rect.y + static_cast<int>(i * pitch + pitch * 0.5);
+            SDL_Rect r{dst_rect.x, y, dst_rect.w, bar_h};
+            SDL_RenderFillRect(renderer, &r);
+        }
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
 
 struct PadState {
@@ -115,21 +245,23 @@ struct PadState {
         }
     }
 
-    void merge_into(hw::PgmInputState& in) const {
+    void merge_into(hw::PgmInputState& in, bool& rapid_fire_held) const {
         constexpr int16_t kDeadzone = 8000;
         if (controller) {
             const int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
             const int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
+            const int16_t rt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP)    || ly < -kDeadzone) in.p1_up    = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN)  || ly >  kDeadzone) in.p1_down  = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT)  || lx < -kDeadzone) in.p1_left  = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx >  kDeadzone) in.p1_right = true;
 
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A) ||
-                SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_X))             in.p1_b1 = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B) ||
-                SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_Y))             in.p1_b2 = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) in.p1_b3 = true;
+            // A = Manual Shot / Hold for Laser; X or RT = Rapid-Fire Shot A (acts as Shot when AF=OFF)
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A))             in.p1_b1 = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_X) || rt > 10000) rapid_fire_held = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B))             in.p1_b2 = true;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_Y) ||
+                SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) in.p1_b3 = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER))  in.p1_b4 = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_START))         in.p1_start = true;
             if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_BACK))          in.coin1    = true;
@@ -153,7 +285,7 @@ struct PadState {
             if (nb > 0 && SDL_JoystickGetButton(joystick, 0)) in.p1_b1 = true;
             if (nb > 1 && SDL_JoystickGetButton(joystick, 1)) in.p1_b2 = true;
             if (nb > 2 && SDL_JoystickGetButton(joystick, 2)) in.p1_b3 = true;
-            if (nb > 3 && SDL_JoystickGetButton(joystick, 3)) in.p1_b4 = true;
+            if (nb > 3 && SDL_JoystickGetButton(joystick, 3)) rapid_fire_held = true;
             if (nb > 6 && SDL_JoystickGetButton(joystick, 6)) in.coin1 = true;
             if (nb > 7 && SDL_JoystickGetButton(joystick, 7)) in.p1_start = true;
             if (nb > 8 && SDL_JoystickGetButton(joystick, 8)) in.coin1 = true;
@@ -162,7 +294,7 @@ struct PadState {
     }
 };
 
-void update_inputs_from_keyboard(hw::PgmInputState& in, const uint8_t* keys) {
+void update_inputs_from_keyboard(hw::PgmInputState& in, bool& rapid_fire_held, const uint8_t* keys) {
     in.p1_up    = keys[SDL_SCANCODE_UP]    || keys[SDL_SCANCODE_W];
     in.p1_down  = keys[SDL_SCANCODE_DOWN]  || keys[SDL_SCANCODE_S];
     in.p1_left  = keys[SDL_SCANCODE_LEFT]  || keys[SDL_SCANCODE_A];
@@ -171,7 +303,8 @@ void update_inputs_from_keyboard(hw::PgmInputState& in, const uint8_t* keys) {
     in.p1_b1    = keys[SDL_SCANCODE_Z] || keys[SDL_SCANCODE_J] || keys[SDL_SCANCODE_SPACE];
     in.p1_b2    = keys[SDL_SCANCODE_X] || keys[SDL_SCANCODE_K];
     in.p1_b3    = keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_L];
-    in.p1_b4    = keys[SDL_SCANCODE_V];
+    in.p1_b4    = keys[SDL_SCANCODE_N];
+    rapid_fire_held = keys[SDL_SCANCODE_V] || keys[SDL_SCANCODE_LSHIFT];
 
     in.p1_start = keys[SDL_SCANCODE_1] || keys[SDL_SCANCODE_RETURN];
     in.p2_start = keys[SDL_SCANCODE_2];
@@ -188,8 +321,13 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
     : roms_(roms),
       config_(config),
       tate_mode_(config.tate_mode),
+      integer_scaling_(config.integer_scaling),
+      scanlines_(config.scanlines),
+      autofire_rate_(config.autofire_rate),
+      hitbox_overlay_(config.hitbox_overlay),
       show_hud_(config.show_hud),
       muted_(!config.enable_audio),
+      volume_percent_(std::clamp(config.volume_percent, 0, 100)),
       scale_(std::clamp(config.scale, 1, 4)) {
     machine_.init(roms_);
     if (config_.recomp_module) {
@@ -223,6 +361,19 @@ ShellApp::~ShellApp() {
     }
 }
 
+std::filesystem::path ShellApp::slot_path(int slot) const {
+    const int s = std::clamp(slot, 0, 9);
+    std::filesystem::path dir = config_.states_dir;
+    if (dir.empty()) {
+        if (!config_.nvram_path.empty() && config_.nvram_path.has_parent_path()) {
+            dir = config_.nvram_path.parent_path() / "states";
+        } else {
+            dir = std::filesystem::path("states");
+        }
+    }
+    return dir / (roms_.set_name + "_slot" + std::to_string(s) + ".ddp2state");
+}
+
 int ShellApp::run() {
     SDL_SetMainReady();
     uint32_t init_flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER
@@ -250,7 +401,7 @@ int ShellApp::run() {
 
     const bool is_native = (machine_.cpu_backend() == hw::CpuBackend::Recompiled);
     const std::string title = std::string("DoDonPachi II: Bee Storm - ")
-                            + (is_native ? "Native Recompiled (M3) [" : "Native PGM Shell (M2) [")
+                            + (is_native ? "Native Recompiled [" : "PGM Shell [")
                             + roms_.set_name + "]";
     SDL_Window* window = SDL_CreateWindow(
         title.c_str(),
@@ -290,6 +441,7 @@ int ShellApp::run() {
     // Optional SDL2 Audio device
     AudioRing audio_ring;
     audio_ring.muted = muted_;
+    audio_ring.volume_percent = volume_percent_;
     SDL_AudioDeviceID audio_dev = 0;
     if (config_.enable_audio) {
         SDL_AudioSpec want{};
@@ -310,12 +462,52 @@ int ShellApp::run() {
     std::vector<int16_t> frame_audio(static_cast<size_t>(kAudioSamplesPerFrame) * 2);
 
     const uint64_t perf_freq = SDL_GetPerformanceFrequency();
-    const double target_frame_sec = 1.0 / hw::PgmMachine::kFrameRateHz;
+    const double base_frame_sec = 1.0 / hw::PgmMachine::kFrameRateHz;
     uint64_t next_frame_tick = SDL_GetPerformanceCounter();
     uint64_t fps_timer = next_frame_tick;
     int fps_frames = 0;
     double measured_fps = 0.0;
     int shot_num = 1;
+
+    AutofireGenerator autofire_gen;
+    std::string toast_msg;
+    uint32_t toast_color = 0xFFFFD54Fu;
+    uint32_t toast_until_ms = 0;
+
+    auto show_toast = [&](const std::string& msg, uint32_t col = 0xFFFFD54Fu) {
+        toast_msg = msg;
+        toast_color = col;
+        toast_until_ms = SDL_GetTicks() + 1800u;
+    };
+
+    auto do_save_state = [&]() {
+        const auto p = slot_path(state_slot_);
+        std::error_code ec;
+        if (p.has_parent_path()) {
+            std::filesystem::create_directories(p.parent_path(), ec);
+        }
+        if (machine_.save_state_file(p)) {
+            show_toast("SAVED STATE SLOT " + std::to_string(state_slot_), 0xFF3DDB6Eu);
+            std::printf("[State] Saved slot %d -> %s\n", state_slot_, p.string().c_str());
+            std::fflush(stdout);
+        } else {
+            show_toast("SAVE FAILED (SLOT " + std::to_string(state_slot_) + ")", 0xFFFF5A5Fu);
+        }
+    };
+
+    auto do_load_state = [&]() {
+        const auto p = slot_path(state_slot_);
+        if (machine_.load_state_file(p)) {
+            audio_ring.clear();
+            autofire_gen.reset();
+            next_frame_tick = SDL_GetPerformanceCounter();
+            show_toast("LOADED STATE SLOT " + std::to_string(state_slot_), 0xFF4FC3F7u);
+            std::printf("[State] Loaded slot %d <- %s\n", state_slot_, p.string().c_str());
+            std::fflush(stdout);
+        } else {
+            show_toast("NO STATE IN SLOT " + std::to_string(state_slot_), 0xFFFF5A5Fu);
+        }
+    };
 
     bool running = true;
     bool step_one_frame = false;
@@ -334,31 +526,107 @@ int ShellApp::run() {
                     pad.close();
                     pad.scan_all();
                 }
+            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
+                    do_save_state();
+                } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+                    do_load_state();
+                }
             } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
+                const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
+                if (alt_held && (ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER)) {
+                    fullscreen_ = !fullscreen_;
+                    SDL_SetWindowFullscreen(window, fullscreen_ ? static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP) : 0u);
+                    show_toast(fullscreen_ ? "FULLSCREEN: ON" : "FULLSCREEN: WINDOWED");
+                    continue;
+                }
                 switch (ev.key.keysym.sym) {
                     case SDLK_ESCAPE:
                         running = false;
                         break;
+                    case SDLK_F1:
+                        do_save_state();
+                        break;
+                    case SDLK_F9:
+                        do_load_state();
+                        break;
+                    case SDLK_LEFTBRACKET:
+                        state_slot_ = (state_slot_ + 9) % 10;
+                        show_toast("STATE SLOT: " + std::to_string(state_slot_));
+                        break;
+                    case SDLK_RIGHTBRACKET:
+                        state_slot_ = (state_slot_ + 1) % 10;
+                        show_toast("STATE SLOT: " + std::to_string(state_slot_));
+                        break;
                     case SDLK_F3:
                         machine_.reset();
+                        audio_ring.clear();
+                        autofire_gen.reset();
+                        show_toast("MACHINE RESET", 0xFFFFB300u);
                         break;
                     case SDLK_F4:
                         tate_mode_ = !tate_mode_;
-                        compute_window_dims(win_w, win_h);
-                        SDL_SetWindowSize(window, win_w, win_h);
+                        if (!fullscreen_) {
+                            compute_window_dims(win_w, win_h);
+                            SDL_SetWindowSize(window, win_w, win_h);
+                        }
+                        show_toast(tate_mode_ ? "DISPLAY: TATE (270 CCW)" : "DISPLAY: LANDSCAPE");
                         break;
                     case SDLK_F5:
                         paused_ = !paused_;
+                        if (paused_) audio_ring.clear();
+                        show_toast(paused_ ? "PAUSED (F7: STEP)" : "RESUMED");
                         break;
                     case SDLK_F6:
                         muted_ = !muted_;
                         audio_ring.muted = muted_;
+                        show_toast(muted_ ? "AUDIO: MUTED" : ("AUDIO: " + std::to_string(volume_percent_) + "%"));
                         break;
                     case SDLK_F7:
-                        if (paused_) step_one_frame = true;
+                        if (paused_) {
+                            step_one_frame = true;
+                        }
                         break;
                     case SDLK_F8:
                         show_hud_ = !show_hud_;
+                        break;
+                    case SDLK_F10:
+                        practice_speed_ = static_cast<PracticeSpeed>((static_cast<uint8_t>(practice_speed_) + 1u) % 3u);
+                        next_frame_tick = SDL_GetPerformanceCounter();
+                        if (practice_speed_ != PracticeSpeed::Full) audio_ring.clear();
+                        show_toast(std::string("SPEED: ") + practice_speed_short(practice_speed_));
+                        break;
+                    case SDLK_F11:
+                        autofire_rate_ = static_cast<AutofireRate>((static_cast<uint8_t>(autofire_rate_) + 1u) % 5u);
+                        autofire_gen.reset();
+                        show_toast(std::string("AUTOFIRE: ") + autofire_rate_name(autofire_rate_));
+                        break;
+                    case SDLK_h:
+                        hitbox_overlay_ = !hitbox_overlay_;
+                        show_toast(hitbox_overlay_ ? "HITBOX OVERLAY: ON" : "HITBOX OVERLAY: OFF",
+                                   hitbox_overlay_ ? 0xFF3DDB6Eu : 0xFFFFD54Fu);
+                        break;
+                    case SDLK_g:
+                        scanlines_ = static_cast<ScanlineMode>((static_cast<uint8_t>(scanlines_) + 1u) % 3u);
+                        show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
+                        break;
+                    case SDLK_i:
+                        integer_scaling_ = !integer_scaling_;
+                        show_toast(integer_scaling_ ? "INTEGER SCALING: ON" : "INTEGER SCALING: FIT");
+                        break;
+                    case SDLK_MINUS:
+                    case SDLK_KP_MINUS:
+                        volume_percent_ = std::max(0, volume_percent_ - 10);
+                        audio_ring.volume_percent = volume_percent_;
+                        show_toast("VOLUME: " + std::to_string(volume_percent_) + "%");
+                        break;
+                    case SDLK_EQUALS:
+                    case SDLK_KP_PLUS:
+                        volume_percent_ = std::min(100, volume_percent_ + 10);
+                        muted_ = false;
+                        audio_ring.muted = false;
+                        audio_ring.volume_percent = volume_percent_;
+                        show_toast("VOLUME: " + std::to_string(volume_percent_) + "%");
                         break;
                     case SDLK_F12: {
                         char fname[64];
@@ -372,6 +640,7 @@ int ShellApp::run() {
                         if (surf) {
                             SDL_SaveBMP(surf, fname);
                             SDL_FreeSurface(surf);
+                            show_toast(std::string("SHOT: ") + fname, 0xFF3DDB6Eu);
                             std::printf("[Shell] Saved screenshot: %s\n", fname);
                             std::fflush(stdout);
                         }
@@ -384,15 +653,23 @@ int ShellApp::run() {
         }
 
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
-        update_inputs_from_keyboard(machine_.inputs(), keys);
-        pad.merge_into(machine_.inputs());
+        bool rapid_fire_held = false;
+        update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys);
+        pad.merge_into(machine_.inputs(), rapid_fire_held);
 
         if (!paused_ || step_one_frame) {
+            const bool stepped = step_one_frame;
             step_one_frame = false;
+            if (autofire_gen.tick(rapid_fire_held, autofire_rate_)) {
+                machine_.inputs().p1_b1 = true;
+            }
             machine_.run_frame();
             if (audio_dev != 0) {
                 machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
-                audio_ring.push(frame_audio.data(), frame_audio.size());
+                // Keep audio crisp during normal speed; avoid choppy stretch during slow-mo/step
+                if (!stepped && practice_speed_ == PracticeSpeed::Full) {
+                    audio_ring.push(frame_audio.data(), frame_audio.size());
+                }
             }
             fps_frames++;
         }
@@ -407,59 +684,95 @@ int ShellApp::run() {
                         display_buf.size() * sizeof(uint32_t));
         }
 
-        // Optional compact telemetry overlay bar (toggle with F8)
+        // Live Hitbox / Sprite Bounding Box Overlay (toggle H)
+        if (hitbox_overlay_) {
+            draw_hitbox_overlay(display_buf.data(), dw, dh, tate_mode_,
+                                machine_.video().active_sprite_boxes());
+        }
+
+        // Optional compact telemetry bar + live Shmup Input Display (toggle F8)
         if (show_hud_) {
             fill_rect_argb(display_buf.data(), dw, dh, 0, 0, dw, 22, 0xE010141Eu);
             char line1[128], line2[128];
+            const char* spd = paused_ ? "PAUSE" : practice_speed_short(practice_speed_);
             if (is_native) {
                 std::snprintf(line1, sizeof(line1), "FPS:%4.1f NAT:%5.1f%% %s",
-                              measured_fps,
-                              machine_.native_ratio_percent(),
-                              machine_.reached_cart_code() ? "CART" : "BIOS");
+                              measured_fps, machine_.native_ratio_percent(), spd);
             } else {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f F:%llu %s",
-                              measured_fps,
-                              static_cast<unsigned long long>(machine_.frame_count()),
-                              machine_.reached_cart_code() ? "CART" : "BIOS");
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f EMU %s %s",
+                              measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
             }
-            std::snprintf(line2, sizeof(line2), "68K:%06X A:%08X%c S:%d",
-                          machine_.m68k_pc() & 0xFFFFFFu,
-                          machine_.prot().arm_pc(),
-                          machine_.prot().arm_thumb() ? 'T' : 'A',
-                          machine_.video().last_sprite_count());
+            if (tate_mode_) {
+                std::snprintf(line2, sizeof(line2), "S%d AF:%-4s V:%3s %s",
+                              state_slot_,
+                              autofire_rate_short(autofire_rate_),
+                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
+                              hitbox_overlay_ ? "HB" : "");
+            } else {
+                std::snprintf(line2, sizeof(line2), "SLOT:%d AF:%-4s VOL:%3s%% SPR:%3d VOX:%2d %s",
+                              state_slot_,
+                              autofire_rate_short(autofire_rate_),
+                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
+                              machine_.video().last_sprite_count(),
+                              machine_.sound().active_voices(),
+                              hitbox_overlay_ ? "[HITBOX]" : "");
+            }
             draw_text_argb(display_buf.data(), dw, dh, 4, 2, line1,
-                           machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u, 0, 1);
+                           paused_ ? 0xFFF5A623u : (machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u), 0, 1);
             draw_text_argb(display_buf.data(), dw, dh, 4, 12, line2, 0xFF4FC3F7u, 0, 1);
+
+            draw_input_display(display_buf.data(), dw, dh, machine_.inputs(), rapid_fire_held);
+        }
+
+        // Timed Toast Notification Banner (savestate, autofire, slow-mo, scanlines, volume)
+        if (!toast_msg.empty() && SDL_GetTicks() < toast_until_ms) {
+            const int tw = std::min(dw - 8, static_cast<int>(toast_msg.size()) * 6 + 12);
+            const int tx = (dw - tw) / 2;
+            const int ty = show_hud_ ? 26 : 6;
+            fill_rect_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, 0xE8101828u);
+            draw_outline_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, toast_color);
+            draw_text_argb(display_buf.data(), dw, dh, tx + 6, ty + 4, toast_msg.c_str(), toast_color, 0, 1);
         }
 
         SDL_Texture* active_tex = tate_mode_ ? tex_tate : tex_land;
         SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
 
-        // Aspect-preserving letterbox/pillarbox destination rect
+        // Destination viewport: Exact Integer Scaling or Aspect-Preserving Fit
         int cur_w = 0, cur_h = 0;
         SDL_GetRendererOutputSize(renderer, &cur_w, &cur_h);
-        const double src_aspect = static_cast<double>(dw) / static_cast<double>(dh);
-        const double dst_aspect = static_cast<double>(cur_w) / static_cast<double>(std::max(1, cur_h));
         SDL_Rect dst_rect{};
-        if (dst_aspect > src_aspect) {
-            dst_rect.h = cur_h;
-            dst_rect.w = static_cast<int>(cur_h * src_aspect + 0.5);
+        if (integer_scaling_ && cur_w >= dw && cur_h >= dh) {
+            const int mult = std::max(1, std::min(cur_w / dw, cur_h / dh));
+            dst_rect.w = dw * mult;
+            dst_rect.h = dh * mult;
             dst_rect.x = (cur_w - dst_rect.w) / 2;
-            dst_rect.y = 0;
-        } else {
-            dst_rect.w = cur_w;
-            dst_rect.h = static_cast<int>(cur_w / src_aspect + 0.5);
-            dst_rect.x = 0;
             dst_rect.y = (cur_h - dst_rect.h) / 2;
+        } else {
+            const double src_aspect = static_cast<double>(dw) / static_cast<double>(dh);
+            const double dst_aspect = static_cast<double>(cur_w) / static_cast<double>(std::max(1, cur_h));
+            if (dst_aspect > src_aspect) {
+                dst_rect.h = cur_h;
+                dst_rect.w = static_cast<int>(cur_h * src_aspect + 0.5);
+                dst_rect.x = (cur_w - dst_rect.w) / 2;
+                dst_rect.y = 0;
+            } else {
+                dst_rect.w = cur_w;
+                dst_rect.h = static_cast<int>(cur_w / src_aspect + 0.5);
+                dst_rect.x = 0;
+                dst_rect.y = (cur_h - dst_rect.h) / 2;
+            }
         }
 
         SDL_SetRenderDrawColor(renderer, 8, 10, 14, 255);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, active_tex, nullptr, &dst_rect);
+        draw_scanlines_overlay(renderer, dst_rect, tate_mode_, scanlines_);
         SDL_RenderPresent(renderer);
 
-        // Accurate 59.1856 Hz frame pacing
-        next_frame_tick += static_cast<uint64_t>(target_frame_sec * static_cast<double>(perf_freq));
+        // Accurate 59.1856 Hz frame pacing (scaled by Practice Slow-Motion multiplier)
+        const double speed_mul = (practice_speed_ == PracticeSpeed::Half)    ? 2.0
+                               : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0 : 1.0;
+        next_frame_tick += static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
         const uint64_t now = SDL_GetPerformanceCounter();
         if (now < next_frame_tick) {
             const double remain_ms = static_cast<double>(next_frame_tick - now) * 1000.0 / static_cast<double>(perf_freq);

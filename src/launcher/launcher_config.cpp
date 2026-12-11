@@ -143,6 +143,19 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
         } else if (key == "scale") {
             const int sc = std::atoi(val.c_str());
             if (sc >= 1 && sc <= 4) out_cfg.scale = sc;
+        } else if (key == "integer_scaling") {
+            out_cfg.integer_scaling = parse_bool(val, out_cfg.integer_scaling);
+        } else if (key == "scanlines") {
+            const int sm = std::atoi(val.c_str());
+            if (sm >= 0 && sm <= 2) out_cfg.scanlines = static_cast<ScanlineMode>(sm);
+        } else if (key == "autofire") {
+            const int af = std::atoi(val.c_str());
+            if (af >= 0 && af <= 4) out_cfg.autofire_rate = static_cast<AutofireRate>(af);
+        } else if (key == "hitbox_overlay") {
+            out_cfg.hitbox_overlay = parse_bool(val, out_cfg.hitbox_overlay);
+        } else if (key == "volume") {
+            const int vol = std::atoi(val.c_str());
+            out_cfg.volume_percent = std::clamp(vol, 0, 100);
         } else if (key == "freeplay") {
             out_cfg.freeplay = parse_bool(val, out_cfg.freeplay);
         } else if (key == "audio") {
@@ -166,6 +179,11 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "bios = " << (cfg.bios == PgmBiosVersion::V1 ? "v1" : "v2") << "\n";
     f << "tate = " << (cfg.tate_mode ? 1 : 0) << "\n";
     f << "scale = " << std::clamp(cfg.scale, 1, 4) << "\n";
+    f << "integer_scaling = " << (cfg.integer_scaling ? 1 : 0) << "\n";
+    f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
+    f << "autofire = " << static_cast<int>(cfg.autofire_rate) << "\n";
+    f << "hitbox_overlay = " << (cfg.hitbox_overlay ? 1 : 0) << "\n";
+    f << "volume = " << std::clamp(cfg.volume_percent, 0, 100) << "\n";
     f << "freeplay = " << (cfg.freeplay ? 1 : 0) << "\n";
     f << "audio = " << (cfg.enable_audio ? 1 : 0) << "\n";
     f << "hud = " << (cfg.show_hud ? 1 : 0) << "\n";

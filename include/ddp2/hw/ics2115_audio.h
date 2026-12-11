@@ -49,6 +49,9 @@ public:
     uint8_t ics_read(uint8_t offset);
     void    ics_write(uint8_t offset, uint8_t data);
 
+    void save_state(class StateWriter& w) const;
+    bool load_state(class StateReader& r);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> z80_impl_;

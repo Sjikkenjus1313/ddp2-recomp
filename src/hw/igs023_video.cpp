@@ -1,4 +1,5 @@
 #include "ddp2/hw/igs023_video.h"
+#include "ddp2/hw/state_serializer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -485,6 +486,71 @@ void Igs023Video::render_frame() {
         const uint16_t idx = index_fb_[i];
         framebuffer_[i] = (idx < kPaletteEntries) ? palette_argb_[idx] : 0xFF000000u;
     }
+}
+
+std::vector<Igs023Video::SpriteBox> Igs023Video::active_sprite_boxes() const {
+    std::vector<SpriteBox> out;
+    out.reserve(spritelist_.size());
+    for (const auto& s : spritelist_) {
+        if (s.width <= 0 || s.height <= 0) continue;
+        SpriteBox b;
+        b.x = s.x;
+        b.y = s.y;
+        b.w = s.width * 16;
+        b.h = s.height;
+        b.color = s.color;
+        b.pri = s.pri;
+        out.push_back(b);
+    }
+    return out;
+}
+
+void Igs023Video::save_state(StateWriter& w) const {
+    w.write_array(bg_videoram_);
+    w.write_array(tx_videoram_);
+    w.write_array(rowscrollram_);
+    w.write_array(spritebuffer_);
+    w.write_array(zoomram_);
+    w.write_array(paletteram_);
+    w.write_pod(bg_yscroll_);
+    w.write_pod(bg_xscroll_);
+    w.write_pod(bg_scale_);
+    w.write_pod(tx_yscroll_);
+    w.write_pod(tx_xscroll_);
+    w.write_pod(ctrl_);
+    w.write_pod(vpos_);
+    w.write_pod(irq4_pending_);
+    w.write_pod(irq6_pending_);
+    w.write_pod(irq4_count_);
+    w.write_pod(irq6_count_);
+}
+
+bool Igs023Video::load_state(StateReader& r) {
+    r.read_array(bg_videoram_);
+    r.read_array(tx_videoram_);
+    r.read_array(rowscrollram_);
+    r.read_array(spritebuffer_);
+    r.read_array(zoomram_);
+    r.read_array(paletteram_);
+    r.read_pod(bg_yscroll_);
+    r.read_pod(bg_xscroll_);
+    r.read_pod(bg_scale_);
+    r.read_pod(tx_yscroll_);
+    r.read_pod(tx_xscroll_);
+    r.read_pod(ctrl_);
+    r.read_pod(vpos_);
+    r.read_pod(irq4_pending_);
+    r.read_pod(irq6_pending_);
+    r.read_pod(irq4_count_);
+    r.read_pod(irq6_count_);
+    if (!r.ok()) return false;
+
+    for (size_t i = 0; i < paletteram_.size(); ++i) {
+        palette_argb_[i] = pgm_rgb555_to_argb8888(paletteram_[i]);
+    }
+    parse_spritelist();
+    render_frame();
+    return true;
 }
 
 } // namespace ddp2::hw

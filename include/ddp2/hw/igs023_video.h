@@ -57,9 +57,22 @@ public:
     /// Render the current 448x224 ARGB8888 frame from VRAM, palette RAM, and latched sprite list.
     void render_frame();
 
+    struct SpriteBox {
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+        int color = 0;
+        int pri = 0;
+    };
+
     const uint32_t* framebuffer_argb() const { return framebuffer_.data(); }
     int last_sprite_count() const { return last_sprite_count_; }
     uint16_t ctrl_reg() const { return ctrl_; }
+    std::vector<SpriteBox> active_sprite_boxes() const;
+
+    void save_state(class StateWriter& w) const;
+    bool load_state(class StateReader& r);
 
     // Diagnostics
     uint64_t irq4_count() const { return irq4_count_; }

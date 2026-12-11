@@ -61,6 +61,9 @@ public:
     void set_cpsr(uint32_t val);
     uint64_t total_instructions() const { return total_insns_; }
 
+    void save_state(class StateWriter& w) const;
+    bool load_state(class StateReader& r);
+
 private:
     enum Bank : int {
         BankUsr = 0,

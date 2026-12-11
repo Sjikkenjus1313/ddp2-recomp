@@ -121,4 +121,19 @@ void V3021Rtc::copy_ram_to_clock() {
     wnum_  = ram_[9];
 }
 
+void V3021Rtc::save_state(StateWriter& w) const {
+    w.write_pod(io_); w.write_pod(addr_); w.write_pod(data_); w.write_pod(cnt_); w.write_pod(mode_);
+    w.write_array(ram_);
+    w.write_pod(sec_); w.write_pod(min_); w.write_pod(hour_); w.write_pod(day_);
+    w.write_pod(month_); w.write_pod(year_); w.write_pod(wday_); w.write_pod(wnum_);
+}
+
+bool V3021Rtc::load_state(StateReader& r) {
+    r.read_pod(io_); r.read_pod(addr_); r.read_pod(data_); r.read_pod(cnt_); r.read_pod(mode_);
+    r.read_array(ram_);
+    r.read_pod(sec_); r.read_pod(min_); r.read_pod(hour_); r.read_pod(day_);
+    r.read_pod(month_); r.read_pod(year_); r.read_pod(wday_); r.read_pod(wnum_);
+    return r.ok();
+}
+
 } // namespace ddp2::hw

@@ -1,4 +1,5 @@
 #include "ddp2/hw/ics2115_audio.h"
+#include "ddp2/hw/state_serializer.h"
 
 #define CHIPS_IMPL
 #if defined(__GNUC__) || defined(__clang__)
@@ -656,6 +657,57 @@ void PgmSoundSystem::mix_audio(int16_t* out_stereo_i16, int num_frames) {
         out_stereo_i16[f * 2 + 0] = static_cast<int16_t>(std::clamp(l, -32768, 32767));
         out_stereo_i16[f * 2 + 1] = static_cast<int16_t>(std::clamp(r, -32768, 32767));
     }
+}
+
+void PgmSoundSystem::save_state(StateWriter& w) const {
+    w.write_pod(z80_impl_->cpu);
+    w.write_pod(z80_impl_->pins);
+    w.write_array(z80_ram_);
+    w.write_array(latches_);
+    w.write_pod(z80_halted_);
+    w.write_pod(z80_nmi_pending_);
+    w.write_pod(nmi_count_);
+    w.write_array(voices_);
+    w.write_array(timers_);
+    w.write_array(global_regs_);
+    w.write_pod(reg_select_);
+    w.write_pod(osc_select_);
+    w.write_pod(active_osc_);
+    w.write_pod(irq_enabled_);
+    w.write_pod(irq_pending_);
+    w.write_pod(irq_on_);
+    w.write_pod(data_latch_);
+    w.write_pod(resample_phase_);
+    w.write_pod(prev_l_);
+    w.write_pod(prev_r_);
+    w.write_pod(curr_l_);
+    w.write_pod(curr_r_);
+}
+
+bool PgmSoundSystem::load_state(StateReader& r) {
+    r.read_pod(z80_impl_->cpu);
+    r.read_pod(z80_impl_->pins);
+    r.read_array(z80_ram_);
+    r.read_array(latches_);
+    r.read_pod(z80_halted_);
+    r.read_pod(z80_nmi_pending_);
+    r.read_pod(nmi_count_);
+    r.read_array(voices_);
+    r.read_array(timers_);
+    r.read_array(global_regs_);
+    r.read_pod(reg_select_);
+    r.read_pod(osc_select_);
+    r.read_pod(active_osc_);
+    r.read_pod(irq_enabled_);
+    r.read_pod(irq_pending_);
+    r.read_pod(irq_on_);
+    r.read_pod(data_latch_);
+    r.read_pod(resample_phase_);
+    r.read_pod(prev_l_);
+    r.read_pod(prev_r_);
+    r.read_pod(curr_l_);
+    r.read_pod(curr_r_);
+    return r.ok();
 }
 
 } // namespace ddp2::hw

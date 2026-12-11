@@ -1,4 +1,5 @@
 #include "ddp2/hw/arm7_cpu.h"
+#include "ddp2/hw/state_serializer.h"
 
 namespace ddp2::hw {
 
@@ -1046,6 +1047,37 @@ int Arm7Cpu::run(int cycles) {
         spent += step();
     }
     return spent;
+}
+
+void Arm7Cpu::save_state(StateWriter& w) const {
+    w.write_array(r_);
+    w.write_pod(cpsr_);
+    w.write_array(usr_r8_14_);
+    w.write_array(fiq_r8_14_);
+    w.write_array(irq_r13_14_);
+    w.write_array(svc_r13_14_);
+    w.write_array(abt_r13_14_);
+    w.write_array(und_r13_14_);
+    w.write_array(spsr_);
+    w.write_pod(fiq_line_);
+    w.write_pod(irq_line_);
+    w.write_pod(total_insns_);
+}
+
+bool Arm7Cpu::load_state(StateReader& r) {
+    r.read_array(r_);
+    r.read_pod(cpsr_);
+    r.read_array(usr_r8_14_);
+    r.read_array(fiq_r8_14_);
+    r.read_array(irq_r13_14_);
+    r.read_array(svc_r13_14_);
+    r.read_array(abt_r13_14_);
+    r.read_array(und_r13_14_);
+    r.read_array(spsr_);
+    r.read_pod(fiq_line_);
+    r.read_pod(irq_line_);
+    r.read_pod(total_insns_);
+    return r.ok();
 }
 
 } // namespace ddp2::hw

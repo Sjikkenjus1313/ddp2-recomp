@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ddp2/qol.h"
 #include "ddp2/recomp/m68k_state.h"
 #include "ddp2/rom_loader.h"
 #include "ddp2/rom_manifest.h"
@@ -18,8 +19,13 @@ struct LauncherConfig {
     PgmBiosVersion bios    = PgmBiosVersion::V2;
     bool           tate_mode = true;
     int            scale = 2;
+    bool           integer_scaling = false;
+    ScanlineMode   scanlines = ScanlineMode::Off;
+    AutofireRate   autofire_rate = AutofireRate::Hz30;
+    bool           hitbox_overlay = false;
     bool           freeplay = true;
     bool           enable_audio = true;
+    int            volume_percent = 100;
     bool           show_hud = true;
     bool           prefer_native = true; // Use compiled native C++ module when available
 };
