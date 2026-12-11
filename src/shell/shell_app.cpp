@@ -991,7 +991,9 @@ int ShellApp::run() {
         return 1;
     }
 
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    // Use accelerated renderer without VSync so our precision 59.1856 Hz arcade clock
+    // never fights a 60 Hz monitor VSync boundary (eliminates 30/45/60 FPS bouncing).
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     if (!renderer) {
         renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     }
@@ -1327,14 +1329,10 @@ int ShellApp::run() {
                         audio_ring.clear();
                         autofire_gen.reset();
                         close_all_menus();
-                        show_toast(std::string("LOADED PRESET: ") + practice_preset_catalog()[static_cast<size_t>(pid)].title, kColCyan);
+                        show_toast(std::string("WARPED TO: ") + practice_preset_catalog()[static_cast<size_t>(pid)].title, kColCyan);
                     }
                 } else {
-                    if (capture_practice_preset(machine_, practice_dir, roms_.set_name, pid)) {
-                        active_practice_preset = pid;
-                        refresh_practice_and_replays();
-                        show_toast(std::string("CAPTURED PRESET: ") + practice_preset_catalog()[static_cast<size_t>(pid)].short_tag, kColGreen);
-                    }
+                    show_toast("EMPTY SLOT - Reach this stage/boss in-game, then press [S / X] to bookmark!", kColAccent);
                 }
             } else {
                 if (practice_tool_cursor == 0) {
@@ -2230,19 +2228,23 @@ int ShellApp::run() {
         draw_scanlines_overlay(renderer, dst_rect, tate_mode_, scanlines_);
 
         // Render M2 ShotTriggers-style Left & Right Sidebars in the pillarbox margins!
+        // Throttle full pixel redraw to every 3 frames (~20 Hz) during active play to keep 59.19 FPS locked.
+        static uint32_t side_render_tick = 0;
         if (show_sidebars) {
-            render_left_gadget_panel(left_side_buf.data(), roms_,
-                                     tracker.telemetry(), tracker.records(),
-                                     state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
-                                     practice_speed_, autofire_rate_, hitbox_overlay_,
-                                     scanlines_, integer_scaling_);
-            render_right_gadget_panel(right_side_buf.data(),
-                                      tracker.telemetry(), tracker.records(),
-                                      machine_.inputs(), rapid_fire_held,
-                                      volume_percent_, muted_);
+            if ((side_render_tick++ % 3u) == 0u || paused_) {
+                render_left_gadget_panel(left_side_buf.data(), roms_,
+                                         tracker.telemetry(), tracker.records(),
+                                         state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
+                                         practice_speed_, autofire_rate_, hitbox_overlay_,
+                                         scanlines_, integer_scaling_);
+                render_right_gadget_panel(right_side_buf.data(),
+                                          tracker.telemetry(), tracker.records(),
+                                          machine_.inputs(), rapid_fire_held,
+                                          volume_percent_, muted_);
 
-            SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
-            SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
+                SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
+                SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
+            }
 
             auto fit_side_rect = [](int region_x, int region_w, int screen_h) -> SDL_Rect {
                 const int pad_x = std::max(8, region_w / 18);
@@ -2334,23 +2336,44 @@ int ShellApp::run() {
 
         SDL_RenderPresent(renderer);
 
-        // Accurate 59.1856 Hz frame pacing (scaled by Practice Slow-Motion multiplier)
-        const double speed_mul = (practice_speed_ == PracticeSpeed::Half)    ? 2.0
+        // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing
+        const double speed_mul = paused_ ? 1.0
+                               : (practice_speed_ == PracticeSpeed::Half)    ? 2.0
                                : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0 : 1.0;
-        next_frame_tick += static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
-        const uint64_t now = SDL_GetPerformanceCounter();
+        const uint64_t frame_ticks = static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
+        next_frame_tick += frame_ticks;
+
+        uint64_t now = SDL_GetPerformanceCounter();
         if (now < next_frame_tick) {
-            const double remain_ms = static_cast<double>(next_frame_tick - now) * 1000.0 / static_cast<double>(perf_freq);
-            if (remain_ms > 1.5) {
-                SDL_Delay(static_cast<uint32_t>(remain_ms - 1.0));
+            // Coarse sleep until ~2.5 ms remain (avoids Windows OS timer oversleep)
+            while (now < next_frame_tick) {
+                const double remain_ms = static_cast<double>(next_frame_tick - now) * 1000.0 / static_cast<double>(perf_freq);
+                if (remain_ms > 2.5) {
+                    SDL_Delay(1);
+                    now = SDL_GetPerformanceCounter();
+                } else {
+                    break;
+                }
             }
-        } else if (now - next_frame_tick > perf_freq / 4) {
+            // High-precision spin for the final ~1.5-2.5 ms -> sub-0.1 ms frame stability!
+            while (now < next_frame_tick) {
+                now = SDL_GetPerformanceCounter();
+            }
+        } else if (now - next_frame_tick > frame_ticks * 3u) {
+            // Clamp catch-up after window drag / menu pause so there is no fast-forward burst
             next_frame_tick = now;
         }
 
-        const double fps_elapsed = static_cast<double>(now - fps_timer) / static_cast<double>(perf_freq);
-        if (fps_elapsed >= 0.5) {
-            measured_fps = static_cast<double>(fps_frames) / fps_elapsed;
+        // Measure steady FPS using post-wait timestamp over 0.5s windows with gentle smoothing
+        if (!paused_) {
+            const double fps_elapsed = static_cast<double>(now - fps_timer) / static_cast<double>(perf_freq);
+            if (fps_elapsed >= 0.5) {
+                const double inst_fps = static_cast<double>(fps_frames) / fps_elapsed;
+                measured_fps = (measured_fps <= 1.0) ? inst_fps : (measured_fps * 0.7 + inst_fps * 0.3);
+                fps_frames = 0;
+                fps_timer = now;
+            }
+        } else {
             fps_frames = 0;
             fps_timer = now;
         }

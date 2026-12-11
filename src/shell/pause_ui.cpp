@@ -205,14 +205,14 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         // Left: Stage/Boss Presets
         draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel,
                            v.practice_pane == 0 ? Theme::kAmber : Theme::kBorderDim, Theme::kAmber);
-        draw_text_shadow(buf, W, H, body_x + 12, body_y + 10,
-                         "STAGE & BOSS PRACTICE PRESETS  [TAB/LEFT/RIGHT]",
+        draw_text_shadow(buf, W, H, body_x + 12, body_y + 8,
+                         "STAGE & BOSS BOOKMARKS  [S/X: Save Spot] [A/ENT: Warp]",
                          v.practice_pane == 0 ? Theme::kAmberBright : Theme::kTextMid, 1);
-        draw_text_shadow(buf, W, H, body_x + 12, body_y + 24,
-                         "[A/ENTER] Jump to Preset   [X/S] Capture Here", Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 12, body_y + 22,
+                         "SAVED = Ready to warp   PINNED = Retry with [R / LB] in-game", Theme::kCyan, 1);
 
         for (int i = 0; i < kPracticePresetCount; ++i) {
-            const int ry = body_y + 42 + i * 34;
+            const int ry = body_y + 40 + i * 34;
             const bool sel = (v.practice_pane == 0 && v.practice_preset_cursor == i);
             const auto& ps = v.presets[static_cast<size_t>(i)];
             draw_row_bg(buf, W, H, body_x + 10, ry, left_w - 20, 30, sel);
@@ -222,9 +222,11 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             draw_text_shadow(buf, W, H, body_x + 68, ry + 11, ps.meta.title,
                              sel ? Theme::kAmberBright : Theme::kTextHi, 1);
             if (ps.captured) {
-                draw_badge(buf, W, H, body_x + left_w - 78, ry + 6,
-                           (v.active_practice_preset == i) ? "PINNED" : "READY",
-                           0xFF102A1Du, Theme::kEmerald, 1);
+                const bool pinned = (v.active_practice_preset == i);
+                draw_badge(buf, W, H, body_x + left_w - (pinned ? 82 : 76), ry + 6,
+                           pinned ? "PINNED" : "SAVED",
+                           pinned ? 0xFF34240Cu : 0xFF102A1Du,
+                           pinned ? Theme::kAmberBright : Theme::kEmerald, 1);
             } else {
                 draw_text_shadow(buf, W, H, body_x + left_w - 66, ry + 11, "EMPTY", Theme::kTextDim, 1);
             }
