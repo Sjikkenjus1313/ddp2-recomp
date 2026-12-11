@@ -50,17 +50,26 @@ void print_usage(const char* prog) {
         << "  - / = : Volume          F2 : Test   F3 : Reset  F4 : TATE/Landscape       F12 : Screenshot\n";
 }
 
-std::filesystem::path default_rom_dir() {
-    const char* candidates[] = { "R:/DDP2recomp", "/r/DDP2recomp", "./roms", "." };
-    for (const char* c : candidates) {
-        std::error_code ec;
-        std::filesystem::path p(c);
+std::filesystem::path default_rom_dir(const char* argv0) {
+    std::vector<std::filesystem::path> candidates;
+    std::error_code ec;
+    if (argv0 && argv0[0] != '\0') {
+        const std::filesystem::path exe_dir = std::filesystem::weakly_canonical(argv0, ec).parent_path();
+        if (!ec && !exe_dir.empty()) {
+            candidates.push_back(exe_dir);
+            candidates.push_back(exe_dir / "roms");
+        }
+    }
+    candidates.emplace_back(".");
+    candidates.emplace_back("./roms");
+
+    for (const auto& p : candidates) {
         if (std::filesystem::exists(p / "ddp2.zip", ec) ||
             std::filesystem::exists(p / "pgm.zip", ec)) {
             return p;
         }
     }
-    return std::filesystem::path(".");
+    return candidates.empty() ? std::filesystem::path(".") : candidates.front();
 }
 
 } // namespace
@@ -157,7 +166,7 @@ int main(int argc, char** argv) {
     }
 
     if (!rom_dir_set) {
-        load_opts.rom_dir = default_rom_dir();
+        load_opts.rom_dir = default_rom_dir(argv[0]);
     }
 
     size_t mod_count = 0;

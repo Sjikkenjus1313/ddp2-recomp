@@ -1,0 +1,173 @@
+name: Build & Publish Release Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach build artifacts to (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    name: Windows x64 (MSYS2 UCRT64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-SDL2
+            zip
+
+      - name: Configure, build & run 5/5 CTest suites
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+      - name: Package portable Windows x64 ZIP (zero ROMs)
+        env:
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          PKG_NAME="ddp2-recomp-${REL_TAG}-windows-x64"
+          STAGE="dist/${PKG_NAME}"
+          mkdir -p "${STAGE}/roms"
+
+          cp build/ddp2_shell.exe  "${STAGE}/"
+          cp build/ddp2_recomp.exe "${STAGE}/"
+          cp build/ddp2_viewer.exe "${STAGE}/"
+          cp LICENSE               "${STAGE}/LICENSE.txt"
+          cp README.md             "${STAGE}/README.md"
+
+          copy_deps() {
+            local bin="$1"
+            if [[ ! -f "${bin}" ]]; then return; fi
+            ldd "${bin}" | awk '/\/ucrt64\/bin\// {print $3}' | while read -r dll; do
+              if [[ -f "${dll}" ]]; then cp -u "${dll}" "${STAGE}/"; fi
+            done
+          }
+
+          copy_deps build/ddp2_shell.exe
+          copy_deps build/ddp2_recomp.exe
+          copy_deps build/ddp2_viewer.exe
+
+          # MSYS2 UCRT64 ships sdl2-compat, where SDL2.dll dynamically loads SDL3.dll at runtime
+          if [[ -f "/ucrt64/bin/SDL3.dll" ]]; then
+            cp -u "/ucrt64/bin/SDL3.dll" "${STAGE}/"
+            copy_deps "/ucrt64/bin/SDL3.dll"
+          fi
+
+          cat > "${STAGE}/roms/PUT_YOUR_LEGAL_ROMS_HERE.txt" << 'EOT'
+          Place your own legally obtained MAME-format ROM archives in this folder
+          (or directly next to ddp2_shell.exe):
+
+            Required:
+              - pgm.zip     (IGS PGM System BIOS)
+              - ddp2.zip    (DoDonPachi II: Bee Storm - World, ver. 102)
+
+            Optional (unlocks all 18 versions & regions in the Launcher):
+              - ddp2j.zip, ddp2hk.zip, ddp2k.zip, ddp2t.zip, ddp2c.zip
+              - ddp2101.zip, ddp2101j.zip, ddp2101hk.zip, ddp2101k.zip, ddp2101t.zip, ddp2101c.zip
+              - ddp2100.zip, ddp2100j.zip, ddp2100hk.zip, ddp2100k.zip, ddp2100t.zip, ddp2100c.zip
+
+          Then double-click ddp2_shell.exe to launch!
+          NO copyrighted ROMs or BIOS files are included in this release.
+          EOT
+
+          (cd dist && zip -r "../${PKG_NAME}.zip" "${PKG_NAME}")
+          sha256sum "${PKG_NAME}.zip" > "${PKG_NAME}.zip.sha256"
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: |
+            ddp2-recomp-*-windows-x64.zip
+            ddp2-recomp-*-windows-x64.zip.sha256
+
+  build-linux-x64:
+    name: Linux x64 (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libsdl2-dev
+
+      - name: Configure, build & run 5/5 CTest suites
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
+      - name: Package Linux x64 tar.gz (zero ROMs)
+        env:
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          PKG_NAME="ddp2-recomp-${REL_TAG}-linux-x64"
+          STAGE="dist/${PKG_NAME}"
+          mkdir -p "${STAGE}/roms"
+
+          cp build/ddp2_shell  "${STAGE}/"
+          cp build/ddp2_recomp "${STAGE}/"
+          cp build/ddp2_viewer "${STAGE}/"
+          cp LICENSE           "${STAGE}/LICENSE"
+          cp README.md         "${STAGE}/README.md"
+
+          cat > "${STAGE}/roms/PUT_YOUR_LEGAL_ROMS_HERE.txt" << 'EOT'
+          Place your own legally obtained pgm.zip and ddp2.zip (plus optional clones)
+          in this folder, then run:
+            ./ddp2_shell
+          NO copyrighted ROMs or BIOS files are included in this release.
+          EOT
+
+          tar -C dist -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
+          sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256"
+
+      - name: Upload Linux x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: |
+            ddp2-recomp-*-linux-x64.tar.gz
+            ddp2-recomp-*-linux-x64.tar.gz.sha256
+
+  publish-assets:
+    name: Attach Assets to GitHub Release
+    needs: [build-windows-x64, build-linux-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Upload packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          ls -la artifacts/
+          gh release upload "${REL_TAG}" artifacts/* --repo "${{ github.repository }}" --clobber
