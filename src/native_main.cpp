@@ -1,5 +1,7 @@
 #include "ddp2/crc32.h"
 #include "ddp2/hw/pgm_machine.h"
+#include "ddp2/launcher_app.h"
+#include "ddp2/launcher_config.h"
 #include "ddp2/recomp/m68k_state.h"
 #include "ddp2/rom_loader.h"
 #include "ddp2/rom_manifest.h"
@@ -10,17 +12,20 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
 void print_usage(const char* prog) {
     std::cout
-        << "DoDonPachi II: Bee Storm - Native Statically Recompiled PC Executable (Milestone 3)\n\n"
+        << "DoDonPachi II: Bee Storm - Native Statically Recompiled PC Executable (Milestone 3/4)\n\n"
         << "Usage:\n"
         << "  " << prog << " [ROM_DIR] [options]\n\n"
         << "Options:\n"
-        << "  --rom-dir <path>         Directory containing ddp2.zip / pgm.zip\n"
-        << "  --version <100|101|102>  Select DDP2 version (default: auto-detect)\n"
+        << "  --rom-dir <path>         Directory containing ddp2*.zip / pgm.zip\n"
+        << "  --launcher               Open Multi-Version & 6-Region Launcher UI (default for interactive runs)\n"
+        << "  --direct, --no-launcher  Skip launcher and boot directly into selected set\n"
+        << "  --version <100|101|102>  Select DDP2 version (default: auto-detect or saved config)\n"
         << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
         << "  --bios <v1|v2>           Select PGM BIOS revision\n"
         << "  --landscape              Start in native 448x224 landscape (default: TATE 270 CCW)\n"
@@ -56,7 +61,9 @@ std::filesystem::path default_rom_dir() {
 int main(int argc, char** argv) {
     ddp2::LoadOptions load_opts;
     ddp2::ShellConfig shell_cfg;
+    ddp2::LauncherConfig launcher_cfg;
     bool rom_dir_set = false;
+    bool direct_launch = false;
     int headless_frames = 0;
     int verify_parity_frames = 0;
 
@@ -68,29 +75,40 @@ int main(int argc, char** argv) {
         } else if (arg == "--rom-dir" && i + 1 < argc) {
             load_opts.rom_dir = argv[++i];
             rom_dir_set = true;
+        } else if (arg == "--launcher") {
+            direct_launch = false;
+        } else if (arg == "--direct" || arg == "--no-launcher") {
+            direct_launch = true;
         } else if (arg == "--version" && i + 1 < argc) {
             auto v = ddp2::parse_version(argv[++i]);
             if (!v) { std::cerr << "Invalid --version\n"; return 2; }
             load_opts.requested_version = *v;
+            launcher_cfg.version = *v;
         } else if (arg == "--region" && i + 1 < argc) {
             auto r = ddp2::parse_region(argv[++i]);
             if (!r) { std::cerr << "Invalid --region\n"; return 2; }
             load_opts.requested_region = *r;
+            launcher_cfg.region = *r;
         } else if (arg == "--bios" && i + 1 < argc) {
             const std::string b = argv[++i];
-            if (b == "v1" || b == "1") load_opts.requested_bios = ddp2::PgmBiosVersion::V1;
-            else if (b == "v2" || b == "2") load_opts.requested_bios = ddp2::PgmBiosVersion::V2;
+            if (b == "v1" || b == "1") { load_opts.requested_bios = ddp2::PgmBiosVersion::V1; launcher_cfg.bios = ddp2::PgmBiosVersion::V1; }
+            else if (b == "v2" || b == "2") { load_opts.requested_bios = ddp2::PgmBiosVersion::V2; launcher_cfg.bios = ddp2::PgmBiosVersion::V2; }
             else { std::cerr << "Invalid --bios\n"; return 2; }
         } else if (arg == "--landscape") {
             shell_cfg.tate_mode = false;
+            launcher_cfg.tate_mode = false;
         } else if (arg == "--scale" && i + 1 < argc) {
             shell_cfg.scale = std::atoi(argv[++i]);
+            launcher_cfg.scale = shell_cfg.scale;
         } else if (arg == "--mute") {
             shell_cfg.enable_audio = false;
+            launcher_cfg.enable_audio = false;
         } else if (arg == "--no-hud") {
             shell_cfg.show_hud = false;
+            launcher_cfg.show_hud = false;
         } else if (arg == "--no-freeplay") {
             shell_cfg.freeplay = false;
+            launcher_cfg.freeplay = false;
         } else if (arg == "--miss-trace-out" && i + 1 < argc) {
             shell_cfg.miss_trace_out_path = argv[++i];
         } else if (arg == "--headless-frames" && i + 1 < argc) {
@@ -111,6 +129,15 @@ int main(int argc, char** argv) {
         load_opts.rom_dir = default_rom_dir();
     }
 
+    size_t mod_count = 0;
+    const ddp2::recomp::RecompModuleDescriptor* const* mods = ddp2::recomp::get_compiled_recomp_modules(mod_count);
+
+    // Interactive Multi-Version & 6-Region Launcher (default when running GUI without --direct)
+    if (!direct_launch && headless_frames <= 0 && verify_parity_frames <= 0) {
+        ddp2::LauncherApp launcher(load_opts.rom_dir, mods, mod_count, launcher_cfg);
+        return launcher.run_session(shell_cfg.miss_trace_out_path, shell_cfg.trace_out_path);
+    }
+
     const ddp2::LoadedRomSet loaded = ddp2::load_and_verify_roms(load_opts);
     std::cout << ddp2::format_verification_report(loaded) << std::flush;
 
@@ -119,13 +146,19 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const ddp2::recomp::RecompModuleDescriptor* mod = ddp2::recomp::get_compiled_recomp_module();
+    const uint32_t vnum = ddp2::game_version_number(loaded.version);
+    const ddp2::recomp::RecompModuleDescriptor* mod =
+        ddp2::recomp::find_recomp_module(mods, mod_count, vnum, 0u);
+    if (!mod) {
+        mod = ddp2::recomp::get_compiled_recomp_module();
+    }
     if (!mod || mod->entry_count == 0) {
-        std::cerr << "Error: No compiled MC68000 recompiler module linked.\n";
+        std::cerr << "Error: No compiled MC68000 recompiler module linked for ver. " << vnum << ".\n";
         return 1;
     }
 
     std::cout << "[Native Recomp] Loaded compiled module: set=" << mod->set_name
+              << "  ver=" << mod->version_number
               << "  functions=" << mod->function_count
               << "  blocks=" << mod->entry_count
               << "  insns=" << mod->instruction_count << "\n";

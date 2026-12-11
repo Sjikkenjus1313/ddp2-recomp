@@ -75,8 +75,8 @@ RECOMP_BIN="${BUILD_DIR}/ddp2_recomp.exe"
 [[ -f "${RECOMP_BIN}" ]] || RECOMP_BIN="${BUILD_DIR}/ddp2_recomp"
 
 echo ""
-echo "[2/4] Statically lifting MC68000 ROMs to native C++20..."
-"${RECOMP_BIN}" "${ROM_DIR}" -o "${GEN_DIR}" --shards "${SHARDS}" --no-comments "${TRACE_ARGS[@]}"
+echo "[2/4] Statically lifting all detected MC68000 ROM versions (v102/v101/v100) to native C++20..."
+"${RECOMP_BIN}" "${ROM_DIR}" -o "${GEN_DIR}" --all-versions --shards "${SHARDS}" --no-comments "${TRACE_ARGS[@]}"
 
 echo ""
 echo "[3/4] Compiling generated C++20 shards into ddp2_native (Ninja parallel)..."

@@ -1,4 +1,6 @@
 #include "ddp2/hw/pgm_machine.h"
+#include "ddp2/launcher_app.h"
+#include "ddp2/launcher_config.h"
 #include "ddp2/rom_loader.h"
 #include "ddp2/rom_manifest.h"
 #include "ddp2/shell_app.h"
@@ -13,11 +15,12 @@ namespace {
 
 void print_usage(const char* prog) {
     std::cout
-        << "DoDonPachi II: Bee Storm (IGS PGM) - Native PGM Shell (Milestone 2)\n\n"
+        << "DoDonPachi II: Bee Storm (IGS PGM) - Native PGM Shell (Milestone 2/4)\n\n"
         << "Usage:\n"
         << "  " << prog << " [ROM_DIR] [options]\n\n"
         << "Options:\n"
-        << "  --rom-dir <path>         Directory containing ddp2.zip / pgm.zip\n"
+        << "  --rom-dir <path>         Directory containing ddp2*.zip / pgm.zip\n"
+        << "  --launcher               Open Multi-Version & 6-Region Launcher UI\n"
         << "  --version <100|101|102>  Select DDP2 version (default: auto-detect)\n"
         << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
         << "  --bios <v1|v2>           Select PGM BIOS revision\n"
@@ -53,7 +56,10 @@ std::filesystem::path default_rom_dir() {
 int main(int argc, char** argv) {
     ddp2::LoadOptions load_opts;
     ddp2::ShellConfig shell_cfg;
+    ddp2::LauncherConfig launcher_cfg;
+    launcher_cfg.prefer_native = false;
     bool rom_dir_set = false;
+    bool use_launcher = false;
     int headless_frames = 0;
 
     for (int i = 1; i < argc; ++i) {
@@ -64,29 +70,38 @@ int main(int argc, char** argv) {
         } else if (arg == "--rom-dir" && i + 1 < argc) {
             load_opts.rom_dir = argv[++i];
             rom_dir_set = true;
+        } else if (arg == "--launcher") {
+            use_launcher = true;
         } else if (arg == "--version" && i + 1 < argc) {
             auto v = ddp2::parse_version(argv[++i]);
             if (!v) { std::cerr << "Invalid --version\n"; return 2; }
             load_opts.requested_version = *v;
+            launcher_cfg.version = *v;
         } else if (arg == "--region" && i + 1 < argc) {
             auto r = ddp2::parse_region(argv[++i]);
             if (!r) { std::cerr << "Invalid --region\n"; return 2; }
             load_opts.requested_region = *r;
+            launcher_cfg.region = *r;
         } else if (arg == "--bios" && i + 1 < argc) {
             const std::string b = argv[++i];
-            if (b == "v1" || b == "1") load_opts.requested_bios = ddp2::PgmBiosVersion::V1;
-            else if (b == "v2" || b == "2") load_opts.requested_bios = ddp2::PgmBiosVersion::V2;
+            if (b == "v1" || b == "1") { load_opts.requested_bios = ddp2::PgmBiosVersion::V1; launcher_cfg.bios = ddp2::PgmBiosVersion::V1; }
+            else if (b == "v2" || b == "2") { load_opts.requested_bios = ddp2::PgmBiosVersion::V2; launcher_cfg.bios = ddp2::PgmBiosVersion::V2; }
             else { std::cerr << "Invalid --bios\n"; return 2; }
         } else if (arg == "--landscape") {
             shell_cfg.tate_mode = false;
+            launcher_cfg.tate_mode = false;
         } else if (arg == "--scale" && i + 1 < argc) {
             shell_cfg.scale = std::atoi(argv[++i]);
+            launcher_cfg.scale = shell_cfg.scale;
         } else if (arg == "--mute") {
             shell_cfg.enable_audio = false;
+            launcher_cfg.enable_audio = false;
         } else if (arg == "--no-hud") {
             shell_cfg.show_hud = false;
+            launcher_cfg.show_hud = false;
         } else if (arg == "--no-freeplay") {
             shell_cfg.freeplay = false;
+            launcher_cfg.freeplay = false;
         } else if (arg == "--trace-out" && i + 1 < argc) {
             shell_cfg.trace_out_path = argv[++i];
         } else if (arg == "--headless-frames" && i + 1 < argc) {
@@ -103,6 +118,11 @@ int main(int argc, char** argv) {
 
     if (!rom_dir_set) {
         load_opts.rom_dir = default_rom_dir();
+    }
+
+    if (use_launcher && headless_frames <= 0) {
+        ddp2::LauncherApp launcher(load_opts.rom_dir, nullptr, 0u, launcher_cfg);
+        return launcher.run_session({}, shell_cfg.trace_out_path);
     }
 
     const ddp2::LoadedRomSet loaded = ddp2::load_and_verify_roms(load_opts);

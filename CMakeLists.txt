@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )
@@ -71,7 +71,7 @@ target_include_directories(ddp2_recomp_lib PUBLIC
 )
 target_link_libraries(ddp2_recomp_lib PRIVATE ddp2_warnings)
 
-# Native IGS PGM Hardware Library (Milestone 2 + Milestone 3 native runtime)
+# Native IGS PGM Hardware Library (Milestone 2 + Milestone 3 runtime + Milestone 4 launcher config)
 add_library(ddp2_hw STATIC
     src/hw/v3021_rtc.cpp
     src/hw/igs023_video.cpp
@@ -80,6 +80,7 @@ add_library(ddp2_hw STATIC
     src/hw/ics2115_audio.cpp
     src/hw/pgm_machine.cpp
     src/recomp/recomp_runtime.cpp
+    src/launcher/launcher_config.cpp
 )
 target_include_directories(ddp2_hw PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -128,11 +129,12 @@ if(DDP2_BUILD_VIEWER)
     endif()
 endif()
 
-# Milestone 2: Native IGS PGM Hardware Shell & Boot Verifier
+# Milestone 2 + 4: Native IGS PGM Hardware Shell & Launcher
 if(DDP2_BUILD_SHELL)
     add_executable(ddp2_shell
         src/shell_main.cpp
         src/shell/shell_app.cpp
+        src/launcher/launcher_app.cpp
     )
     target_compile_definitions(ddp2_shell PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(ddp2_shell PRIVATE
@@ -145,7 +147,7 @@ if(DDP2_BUILD_SHELL)
     endif()
 endif()
 
-# Milestone 3a: MC68000 -> C++20 Static Recompiler CLI Tool
+# Milestone 3a + 4: MC68000 -> C++20 Multi-Version Static Recompiler CLI Tool
 if(DDP2_BUILD_RECOMP)
     add_executable(ddp2_recomp
         src/recomp_main.cpp
@@ -160,7 +162,7 @@ if(DDP2_BUILD_RECOMP)
     endif()
 endif()
 
-# Milestone 3b: Statically Recompiled Native PC Executable (built when DDP2_GENERATED_DIR has recomp_sources.cmake)
+# Milestone 3b + 4: Statically Recompiled Native PC Executable + Multi-Version Launcher
 if(DDP2_GENERATED_DIR AND EXISTS "${DDP2_GENERATED_DIR}/recomp_sources.cmake")
     include("${DDP2_GENERATED_DIR}/recomp_sources.cmake")
     add_library(ddp2_recompiled_game STATIC
@@ -177,6 +179,7 @@ if(DDP2_GENERATED_DIR AND EXISTS "${DDP2_GENERATED_DIR}/recomp_sources.cmake")
     add_executable(ddp2_native
         src/native_main.cpp
         src/shell/shell_app.cpp
+        src/launcher/launcher_app.cpp
     )
     target_compile_definitions(ddp2_native PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(ddp2_native PRIVATE
@@ -222,4 +225,14 @@ if(DDP2_BUILD_TESTS)
         ddp2_warnings
     )
     add_test(NAME milestone3_recomp_tests COMMAND ddp2_recomp_tests)
+
+    add_executable(ddp2_launcher_tests
+        tests/test_milestone4.cpp
+    )
+    target_link_libraries(ddp2_launcher_tests PRIVATE
+        ddp2_recomp_lib
+        ddp2_hw
+        ddp2_warnings
+    )
+    add_test(NAME milestone4_launcher_tests COMMAND ddp2_launcher_tests)
 endif()

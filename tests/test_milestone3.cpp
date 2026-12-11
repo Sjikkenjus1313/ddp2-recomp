@@ -274,8 +274,8 @@ void test_static_recompiler_pipeline() {
     CHECK(std::filesystem::exists(tmp_out / "recomp_sources.cmake"), "recomp_sources.cmake should be generated");
     CHECK(std::filesystem::exists(tmp_out / "recomp_unit_00.cpp"), "recomp_unit_00.cpp should be generated");
 
-    // Verify dispatch file contains both jump-table target blocks 0x0440 and 0x0450 and IRQ6 0x0460
-    std::ifstream disp(tmp_out / "recomp_dispatch.cpp");
+    // Verify module file contains both jump-table target blocks 0x0440 and 0x0450 and IRQ6 0x0460
+    std::ifstream disp(tmp_out / "recomp_module.cpp");
     std::string content((std::istreambuf_iterator<char>(disp)), std::istreambuf_iterator<char>());
     CHECK(content.find("0x000440u") != std::string::npos, "Dispatch table should include jump-table target 0x0440");
     CHECK(content.find("0x000450u") != std::string::npos, "Dispatch table should include jump-table target 0x0450");
@@ -335,7 +335,7 @@ void test_recomp_runtime_and_pgm_integration() {
         { 0x100008u, +fn_cart },
     };
     static constexpr RecompModuleDescriptor kMod = {
-        "synthetic_m3", 0u, 0u, kEntries, 4u, 3u, 7u
+        "synthetic_m3", 102u, 0u, 0u, kEntries, 4u, 3u, 7u
     };
 
     ddp2::LoadedRomSet roms;

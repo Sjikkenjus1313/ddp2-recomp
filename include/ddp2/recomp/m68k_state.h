@@ -47,6 +47,7 @@ struct DispatchEntry {
 /// Metadata descriptor exported by a compiled recompiler output module.
 struct RecompModuleDescriptor {
     const char*          set_name;
+    uint32_t             version_number; // 100, 101, 102 (or 0 for generic/synthetic)
     uint32_t             cart_crc32;
     uint32_t             bios_crc32;
     const DispatchEntry* entries;
@@ -55,7 +56,34 @@ struct RecompModuleDescriptor {
     size_t               instruction_count;
 };
 
-/// Weakly-linked / explicitly-registered entry point supplied by generated `recomp_dispatch.cpp`.
+/// Single-module entry point (returns default/highest-version compiled module).
 const RecompModuleDescriptor* get_compiled_recomp_module();
+
+/// Multi-version registry entry point supplied by generated `recomp_dispatch.cpp`.
+const RecompModuleDescriptor* const* get_compiled_recomp_modules(size_t& out_count);
+
+/// Match a compiled module from an array by exact cart_crc32 (if nonzero) or version_number.
+inline const RecompModuleDescriptor* find_recomp_module(
+    const RecompModuleDescriptor* const* mods,
+    size_t count,
+    uint32_t version_number,
+    uint32_t cart_crc32 = 0u) {
+    if (!mods || count == 0u) return nullptr;
+    if (cart_crc32 != 0u) {
+        for (size_t i = 0; i < count; ++i) {
+            if (mods[i] && mods[i]->cart_crc32 == cart_crc32) {
+                return mods[i];
+            }
+        }
+    }
+    if (version_number != 0u) {
+        for (size_t i = 0; i < count; ++i) {
+            if (mods[i] && mods[i]->version_number == version_number) {
+                return mods[i];
+            }
+        }
+    }
+    return nullptr;
+}
 
 } // namespace ddp2::recomp

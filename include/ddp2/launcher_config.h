@@ -1,0 +1,65 @@
+#pragma once
+
+#include "ddp2/recomp/m68k_state.h"
+#include "ddp2/rom_loader.h"
+#include "ddp2/rom_manifest.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace ddp2 {
+
+/// User preferences persisted to `ddp2_config.ini`.
+struct LauncherConfig {
+    GameVersion    version = GameVersion::V102;
+    GameRegion     region  = GameRegion::World;
+    PgmBiosVersion bios    = PgmBiosVersion::V2;
+    bool           tate_mode = true;
+    int            scale = 2;
+    bool           freeplay = true;
+    bool           enable_audio = true;
+    bool           show_hud = true;
+    bool           prefer_native = true; // Use compiled native C++ module when available
+};
+
+enum class SetAvailability : uint8_t {
+    ReadyNative = 0, // All required ROMs present + matching compiled native C++ module linked!
+    ReadyShell  = 1, // All required ROMs present (runs via Musashi shell or can be lifted)
+    MissingRom  = 2, // One or more required ROMs missing from rom_dir
+};
+
+struct SetEntryStatus {
+    GameSetSpec     spec{};
+    SetAvailability status = SetAvailability::MissingRom;
+    bool            has_prog_rom = false;
+    bool            has_region_rom = false;
+    bool            has_bios = false;
+    const recomp::RecompModuleDescriptor* native_module = nullptr;
+    std::string     detail; // e.g., "Native C++ (3546 fns / 67565 insns)" or "Missing: v101_16m.u8"
+};
+
+struct LauncherCatalog {
+    std::filesystem::path       rom_dir;
+    DetectedRomInventory        inventory;
+    std::vector<SetEntryStatus> sets; // Always 18 entries (3 versions x 6 regions)
+    int                         ready_native_count = 0;
+    int                         ready_shell_count = 0;
+};
+
+/// Convert GameVersion enum to numeric version (100 / 101 / 102).
+uint32_t game_version_number(GameVersion ver);
+
+/// Build the 18-set (ver. 102/101/100 x 6 regions) availability matrix from a scanned inventory
+/// and the linked compiled native modules (may be empty/nullptr for `ddp2_shell`).
+LauncherCatalog build_launcher_catalog(const std::filesystem::path& rom_dir,
+                                       const DetectedRomInventory& inventory,
+                                       const recomp::RecompModuleDescriptor* const* compiled_modules,
+                                       size_t module_count);
+
+/// Load & save `ddp2_config.ini`. Returns false if file could not be read/written (defaults kept).
+bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out_cfg);
+bool save_launcher_config(const std::filesystem::path& path, const LauncherConfig& cfg);
+
+} // namespace ddp2

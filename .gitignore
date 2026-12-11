@@ -41,4 +41,6 @@ roms/
 screenshots/
 generated/
 *trace*.txt
+ddp2_config.ini
+
 
