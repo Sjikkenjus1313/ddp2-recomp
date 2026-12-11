@@ -30,7 +30,7 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
   - 5 easy-to-read illustrated pages inside the app + [docs/ABOUT_THE_GAME.md](docs/ABOUT_THE_GAME.md) covering CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining & Stage 7 TLB, `v100`/`v101`/`v102` differences, and IGS PGM hardware.
 - **M2 ShotTriggers–Style Calibrated Widescreen Side-Panel Gadgets**:
   - **Left Sidebar**: Total Score, Hi-Score, **Per-Stage Score vs Personal Best**, Stage 7 TLB (400M) tracker, **4-Level Shot Power Meter (`LV 1/4` → `MAX`)**, Bombs, Lives, Hit Chain, Energy Gauge, Active Savestate Slot.
-  - **Right Sidebar**: **Live Stage Boss & Midboss HP Meter (`0–100%` + destructible parts count)**, 7-Stage Progress Ladder, Live 8-way Arcade Stick & Button Monitor, 32-Voice ICS2115 Polyphony Meter.
+  - **Right Sidebar**: **Live Stage Boss & Midboss HP Meter (`0–100%` + destructible parts count)**, 7-Stage Progress Ladder, and Live 8-way Arcade Stick & Button Monitor.
 
 ---
 
