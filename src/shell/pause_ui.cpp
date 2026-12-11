@@ -55,7 +55,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
     // Header Bar
     fill_vgrad(buf, W, H, 0, 3, W, 50, 0xFF1D170Eu, 0xFF0E131Fu);
     draw_wasp_emblem(buf, W, H, 32, 28, 17);
-    draw_text_shadow(buf, W, H, 60, 11, "PAUSED — BEE STORM TACTICAL MENU", Theme::kAmberBright, 2);
+    draw_text_shadow(buf, W, H, 60, 11, "PAUSED - BEE STORM TACTICAL MENU", Theme::kAmberBright, 2);
     if (v.roms) {
         char sub[128];
         std::snprintf(sub, sizeof(sub), "%s  |  %s  |  %s",
@@ -334,7 +334,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         draw_tactical_card(buf, W, H, body_x, body_y, body_w, body_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
 
         draw_text_shadow(buf, W, H, body_x + 16, body_y + 10,
-                         "IN-MENU CONTROLS REMAPPER  —  [ENTER/A] Rebind Key or Controller Button   [DEL/Y] Clear",
+                         "IN-MENU CONTROLS REMAPPER  -  [ENTER/A] Rebind Key or Controller Button   [DEL/Y] Clear",
                          Theme::kAmberBright, 1);
 
         // Table Header

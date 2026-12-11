@@ -45,7 +45,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         int ty = cy + 16;
         draw_text_shadow(buf, w, h, x + 16, ty, "DODONPACHI II: BEE STORM (2001)", Theme::kAmberBright, 2);
         ty += 28;
-        draw_text_shadow(buf, w, h, x + 16, ty, "THE ONLY DONPACHI NOT DEVELOPED BY CAVE — AND THE GAME THAT SAVED THEM!", Theme::kCyan, 1);
+        draw_text_shadow(buf, w, h, x + 16, ty, "THE ONLY DONPACHI NOT DEVELOPED BY CAVE - AND THE GAME THAT SAVED THEM!", Theme::kCyan, 1);
         ty += 22;
 
         const char* story[] = {
@@ -54,7 +54,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             "- Published in Japan by Capcom (2001), reaching #8 on Game Machine's charts.",
             "- Historical Turning Point: In 2001 CAVE was preparing to exit the arcade",
             "  business after Progear. Bee Storm's smash arcade hit convinced CAVE to",
-            "  stay — and adopt IGS's PGM hardware for DoDonPachi DaiOuJou, Ketsui,",
+            "  stay - and adopt IGS's PGM hardware for DoDonPachi DaiOuJou, Ketsui,",
             "  and Espgaluda!",
             "",
             "KEY IGS DEVELOPMENT TEAM:",
@@ -148,9 +148,9 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             "  your chain straight to zero), Bee Storm's chain rapidly ticks DOWN instead,",
             "  giving you a brief rescue window to destroy the next enemy and save it!",
             "- ENERGY LASER CHAINING: Firing the Energy Style Hyper Laser on bosses or",
-            "  dense waves rockets your Hit Chain upward — essential for 400M+ scores.",
+            "  dense waves rockets your Hit Chain upward - essential for 400M+ scores.",
             "- BEE MEDALS: Hidden in destructible ground targets; worth a flat 20,000 pts.",
-            "- SECRET STAGE 7 (THE TRUTH — HIBACHI): Reach 400,000,000 points in Combat",
+            "- SECRET STAGE 7 (THE TRUTH - HIBACHI): Reach 400,000,000 points in Combat",
             "  or Internet Rank mode to unlock the secret 7th stage & true final boss!",
         };
         for (const char* l : lines) {
@@ -162,7 +162,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         const int by = cy + top_h + 12;
         const int bh = std::max(96, ch - top_h - 12);
         draw_tactical_card(buf, w, h, x, by, rw, bh, 0xFF101520u, Theme::kBorderAmber, Theme::kCrimson);
-        draw_text_shadow(buf, w, h, x + 14, by + 12, "7-STAGE CAMPAIGN LADDER (NO 2ND LOOP — 400M UNLOCKS STAGE 7 TLB)", Theme::kAmberBright, 1);
+        draw_text_shadow(buf, w, h, x + 14, by + 12, "7-STAGE CAMPAIGN LADDER (NO 2ND LOOP - 400M UNLOCKS STAGE 7 TLB)", Theme::kAmberBright, 1);
 
         const char* stages[7] = {
             "ST1: Waking of Insects",

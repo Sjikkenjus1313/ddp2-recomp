@@ -492,14 +492,14 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         draw_text_argb(buf, kSideW, kSideH, 180, ry + 6, pbl, pb > 0 ? kColGreen : kColTextDim, 0, 1);
     }
 
-    // Card 3: M2 Live Arcade Input & ICS2115 Audio Monitor (y: 320..472)
+    // Card 3: M2 Live Arcade Input Monitor (y: 320..472)
     fill_rect_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 152, kColPanel);
     draw_outline_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 152, kColBorder);
     fill_rect_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 324, "M2 INPUT & AUDIO MONITOR", kColAccent, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 324, "M2 ARCADE INPUT MONITOR", kColAccent, 0, 1);
 
-    // 8-Way Arcade Stick Gate (left side of card)
-    const int gx = 20, gy = 346;
+    // 8-Way Arcade Stick Gate (left side of card, centered vertically)
+    const int gx = 20, gy = 356;
     fill_rect_argb(buf, kSideW, kSideH, gx, gy, 54, 54, 0xFF0E1420u);
     draw_outline_argb(buf, kSideW, kSideH, gx, gy, 54, 54, kColBorder);
     const uint32_t d_off = 0xFF232E42u;
@@ -519,26 +519,19 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         draw_outline_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? 0xFFFFFFFFu : kColBorder);
         draw_text_argb(buf, kSideW, kSideH, bx + 6, by + 7, lbl, active ? 0xFF0A0E17u : kColTextDim, 0, 1);
     };
-    draw_big_btn(88,  346, "A: SHOT", in.p1_b1, kColRed);
-    draw_big_btn(156, 346, "B: BOMB", in.p1_b2, kColGreen);
-    draw_big_btn(88,  376, "C: ENRG", in.p1_b3, kColCyan);
-    draw_big_btn(156, 376, "R: AUTO", rapid_active, kColTitle);
+    draw_big_btn(88,  356, "A: SHOT", in.p1_b1, kColRed);
+    draw_big_btn(156, 356, "B: BOMB", in.p1_b2, kColGreen);
+    draw_big_btn(88,  386, "C: ENRG", in.p1_b3, kColCyan);
+    draw_big_btn(156, 386, "R: AUTO", rapid_active, kColTitle);
 
-    // ICS2115 32-Voice Polyphony Bar + FPS/Volume
-    char vtxt[48];
-    std::snprintf(vtxt, sizeof(vtxt), "ICS2115 VOICES: %2d/32", tel.active_voices);
-    draw_text_argb(buf, kSideW, kSideH, 14, 412, vtxt, kColCyan, 0, 1);
-    fill_rect_argb(buf, kSideW, kSideH, 14, 424, 212, 10, 0xFF1A2233u);
-    const int vw = (212 * std::clamp(tel.active_voices, 0, 32)) / 32;
-    fill_rect_argb(buf, kSideW, kSideH, 14, 424, vw, 10, (tel.active_voices > 24) ? kColAccent : kColGreen);
-    draw_outline_argb(buf, kSideW, kSideH, 14, 424, 212, 10, kColBorder);
-
+    // Clean compact FPS / Volume & Shortcut Footer (no audio voice polyphony clutter)
     char ftxt[64];
-    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f  SPR:%3d  VOL:%s",
-                  tel.fps, tel.sprite_count,
+    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f     VOL:%s",
+                  tel.fps,
                   muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
-    draw_text_argb(buf, kSideW, kSideH, 14, 444, ftxt, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 456, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 430, ftxt, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 446, "ESC: Menu   U: HD Filter", kColTextDim, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 458, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
 }
 
 constexpr int kOpActionCount = 10;

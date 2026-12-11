@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -408,11 +409,18 @@ LauncherSelection LauncherApp::run_once() {
 
         // Ready counter badge on top right
         char rbuf[48];
-        std::snprintf(rbuf, sizeof(rbuf), "%d READY (%d NATIVE)",
-                      catalog.ready_native_count + catalog.ready_shell_count,
-                      catalog.ready_native_count);
-        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, kCanvasW - 190, 20, rbuf,
-                       0xFF14281Eu, ui::Theme::kEmerald, 1);
+        if (module_count_ > 0) {
+            std::snprintf(rbuf, sizeof(rbuf), "%d READY (%d NATIVE)",
+                          catalog.ready_native_count + catalog.ready_shell_count,
+                          catalog.ready_native_count);
+        } else {
+            std::snprintf(rbuf, sizeof(rbuf), "%d READY (PGM SHELL)",
+                          catalog.ready_native_count + catalog.ready_shell_count);
+        }
+        const int badge_x = kCanvasW - (static_cast<int>(std::strlen(rbuf)) * 6 + 26);
+        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, badge_x, 20, rbuf,
+                       module_count_ > 0 ? 0xFF14281Eu : 0xFF102230u,
+                       module_count_ > 0 ? ui::Theme::kEmerald : ui::Theme::kCyan, 1);
 
         // Top 3-Tab Navigation Bar
         ui::draw_tab_bar(canvas.data(), kCanvasW, kCanvasH, 16, 66, kCanvasW - 32, 32,
@@ -421,7 +429,7 @@ LauncherSelection LauncherApp::run_once() {
         if (active_tab == kTabPlay) {
             // 3x6 Version x Region Grid (Spacious, ultra-clear!)
             static constexpr const char* kVerTitles[3] = {
-                "VER. 102  (RECOMMENDED — 4-BTN OPTION CYCLE)",
+                "VER. 102  (RECOMMENDED - 4-BTN OPTION CYCLE)",
                 "VER. 101  (SUMMER 2001 REVISION)",
                 "VER. 100  (ORIGINAL MAY 2001 RELEASE)"
             };
