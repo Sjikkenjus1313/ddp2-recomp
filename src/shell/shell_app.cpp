@@ -506,7 +506,7 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
 // ============================================================================
 // In-Game Pause & Savestate Browser Modal (600x420)
 // ============================================================================
-constexpr int kPauseActionCount = 12;
+constexpr int kPauseActionCount = 13;
 
 void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int active_slot,
                        const std::array<StateSlotMeta, 10>& slots,
@@ -544,20 +544,22 @@ void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int activ
     std::snprintf(labels[7],  48, "HITBOX OVERLAY: %s", hitbox ? "ON" : "OFF");
     std::snprintf(labels[8],  48, "CRT SCANLINES: %s", scanline_mode_name(crt));
     std::snprintf(labels[9],  48, "VOLUME: %s", muted ? "MUTED" : (std::to_string(volume_percent) + "%").c_str());
-    std::snprintf(labels[10], 48, "SOFT RESET MACHINE");
-    std::snprintf(labels[11], 48, "RETURN TO LAUNCHER");
+    std::snprintf(labels[10], 48, "DIFFICULTY / TEST MENU (F2)");
+    std::snprintf(labels[11], 48, "SOFT RESET MACHINE");
+    std::snprintf(labels[12], 48, "RETURN TO LAUNCHER");
 
     for (int i = 0; i < kPauseActionCount; ++i) {
-        const int ry = 66 + i * 25;
+        const int ry = 66 + i * 23;
         const bool sel = (active_pane == 0 && i == action_idx);
         if (sel) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 264, 22, kColRowSel);
-            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 264, 22, kColAccent);
+            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 264, 20, kColRowSel);
+            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 264, 20, kColAccent);
         }
         uint32_t col = sel ? kColTitle : kColText;
-        if (i == 0) col = sel ? kColGreen : kColGreen;
-        if (i == 11) col = sel ? kColRed : 0xFFFF8A80u;
-        draw_text_argb(buf, kMenuW, kMenuH, 26, ry + 7, labels[i], col, 0, 1);
+        if (i == 0) col = kColGreen;
+        if (i == 10) col = sel ? kColTitle : kColCyan;
+        if (i == 12) col = sel ? kColRed : 0xFFFF8A80u;
+        draw_text_argb(buf, kMenuW, kMenuH, 26, ry + 6, labels[i], col, 0, 1);
     }
 
     // Right Column: 10-Slot Visual Savestate Browser (x: 298..586, y: 60..378)
@@ -982,6 +984,7 @@ int ShellApp::run() {
 
     bool running = true;
     bool step_one_frame = false;
+    int test_pulse_frames = 0;
 
     auto execute_pause_action = [&](int act, int delta) {
         switch (act) {
@@ -1016,13 +1019,18 @@ int ShellApp::run() {
                 break;
             }
             case 10:
+                test_pulse_frames = 12;
+                close_pause_menu();
+                show_toast("OPENING ARCADE TEST / DIFFICULTY MENU", kColCyan);
+                break;
+            case 11:
                 machine_.reset();
                 audio_ring.clear();
                 autofire_gen.reset();
                 close_pause_menu();
                 show_toast("MACHINE RESET", kColAccent);
                 break;
-            case 11:
+            case 12:
                 running = false;
                 break;
             default: break;
@@ -1193,10 +1201,10 @@ int ShellApp::run() {
                     if (pause_dst_rect.w > 0 && pause_dst_rect.h > 0) {
                         const int mx = (ev.button.x - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
                         const int my = (ev.button.y - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
-                        // Action rows (x: 18..282, y: 66..366)
-                        if (mx >= 18 && mx < 282 && my >= 66 && my < 66 + kPauseActionCount * 25) {
+                        // Action rows (x: 18..282, y: 66..365)
+                        if (mx >= 18 && mx < 282 && my >= 66 && my < 66 + kPauseActionCount * 23) {
                             menu_pane = 0;
-                            menu_action = (my - 66) / 25;
+                            menu_action = (my - 66) / 23;
                             execute_pause_action(menu_action, +1);
                         }
                         // Slot rows (x: 302..582, y: 66..336)
@@ -1357,6 +1365,10 @@ int ShellApp::run() {
         if (!pause_menu_open_) {
             update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys);
             pad.merge_into(machine_.inputs(), rapid_fire_held);
+            if (test_pulse_frames > 0) {
+                machine_.inputs().test_btn = true;
+                --test_pulse_frames;
+            }
         }
 
         if (!paused_ || step_one_frame) {

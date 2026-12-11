@@ -225,7 +225,9 @@ void test_full_machine_savestate_determinism() {
 
     // Corrupted CRC32 buffer must be rejected without mutating live machine!
     std::vector<uint8_t> bad_buf = state_buf;
-    bad_buf.back() ^= 0x5Au;
+    if (!bad_buf.empty()) {
+        bad_buf[bad_buf.size() - 1u] ^= 0x5Au;
+    }
     const uint64_t pre_fail_frame = mach.frame_count();
     CHECK(!mach.load_state_from_buffer(bad_buf.data(), bad_buf.size()));
     CHECK(mach.frame_count() == pre_fail_frame);
