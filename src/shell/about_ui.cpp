@@ -10,11 +10,12 @@ namespace ddp2::ui {
 
 const char* about_page_title(int page_idx) {
     switch (page_idx) {
-        case 0: return "1/5  HISTORY & DEVELOPERS";
-        case 1: return "2/5  SHIPS & COMBAT STYLES";
-        case 2: return "3/5  SCORING, CHAIN & STAGE 7 TLB";
-        case 3: return "4/5  ROM VERSIONS (100/101/102) & REGIONS";
-        case 4: return "5/5  IGS PGM HARDWARE & RECOMPILATION";
+        case 0: return "1/6  HISTORY & DEVELOPERS";
+        case 1: return "2/6  SHIPS & COMBAT STYLES";
+        case 2: return "3/6  SCORING, CHAIN & STAGE 7 TLB";
+        case 3: return "4/6  ROM VERSIONS (100/101/102) & REGIONS";
+        case 4: return "5/6  IGS PGM HARDWARE & RECOMPILATION";
+        case 5: return "6/6  PRACTICE MODE, REPLAYS & INPUT LAG";
         default: return "ABOUT THIS GAME";
     }
 }
@@ -230,7 +231,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         for (int i = 0; i < 6; ++i) {
             draw_badge(buf, w, h, x + 14 + i * pill_w, by + 64, regs[i], 0xFF182236u, Theme::kAmberBright, 1);
         }
-    } else {
+    } else if (page_idx == 4) {
         // PAGE 5: IGS PGM HARDWARE & STATIC RECOMPILATION
         const int diag_h = 158;
         draw_pgm_architecture_diagram(buf, w, h, x, cy, rw, diag_h);
@@ -252,6 +253,80 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         for (const char* l : hw_lines) {
             draw_text_shadow(buf, w, h, x + 14, ty, l, Theme::kTextMid, 1);
             ty += 14;
+        }
+    } else {
+        // PAGE 6: PRACTICE / TRAINING MODE, REPLAYS & INPUT LAG METER
+        const int half_w = (rw - 12) / 2;
+
+        // Left Card: Easy 3-Step Practice Mode Guide
+        draw_tactical_card(buf, w, h, x, cy, half_w, ch, Theme::kBgCard, Theme::kBorderAmber, Theme::kAmberBright);
+        int ty = cy + 14;
+        draw_text_shadow(buf, w, h, x + 14, ty, "HOW PRACTICE & TRAINING MODE WORKS", Theme::kAmberBright, 1);
+        ty += 22;
+
+        const char* p_lines[] = {
+            "STEP 1 - BOOKMARK A STAGE OR BOSS:",
+            "  Play normally to any tough section or boss.",
+            "  Open Pause [ESC] -> PRACTICE tab, pick a row",
+            "  (e.g. ST2B Boss) and press [S] or [Pad X].",
+            "  Badge changes: EMPTY -> SAVED.",
+            "",
+            "STEP 2 - WARP & PIN FOR INSTANT DRILLS:",
+            "  Highlight any SAVED row and press [ENTER/A].",
+            "  You warp straight there and it marks PINNED!",
+            "",
+            "STEP 3 - 1-BUTTON INSTANT RETRY:",
+            "  Press [R] or [Pad LB] ANYTIME during play to",
+            "  instantly restart your PINNED spot in 1 frame!",
+            "",
+            "TRAINING TOOLS (Right side of PRACTICE tab):",
+            "  Grant LV4 Power, 5 Bombs/Energy, 5 Lives,",
+            "  Invincible Drill Mode, & 50%/25% Slow-Mo!",
+        };
+        for (const char* l : p_lines) {
+            const uint32_t col = (l[0] == 'S' || l[0] == 'T') ? Theme::kAmberBright : Theme::kTextMid;
+            draw_text_shadow(buf, w, h, x + 14, ty, l, col, 1);
+            ty += 15;
+        }
+
+        // Right Card: Replays & Input Lag Meter
+        const int rx = x + half_w + 12;
+        const int top_h = 128;
+        draw_tactical_card(buf, w, h, rx, cy, half_w, top_h, Theme::kBgCard, Theme::kBorderDim, Theme::kCyan);
+        int ry = cy + 14;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "DETERMINISTIC REPLAYS (.ddp2rep)", Theme::kCyan, 1);
+        ry += 20;
+        const char* r_lines[] = {
+            "- In Pause -> PRACTICE, select 'Start Recording'",
+            "  to capture a frame-exact replay of your run.",
+            "- Stop recording anytime to save a .ddp2rep file",
+            "  with CRC32 verification.",
+            "- Select any saved replay below to watch it play",
+            "  back identically! Load a state to take over.",
+        };
+        for (const char* l : r_lines) {
+            draw_text_shadow(buf, w, h, rx + 14, ry, l, Theme::kTextMid, 1);
+            ry += 15;
+        }
+
+        const int by = cy + top_h + 12;
+        const int bh = std::max(100, ch - top_h - 12);
+        draw_tactical_card(buf, w, h, rx, by, half_w, bh, 0xFF101520u, Theme::kEmerald, Theme::kEmerald);
+        int ly = by + 14;
+        draw_text_shadow(buf, w, h, rx + 14, ly, "LIVE INPUT LAG METER (LAG: X.Xms)", Theme::kEmerald, 1);
+        ly += 20;
+        const char* lag_lines[] = {
+            "- Displayed next to FPS on the right sidebar!",
+            "- Measures internal PC software pipeline lag:",
+            "  Input Poll -> 68K/Video -> Screen Present.",
+            "- Zero VSync queue = ultra-low ~2-6ms (0.2f)!",
+            "- Note: Hardware factors (USB pad, monitor,",
+            "  original arcade ROM 2-3f buffer) add on top.",
+            "  Tip: Fullscreen + Sharp/xBR gives lowest lag!",
+        };
+        for (const char* l : lag_lines) {
+            draw_text_shadow(buf, w, h, rx + 14, ly, l, Theme::kTextMid, 1);
+            ly += 15;
         }
     }
 }

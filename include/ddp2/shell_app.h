@@ -40,6 +40,11 @@ struct ShellConfig {
     const recomp::RecompModuleDescriptor* recomp_module = nullptr;
 };
 
+/// Return codes from ShellApp::run().
+inline constexpr int kShellExitReturnToLauncher = 0;
+inline constexpr int kShellExitError            = 1;
+inline constexpr int kShellExitQuitToDesktop    = 2;
+
 /// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5, 6).
 class ShellApp {
 public:

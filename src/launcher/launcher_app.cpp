@@ -1,5 +1,6 @@
 #include "ddp2/launcher_app.h"
 #include "ddp2/about_ui.h"
+#include "ddp2/app_icon_rgba.h"
 #include "ddp2/igs023_gfx.h"
 #include "ddp2/shell_app.h"
 #include "ddp2/ui_theme.h"
@@ -178,13 +179,20 @@ LauncherSelection LauncherApp::run_once() {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "DoDonPachi II: Bee Storm (ddp2-recomp) — Tactical Launcher",
+        "DoDonPachi II: Bee Storm (ddp2-recomp) - Tactical Launcher",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1040, 650,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
     if (!window) {
         SDL_Quit();
         return result;
+    }
+    if (SDL_Surface* icon = SDL_CreateRGBSurfaceFrom(
+            const_cast<uint8_t*>(kAppIconRgba), kAppIconWidth, kAppIconHeight,
+            32, kAppIconWidth * 4,
+            0x000000FFu, 0x0000FF00u, 0x00FF0000u, 0xFF000000u)) {
+        SDL_SetWindowIcon(window, icon);
+        SDL_FreeSurface(icon);
     }
 
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -673,9 +681,12 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         }
 
         ShellApp app(loaded, scfg);
-        app.run();
+        const int exit_code = app.run();
         // Reload config in case display zoom / filters / remaps / DIPs were changed in-game
         load_launcher_config(config_path_, config_);
+        if (exit_code == kShellExitQuitToDesktop) {
+            return 0;
+        }
     }
 }
 

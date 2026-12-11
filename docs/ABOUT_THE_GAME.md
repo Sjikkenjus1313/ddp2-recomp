@@ -123,4 +123,21 @@ flowchart LR
 - **Video Chip (IGS023)**: Native `448×224` framebuffer rotated 270° CCW (`224×448` displayed at classic `3:4` arcade CRT aspect), featuring 32×32 scrolling backgrounds with rowscroll, hardware sprite scaling/zooming, and crisp 8×8 text overlays.
 - **Audio Subsystem**: Z80 sound CPU driving an **ICS2115 WaveFront** 32-voice hardware wavetable synthesizer (the same family of chip made famous by the Gravis UltraSound!).
 
-> **Tip:** You can also browse an interactive 5-page illustrated version of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!
+---
+
+## 6. Using Practice Mode, Replays & the Input Lag Meter
+
+### Stage & Boss Practice Bookmarks (3 Easy Steps)
+Because `ddp2-recomp` does not ship copyrighted savestates, the 10 **Stage & Boss Practice Bookmarks** (`ST1` through `Stage 7: Hibachi`) start **`EMPTY`**:
+1. **Bookmark a Spot (`EMPTY` → `SAVED`)**: Play normally until you reach a tough stage section or boss. Open **Pause (`Esc`) → `PRACTICE`**, highlight a row (e.g., `ST2B Stage 2 Boss Drill`), and press **`S`** (keyboard) or **`X`** (controller).
+2. **Warp & Pin (`SAVED` → `PINNED`)**: Select any **`SAVED`** bookmark and press **`Enter`** / **`A`** — you immediately warp to that exact moment and pin it as your active drill!
+3. **1-Button Instant Retry (`[R]` / `[LB]`)**: Press **`R`** (keyboard) or **`LB`** (controller) **anytime during gameplay** to restart your **`PINNED`** drill in 1 frame without even opening a menu!
+
+The right side of the **`PRACTICE`** tab also gives you 1-click **Training Tools** (**MAX Shot Power LV 4**, **Refill 5 Bombs & Full Energy**, **5 Lives**, **Invincible Drill Mode**, **Slow-Mo 50%/25%**) and **Deterministic Replay Recording & Playback (`.ddp2rep`)**.
+
+### Live Input Lag Meter (`LAG: X.Xms`)
+Right next to `FPS` on the M2 Right Sidebar (and in the Pause Menu snapshot), `ddp2-recomp` shows live **Software Pipeline Input Latency** in milliseconds and frames:
+- **What it measures**: Exact time from **Input Poll** → **68000 / IGS023 frame execution** → **HD Filter** → **`SDL_RenderPresent()`** completion. Because we run a precision `59.19 Hz` arcade clock with **zero VSync frame queue**, internal software latency is typically only **~2–6 ms (`0.15–0.35` frames)**!
+- **Hardware note**: Like hardware-tested shmup reviews (240 fps camera / LED button tests), total button-to-photon latency also includes external hardware delays that software cannot see directly (USB controller polling `1–8 ms`, display panel latency `1–15 ms`, plus the original PGM arcade ROM's own 2–3 frame internal engine buffer).
+
+> **Tip:** You can also browse an interactive **6-page illustrated version** of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!

@@ -196,5 +196,6 @@ int main(int argc, char** argv) {
     }
 
     ddp2::ShellApp app(loaded, shell_cfg);
-    return app.run();
+    const int rc = app.run();
+    return (rc == ddp2::kShellExitQuitToDesktop) ? 0 : rc;
 }

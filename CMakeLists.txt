@@ -121,11 +121,18 @@ if(DDP2_BUILD_VIEWER OR DDP2_BUILD_SHELL OR DDP2_GENERATED_DIR)
     endif()
 endif()
 
+# Embed custom Windows .ico resource into GUI executables (DDP2 Bee icon)
+set(DDP2_WIN_ICON_RC "")
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/ddp2_icon.rc")
+    set(DDP2_WIN_ICON_RC "${CMAKE_CURRENT_SOURCE_DIR}/assets/ddp2_icon.rc")
+endif()
+
 # Milestone 1: SDL2 IGS023 Tile/Sprite Viewer & ROM Verifier
 if(DDP2_BUILD_VIEWER)
     add_executable(ddp2_viewer
         src/main.cpp
         src/viewer/viewer_app.cpp
+        ${DDP2_WIN_ICON_RC}
     )
     target_compile_definitions(ddp2_viewer PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(ddp2_viewer PRIVATE
@@ -144,6 +151,7 @@ if(DDP2_BUILD_SHELL)
         src/shell_main.cpp
         src/shell/shell_app.cpp
         src/launcher/launcher_app.cpp
+        ${DDP2_WIN_ICON_RC}
     )
     target_compile_definitions(ddp2_shell PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(ddp2_shell PRIVATE
@@ -189,6 +197,7 @@ if(DDP2_GENERATED_DIR AND EXISTS "${DDP2_GENERATED_DIR}/recomp_sources.cmake")
         src/native_main.cpp
         src/shell/shell_app.cpp
         src/launcher/launcher_app.cpp
+        ${DDP2_WIN_ICON_RC}
     )
     target_compile_definitions(ddp2_native PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(ddp2_native PRIVATE

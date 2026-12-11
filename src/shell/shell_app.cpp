@@ -1,5 +1,6 @@
 #include "ddp2/shell_app.h"
 #include "ddp2/about_ui.h"
+#include "ddp2/app_icon_rgba.h"
 #include "ddp2/ddp2_gadgets.h"
 #include "ddp2/gfx_filter.h"
 #include "ddp2/igs023_gfx.h"
@@ -400,7 +401,8 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
 // ============================================================================
 void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                                const Ddp2StageRecords& rec, const hw::PgmInputState& in,
-                               bool rapid_active, int volume_percent, bool muted) {
+                               bool rapid_active, int volume_percent, bool muted,
+                               double measured_lag_ms) {
     std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
     draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
 
@@ -524,14 +526,18 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     draw_big_btn(88,  386, "C: ENRG", in.p1_b3, kColCyan);
     draw_big_btn(156, 386, "R: AUTO", rapid_active, kColTitle);
 
-    // Clean compact FPS / Volume & Shortcut Footer (no audio voice polyphony clutter)
+    // Clean compact FPS + Software Input Lag + Volume footer
     char ftxt[64];
-    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f     VOL:%s",
-                  tel.fps,
-                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
-    draw_text_argb(buf, kSideW, kSideH, 14, 430, ftxt, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 446, "ESC: Menu   U: HD Filter", kColTextDim, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 458, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
+    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f  LAG:%4.1fms",
+                  tel.fps, measured_lag_ms);
+    draw_text_argb(buf, kSideW, kSideH, 14, 424, ftxt,
+                   measured_lag_ms <= 8.0 ? kColGreen : kColTitle, 0, 1);
+    char vtxt[64];
+    std::snprintf(vtxt, sizeof(vtxt), "VOL:%-4s  (%.2f frames)",
+                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str(),
+                  measured_lag_ms / 16.896);
+    draw_text_argb(buf, kSideW, kSideH, 14, 438, vtxt, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 454, "ESC:Menu  U:HD  Alt+Ent:Full", kColTextDim, 0, 1);
 }
 
 constexpr int kOpActionCount = 10;
@@ -990,6 +996,13 @@ int ShellApp::run() {
         SDL_Quit();
         return 1;
     }
+    if (SDL_Surface* icon = SDL_CreateRGBSurfaceFrom(
+            const_cast<uint8_t*>(kAppIconRgba), kAppIconWidth, kAppIconHeight,
+            32, kAppIconWidth * 4,
+            0x000000FFu, 0x0000FF00u, 0x00FF0000u, 0xFF000000u)) {
+        SDL_SetWindowIcon(window, icon);
+        SDL_FreeSurface(icon);
+    }
 
     // Use accelerated renderer without VSync so our precision 59.1856 Hz arcade clock
     // never fights a 60 Hz monitor VSync boundary (eliminates 30/45/60 FPS bouncing).
@@ -1103,6 +1116,7 @@ int ShellApp::run() {
     uint64_t fps_timer = next_frame_tick;
     int fps_frames = 0;
     double measured_fps = 0.0;
+    double measured_lag_ms = 0.0;
     int shot_num = 1;
 
     AutofireGenerator autofire_gen;
@@ -1254,6 +1268,7 @@ int ShellApp::run() {
     };
 
     bool running = true;
+    int exit_code = kShellExitReturnToLauncher;
     bool step_one_frame = false;
     int test_pulse_frames = 0;
 
@@ -1273,7 +1288,7 @@ int ShellApp::run() {
 
     auto pause_tab_row_count = [&](int tab) -> int {
         switch (tab) {
-            case ui::kPauseTabResume:   return 7;
+            case ui::kPauseTabResume:   return 8;
             case ui::kPauseTabStates:   return 10;
             case ui::kPauseTabPractice: return (practice_pane == 0)
                                                  ? kPracticePresetCount
@@ -1309,7 +1324,14 @@ int ShellApp::run() {
                     close_all_menus();
                     show_toast("MACHINE RESET", kColAccent);
                     break;
-                case 6: running = false; break;
+                case 6:
+                    exit_code = kShellExitReturnToLauncher;
+                    running = false;
+                    break;
+                case 7:
+                    exit_code = kShellExitQuitToDesktop;
+                    running = false;
+                    break;
                 default: break;
             }
         } else if (pause_tab == ui::kPauseTabStates) {
@@ -1567,6 +1589,7 @@ int ShellApp::run() {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
+                exit_code = kShellExitQuitToDesktop;
                 running = false;
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_JOYDEVICEADDED) {
                 pad.try_open_index(ev.jdevice.which);
@@ -1872,9 +1895,9 @@ int ShellApp::run() {
                             pause_tab = target_tab;
                             pause_cursor = (pause_tab == ui::kPauseTabStates) ? state_slot_ : 0;
                         } else if (pause_tab == ui::kPauseTabResume) {
-                            if (mx >= 32 && mx < 484 && my >= 122 && my < 472) {
-                                const int idx = (my - 122) / 50;
-                                if (idx >= 0 && idx < 7) { pause_cursor = idx; execute_pause_confirm(+1); }
+                            if (mx >= 32 && mx < 484 && my >= 118 && my < 478) {
+                                const int idx = (my - 118) / 45;
+                                if (idx >= 0 && idx < 8) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
                         } else if (pause_tab == ui::kPauseTabDisplay) {
                             if (mx >= 32 && mx < ui::kPauseCanvasW - 32 && my >= 118 && my < 488) {
@@ -2057,6 +2080,7 @@ int ShellApp::run() {
             if (dx != 0 || dy != 0) pause_nav_dir(dx, dy);
         }
 
+        const uint64_t t_input_poll = SDL_GetPerformanceCounter();
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
         bool rapid_fire_held = false;
         AutofireRate frame_af_rate = autofire_rate_;
@@ -2155,11 +2179,11 @@ int ShellApp::run() {
             char line1[128], line2[128];
             const char* spd = paused_ ? "PAUSE" : practice_speed_short(practice_speed_);
             if (is_native) {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f NAT:%5.1f%% %s",
-                              measured_fps, machine_.native_ratio_percent(), spd);
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f LAG:%3.1fms %s",
+                              measured_fps, measured_lag_ms, spd);
             } else {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f EMU %s %s",
-                              measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f LAG:%3.1fms %s",
+                              measured_fps, measured_lag_ms, spd);
             }
             if (tate_mode_) {
                 std::snprintf(line2, sizeof(line2), "S%d:%c AF:%-4s %s %s",
@@ -2169,13 +2193,12 @@ int ShellApp::run() {
                               graphics_filter_short(gfx_filter_),
                               hitbox_overlay_ ? "HB" : "");
             } else {
-                std::snprintf(line2, sizeof(line2), "SLOT:%d(%s) AF:%-4s FLT:%-7s SPR:%3d VOX:%2d",
+                std::snprintf(line2, sizeof(line2), "SLOT:%d(%s) AF:%-4s FLT:%-7s SPR:%3d",
                               state_slot_,
                               slot_metas[static_cast<size_t>(state_slot_)].exists ? "SAVED" : "EMPTY",
                               autofire_rate_short(autofire_rate_),
                               graphics_filter_short(gfx_filter_),
-                              machine_.video().last_sprite_count(),
-                              machine_.sound().active_voices());
+                              machine_.video().last_sprite_count());
             }
             draw_text_argb(display_buf.data(), dw, dh, 4, 2, line1,
                            paused_ ? 0xFFF5A623u : (machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u), 0, 1);
@@ -2240,7 +2263,7 @@ int ShellApp::run() {
                 render_right_gadget_panel(right_side_buf.data(),
                                           tracker.telemetry(), tracker.records(),
                                           machine_.inputs(), rapid_fire_held,
-                                          volume_percent_, muted_);
+                                          volume_percent_, muted_, measured_lag_ms);
 
                 SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
                 SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
@@ -2294,6 +2317,7 @@ int ShellApp::run() {
                 pv.roms = &roms_;
                 pv.native_mode = is_native;
                 pv.telemetry = tracker.telemetry();
+                pv.measured_lag_ms = measured_lag_ms;
                 pv.active_slot = state_slot_;
                 for (int s = 0; s < 10; ++s) {
                     pv.slots[static_cast<size_t>(s)] = {
@@ -2335,6 +2359,13 @@ int ShellApp::run() {
         }
 
         SDL_RenderPresent(renderer);
+
+        // Measure software pipeline latency (Input Poll -> 68K/IGS023 Frame -> HD Filter -> Present)
+        if (!paused_) {
+            const uint64_t t_presented = SDL_GetPerformanceCounter();
+            const double inst_lag = static_cast<double>(t_presented - t_input_poll) * 1000.0 / static_cast<double>(perf_freq);
+            measured_lag_ms = (measured_lag_ms <= 0.01) ? inst_lag : (measured_lag_ms * 0.88 + inst_lag * 0.12);
+        }
 
         // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing
         const double speed_mul = paused_ ? 1.0
@@ -2396,7 +2427,7 @@ int ShellApp::run() {
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    return 0;
+    return exit_code;
 }
 
 } // namespace ddp2
