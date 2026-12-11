@@ -538,11 +538,13 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
 // ============================================================================
 // In-Game Pause & Savestate Browser Modal (600x420)
 // ============================================================================
-constexpr int kPauseActionCount = 13;
+constexpr int kPauseActionCount = 15;
+constexpr int kOpActionCount    = 10;
 
 void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int active_slot,
                        const std::array<StateSlotMeta, 10>& slots,
-                       bool fullscreen, bool side_gadgets, PracticeSpeed spd,
+                       bool fullscreen, int display_zoom_percent, bool arcade_aspect,
+                       bool side_gadgets, PracticeSpeed spd,
                        AutofireRate af, bool hitbox, ScanlineMode crt,
                        int volume_percent, bool muted) {
     std::fill(buf, buf + static_cast<size_t>(kMenuW) * kMenuH, kColBg);
@@ -558,8 +560,8 @@ void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int activ
     std::snprintf(sbadge, sizeof(sbadge), "ACTIVE: SLOT %d", active_slot);
     draw_text_argb(buf, kMenuW, kMenuH, 468, 16, sbadge, kColGreen, 0, 1);
 
-    // Left Column: Actions & Live Settings (x: 14..284, y: 52..374)
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 48, "GAME & QOL MENU",
+    // Left Column: Actions & Live Settings (x: 14..286, y: 60..378)
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 48, "GAME & DISPLAY MENU",
                    active_pane == 0 ? kColAccent : kColTextDim, 0, 1);
     fill_rect_argb(buf, kMenuW, kMenuH, 14, 60, 272, 318, kColPanel);
     draw_outline_argb(buf, kMenuW, kMenuH, 14, 60, 272, 318,
@@ -570,28 +572,31 @@ void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int activ
     std::snprintf(labels[1],  48, "SAVE TO SLOT %d", active_slot);
     std::snprintf(labels[2],  48, "LOAD FROM SLOT %d", active_slot);
     std::snprintf(labels[3],  48, "DISPLAY: %s", fullscreen ? "FULLSCREEN" : "WINDOWED");
-    std::snprintf(labels[4],  48, "M2 GADGETS: %s", side_gadgets ? "ON" : "OFF");
-    std::snprintf(labels[5],  48, "SLOW-MO: %s", practice_speed_short(spd));
-    std::snprintf(labels[6],  48, "AUTOFIRE: %s", autofire_rate_short(af));
-    std::snprintf(labels[7],  48, "HITBOX OVERLAY: %s", hitbox ? "ON" : "OFF");
-    std::snprintf(labels[8],  48, "CRT SCANLINES: %s", scanline_mode_name(crt));
-    std::snprintf(labels[9],  48, "VOLUME: %s", muted ? "MUTED" : (std::to_string(volume_percent) + "%").c_str());
-    std::snprintf(labels[10], 48, "DIFFICULTY / TEST MENU (F2)");
-    std::snprintf(labels[11], 48, "SOFT RESET MACHINE");
-    std::snprintf(labels[12], 48, "RETURN TO LAUNCHER");
+    std::snprintf(labels[4],  48, "SCREEN SIZE: %d%%", display_zoom_percent);
+    std::snprintf(labels[5],  48, "ASPECT: %s", arcade_aspect ? "3:4 ARCADE CRT" : "1:2 RAW PIXEL");
+    std::snprintf(labels[6],  48, "M2 GADGETS: %s", side_gadgets ? "ON" : "OFF");
+    std::snprintf(labels[7],  48, "SLOW-MO: %s", practice_speed_short(spd));
+    std::snprintf(labels[8],  48, "AUTOFIRE: %s", autofire_rate_short(af));
+    std::snprintf(labels[9],  48, "HITBOX OVERLAY: %s", hitbox ? "ON" : "OFF");
+    std::snprintf(labels[10], 48, "CRT SCANLINES: %s", scanline_mode_name(crt));
+    std::snprintf(labels[11], 48, "VOLUME: %s", muted ? "MUTED" : (std::to_string(volume_percent) + "%").c_str());
+    std::snprintf(labels[12], 48, "OPERATOR MENU (F2)");
+    std::snprintf(labels[13], 48, "SOFT RESET MACHINE");
+    std::snprintf(labels[14], 48, "RETURN TO LAUNCHER");
 
     for (int i = 0; i < kPauseActionCount; ++i) {
-        const int ry = 66 + i * 23;
+        const int ry = 65 + i * 20;
         const bool sel = (active_pane == 0 && i == action_idx);
         if (sel) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 264, 20, kColRowSel);
-            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 264, 20, kColAccent);
+            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 264, 18, kColRowSel);
+            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 264, 18, kColAccent);
         }
         uint32_t col = sel ? kColTitle : kColText;
         if (i == 0) col = kColGreen;
-        if (i == 10) col = sel ? kColTitle : kColCyan;
-        if (i == 12) col = sel ? kColRed : 0xFFFF8A80u;
-        draw_text_argb(buf, kMenuW, kMenuH, 26, ry + 6, labels[i], col, 0, 1);
+        if (i == 4) col = sel ? kColTitle : kColGreen;
+        if (i == 12) col = sel ? kColTitle : kColCyan;
+        if (i == 14) col = sel ? kColRed : 0xFFFF8A80u;
+        draw_text_argb(buf, kMenuW, kMenuH, 26, ry + 5, labels[i], col, 0, 1);
     }
 
     // Right Column: 10-Slot Visual Savestate Browser (x: 298..586, y: 60..378)
@@ -640,10 +645,192 @@ void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int activ
 
     // Footer hints
     fill_rect_argb(buf, kMenuW, kMenuH, 2, 388, kMenuW - 4, 30, kColPanel);
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 398,
-                   "UP/DN: Select   TAB/LEFT/RIGHT: Switch Column   ENTER/A: Confirm   ESC/B: Resume",
+    draw_text_argb(buf, kMenuW, kMenuH, 14, 398,
+                   "STICK/DPAD: Move  L/R: Adjust (LB/RB: +/-5% Zoom / Pane)  A: OK  B/ESC: Resume",
                    kColTextDim, 0, 1);
 }
+
+// ============================================================================
+// Standalone Arcade Operator Menu Popup (600x420) - Triggered via F2 / Pause
+// ============================================================================
+void render_operator_menu(uint32_t* buf, int sel_idx, const LoadedRomSet& roms,
+                          const hw::PgmInputState& inputs, int nv_snap_count,
+                          const std::string& last_nv_snap) {
+    std::fill(buf, buf + static_cast<size_t>(kMenuW) * kMenuH, kColBg);
+    draw_outline_argb(buf, kMenuW, kMenuH, 0, 0, kMenuW, kMenuH, kColCyan);
+    draw_outline_argb(buf, kMenuW, kMenuH, 1, 1, kMenuW - 2, kMenuH - 2, kColCyan);
+
+    // Header
+    fill_rect_argb(buf, kMenuW, kMenuH, 2, 2, kMenuW - 4, 38, kColPanel);
+    fill_rect_argb(buf, kMenuW, kMenuH, 2, 40, kMenuW - 4, 2, kColCyan);
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 10, "ARCADE OPERATOR MENU", kColTitle, 0, 2);
+
+    char rbadge[48];
+    std::snprintf(rbadge, sizeof(rbadge), "PGM %s  V%u %s",
+                  roms.set_name.c_str(), game_version_number(roms.version),
+                  region_to_short_code(roms.region));
+    draw_text_argb(buf, kMenuW, kMenuH, 420, 16, rbadge, kColCyan, 0, 1);
+
+    // Left Panel: DIP Switches + NVRAM Settings + Operator Tools (x: 14..364, y: 60..378)
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 48, "HARDWARE DIP SWITCHES & GAME SETUP", kColAccent, 0, 1);
+    fill_rect_argb(buf, kMenuW, kMenuH, 14, 60, 350, 318, kColPanel);
+    draw_outline_argb(buf, kMenuW, kMenuH, 14, 60, 350, 318, kColBorder);
+
+    struct OpRow {
+        const char* name;
+        const char* val;
+        uint32_t    val_col;
+        bool        is_action;
+    };
+    const OpRow rows[kOpActionCount] = {
+        { "FREE PLAY (DIP 4)",    inputs.dip_freeplay  ? "ON  (FREE PLAY)" : "OFF (COIN MODE)", inputs.dip_freeplay  ? kColGreen : kColAccent, false },
+        { "BGM / MUSIC (DIP 2)",  inputs.dip_music_off ? "OFF (MUTED)"     : "ON  (ENABLED)",   inputs.dip_music_off ? kColRed   : kColGreen,  false },
+        { "VOICE / SFX (DIP 3)",  inputs.dip_voice_off ? "OFF (MUTED)"     : "ON  (ENABLED)",   inputs.dip_voice_off ? kColRed   : kColGreen,  false },
+        { "STOP / FREEZE (DIP 5)",inputs.dip_stop      ? "ON  (FROZEN)"    : "OFF (NORMAL)",    inputs.dip_stop      ? kColRed   : kColTextDim,false },
+        { "DIFFICULTY (NVRAM)",   "VIA ROM TEST / .nv",                                         kColTextDim, false },
+        { "STARTING LIVES (NVRAM)","VIA ROM TEST / .nv",                                        kColTextDim, false },
+        { "EXTEND / 1UP (NVRAM)", "VIA ROM TEST / .nv",                                         kColTextDim, false },
+        { "OPEN RAW PGM TEST MENU (DIFFICULTY / LIVES / EXTEND)", "",                           kColCyan,    true  },
+        { "SAVE NVRAM SNAPSHOT (.nv FOR CALIBRATION)",            "",                           kColAccent,  true  },
+        { "CLOSE OPERATOR MENU",                                  "",                           kColGreen,   true  },
+    };
+
+    for (int i = 0; i < kOpActionCount; ++i) {
+        const int ry = 68 + i * 30;
+        const bool sel = (i == sel_idx);
+        if (sel) {
+            fill_rect_argb(buf, kMenuW, kMenuH, 20, ry, 338, 25, kColRowSel);
+            draw_outline_argb(buf, kMenuW, kMenuH, 20, ry, 338, 25, kColAccent);
+        } else if ((i & 1) == 1) {
+            fill_rect_argb(buf, kMenuW, kMenuH, 20, ry, 338, 25, kColPanelAlt);
+        }
+        if (rows[i].is_action) {
+            draw_text_argb(buf, kMenuW, kMenuH, 28, ry + 8, rows[i].name,
+                           sel ? kColTitle : rows[i].val_col, 0, 1);
+        } else {
+            draw_text_argb(buf, kMenuW, kMenuH, 28, ry + 8, rows[i].name,
+                           sel ? kColTitle : kColText, 0, 1);
+            draw_text_argb(buf, kMenuW, kMenuH, 206, ry + 8, rows[i].val,
+                           rows[i].val_col, 0, 1);
+        }
+    }
+
+    // Right Panel: Live Hardware DIP Status & NVRAM Calibration Guide (x: 374..586, y: 60..378)
+    draw_text_argb(buf, kMenuW, kMenuH, 376, 48, "PGM HARDWARE & NVRAM INFO", kColCyan, 0, 1);
+    fill_rect_argb(buf, kMenuW, kMenuH, 374, 60, 212, 318, kColPanel);
+    draw_outline_argb(buf, kMenuW, kMenuH, 374, 60, 212, 318, kColBorder);
+
+    uint16_t dsw = 0xFFFFu;
+    if (inputs.dip_service)   dsw &= ~0x0001u;
+    if (inputs.dip_music_off) dsw &= ~0x0002u;
+    if (inputs.dip_voice_off) dsw &= ~0x0004u;
+    if (inputs.dip_freeplay)  dsw &= ~0x0008u;
+    if (inputs.dip_stop)      dsw &= ~0x0010u;
+
+    char dsw_str[48];
+    std::snprintf(dsw_str, sizeof(dsw_str), "PORT 0xC08006: 0x%04X", dsw);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 72, "LIVE PGM DIP SWITCHES", kColAccent, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 86, dsw_str, kColGreen, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 102, "Changes take effect on", kColTextDim, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 114, "hardware immediately &", kColTextDim, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 126, "save to ddp2_config.ini.", kColTextDim, 0, 1);
+
+    fill_rect_argb(buf, kMenuW, kMenuH, 384, 146, 192, 1, kColBorder);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 156, "DIFFICULTY / LIVES / 1UP", kColCyan, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 172, "Stored in PGM battery RAM", kColText, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 184, "(ddp2.nv) with checksum.", kColText, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 202, "To enable direct sliders:", kColAccent, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 216, "1. Save NVRAM Snapshot 0", kColTextDim, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 228, "2. Open Raw Test Menu &", kColTextDim, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 240, "   change Diff/Lives/1UP", kColTextDim, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 252, "3. Save NVRAM Snapshot 1", kColTextDim, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 266, "All changes in Raw Test", kColGreen, 0, 1);
+    draw_text_argb(buf, kMenuW, kMenuH, 384, 278, "Menu auto-save to .nv!", kColGreen, 0, 1);
+
+    if (nv_snap_count > 0 && !last_nv_snap.empty()) {
+        fill_rect_argb(buf, kMenuW, kMenuH, 384, 300, 192, 1, kColBorder);
+        char sinfo[48];
+        std::snprintf(sinfo, sizeof(sinfo), "SNAPSHOTS SAVED: %d", nv_snap_count);
+        draw_text_argb(buf, kMenuW, kMenuH, 384, 310, sinfo, kColGreen, 0, 1);
+        draw_text_argb(buf, kMenuW, kMenuH, 384, 326, last_nv_snap.c_str(), kColCyan, 0, 1);
+    }
+
+    // Footer hints
+    fill_rect_argb(buf, kMenuW, kMenuH, 2, 388, kMenuW - 4, 30, kColPanel);
+    draw_text_argb(buf, kMenuW, kMenuH, 16, 398,
+                   "STICK/DPAD: Move   LEFT/RIGHT/A/ENTER: Toggle/Run   ESC/B/F2: Close",
+                   kColTextDim, 0, 1);
+}
+
+struct MenuNavRepeater {
+    int      prev_dx = 0;
+    int      prev_dy = 0;
+    uint32_t next_repeat_ms = 0;
+
+    void reset() {
+        prev_dx = 0;
+        prev_dy = 0;
+        next_repeat_ms = 0;
+    }
+
+    /// Poll GameController D-Pad + Left Stick OR raw USB Joystick Hat + Axes.
+    /// Outputs edge-triggered + hold-to-repeat (-1/0/+1) direction pulses.
+    void poll(SDL_GameController* controller, SDL_Joystick* joystick,
+              uint32_t repeat_interval_ms, int& out_dx, int& out_dy) {
+        out_dx = 0;
+        out_dy = 0;
+        int dx = 0, dy = 0;
+        constexpr int16_t kMenuDeadzone = 14000;
+
+        if (controller) {
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT))  dx = -1;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) dx = +1;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP))    dy = -1;
+            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN))  dy = +1;
+            const int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
+            const int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
+            if (lx < -kMenuDeadzone) dx = -1;
+            else if (lx > kMenuDeadzone) dx = +1;
+            if (ly < -kMenuDeadzone) dy = -1;
+            else if (ly > kMenuDeadzone) dy = +1;
+        } else if (joystick) {
+            if (SDL_JoystickNumHats(joystick) > 0) {
+                const uint8_t hat = SDL_JoystickGetHat(joystick, 0);
+                if (hat & SDL_HAT_LEFT)  dx = -1;
+                if (hat & SDL_HAT_RIGHT) dx = +1;
+                if (hat & SDL_HAT_UP)    dy = -1;
+                if (hat & SDL_HAT_DOWN)  dy = +1;
+            }
+            if (SDL_JoystickNumAxes(joystick) >= 2) {
+                const int16_t ax = SDL_JoystickGetAxis(joystick, 0);
+                const int16_t ay = SDL_JoystickGetAxis(joystick, 1);
+                if (ax < -kMenuDeadzone) dx = -1;
+                else if (ax > kMenuDeadzone) dx = +1;
+                if (ay < -kMenuDeadzone) dy = -1;
+                else if (ay > kMenuDeadzone) dy = +1;
+            }
+        }
+
+        const uint32_t now = SDL_GetTicks();
+        if (dx == 0 && dy == 0) {
+            prev_dx = 0;
+            prev_dy = 0;
+            next_repeat_ms = 0;
+            return;
+        }
+        if (dx != prev_dx || dy != prev_dy) {
+            out_dx = dx;
+            out_dy = dy;
+            prev_dx = dx;
+            prev_dy = dy;
+            next_repeat_ms = now + 260u;
+        } else if (now >= next_repeat_ms) {
+            out_dx = dx;
+            out_dy = dy;
+            next_repeat_ms = now + repeat_interval_ms;
+        }
+    }
+};
 
 struct PadState {
     SDL_GameController* controller = nullptr;
@@ -758,7 +945,8 @@ void update_inputs_from_keyboard(hw::PgmInputState& in, bool& rapid_fire_held, c
     in.coin1    = keys[SDL_SCANCODE_5] || keys[SDL_SCANCODE_TAB];
     in.coin2    = keys[SDL_SCANCODE_6];
 
-    in.test_btn    = keys[SDL_SCANCODE_F2];
+    // F2 now opens our clean standalone Operator Menu popup (Raw Test Menu is inside it!)
+    in.test_btn    = false;
     in.service_btn = keys[SDL_SCANCODE_9];
 }
 
@@ -770,6 +958,8 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       tate_mode_(config.tate_mode),
       integer_scaling_(config.integer_scaling),
       fullscreen_(config.fullscreen),
+      display_zoom_percent_(std::clamp(config.display_zoom_percent, 75, 150)),
+      arcade_aspect_(config.arcade_aspect),
       side_gadgets_(config.side_gadgets),
       scanlines_(config.scanlines),
       autofire_rate_(config.autofire_rate),
@@ -782,7 +972,9 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
     if (config_.recomp_module) {
         machine_.set_recomp_module(config_.recomp_module);
     }
-    machine_.inputs().dip_freeplay = config.freeplay;
+    machine_.inputs().dip_freeplay  = config.freeplay;
+    machine_.inputs().dip_music_off = !config.dip_music_on;
+    machine_.inputs().dip_voice_off = !config.dip_voice_on;
 
     if (!config.nvram_path.empty()) {
         machine_.load_nvram(config.nvram_path);
@@ -795,7 +987,31 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
     }
 }
 
+void ShellApp::save_live_config() const {
+    if (config_.config_ini_path.empty()) return;
+    LauncherConfig lc{};
+    load_launcher_config(config_.config_ini_path, lc);
+    lc.tate_mode = tate_mode_;
+    lc.scale = scale_;
+    lc.fullscreen = fullscreen_;
+    lc.display_zoom_percent = std::clamp(display_zoom_percent_, 75, 150);
+    lc.arcade_aspect = arcade_aspect_;
+    lc.side_gadgets = side_gadgets_;
+    lc.integer_scaling = integer_scaling_;
+    lc.scanlines = scanlines_;
+    lc.autofire_rate = autofire_rate_;
+    lc.hitbox_overlay = hitbox_overlay_;
+    lc.enable_audio = !muted_;
+    lc.volume_percent = volume_percent_;
+    lc.show_hud = show_hud_;
+    lc.freeplay = machine_.inputs().dip_freeplay;
+    lc.dip_music_on = !machine_.inputs().dip_music_off;
+    lc.dip_voice_on = !machine_.inputs().dip_voice_off;
+    save_launcher_config(config_.config_ini_path, lc);
+}
+
 ShellApp::~ShellApp() {
+    save_live_config();
     if (!config_.nvram_path.empty()) {
         machine_.save_nvram(config_.nvram_path);
     }
@@ -997,49 +1213,86 @@ int ShellApp::run() {
         return false;
     };
 
-    // Pause menu UI state
+    // Pause & Operator menu UI state
     int menu_pane = 0;   // 0 = Actions, 1 = Savestate Slots (0..9)
     int menu_action = 0; // 0..kPauseActionCount-1
+    int op_sel = 0;      // 0..kOpActionCount-1
+    int nv_snap_count = 0;
+    std::string last_nv_snap;
     SDL_Rect pause_dst_rect{};
+    MenuNavRepeater menu_nav;
 
     auto open_pause_menu = [&]() {
+        operator_menu_open_ = false;
         pause_menu_open_ = true;
         paused_ = true;
         audio_ring.clear();
         refresh_all_slots();
+        menu_nav.reset();
     };
-    auto close_pause_menu = [&]() {
+    auto open_operator_menu = [&]() {
         pause_menu_open_ = false;
+        operator_menu_open_ = true;
+        paused_ = true;
+        audio_ring.clear();
+        menu_nav.reset();
+    };
+    auto close_all_menus = [&]() {
+        pause_menu_open_ = false;
+        operator_menu_open_ = false;
         paused_ = false;
         next_frame_tick = SDL_GetPerformanceCounter();
+        menu_nav.reset();
     };
 
     bool running = true;
     bool step_one_frame = false;
     int test_pulse_frames = 0;
 
+    auto save_nvram_snapshot = [&]() {
+        const std::string fname = roms_.set_name + "_nv_snap_" + std::to_string(nv_snap_count) + ".nv";
+        const std::filesystem::path snap_path = data_dir / fname;
+        if (machine_.save_nvram(snap_path)) {
+            ++nv_snap_count;
+            last_nv_snap = fname;
+            show_toast("SAVED NVRAM: " + fname, kColGreen);
+            std::printf("[Operator] Saved NVRAM snapshot -> %s\n", snap_path.string().c_str());
+            std::fflush(stdout);
+        } else {
+            show_toast("FAILED SAVING NVRAM SNAPSHOT", kColRed);
+        }
+    };
+
     auto execute_pause_action = [&](int act, int delta) {
         switch (act) {
-            case 0: close_pause_menu(); break;
+            case 0: close_all_menus(); break;
             case 1: do_save_state(); break;
-            case 2: if (do_load_state()) close_pause_menu(); break;
+            case 2: if (do_load_state()) close_all_menus(); break;
             case 3: toggle_fullscreen(); break;
             case 4:
+                display_zoom_percent_ = std::clamp(display_zoom_percent_ + delta, 75, 150);
+                show_toast("SCREEN SIZE: " + std::to_string(display_zoom_percent_) + "%");
+                break;
+            case 5:
+                arcade_aspect_ = !arcade_aspect_;
+                show_toast(arcade_aspect_ ? "ASPECT: 3:4 ARCADE CRT" : "ASPECT: 1:2 RAW PIXEL");
+                break;
+            case 6:
                 side_gadgets_ = !side_gadgets_;
                 show_toast(side_gadgets_ ? "M2 SIDE GADGETS: ON" : "M2 SIDE GADGETS: OFF");
                 break;
-            case 5:
+            case 7:
                 practice_speed_ = static_cast<PracticeSpeed>((static_cast<int>(practice_speed_) + delta + 3) % 3);
                 break;
-            case 6:
+            case 8:
                 autofire_rate_ = static_cast<AutofireRate>((static_cast<int>(autofire_rate_) + delta + 5) % 5);
                 autofire_gen.reset();
                 break;
-            case 7: hitbox_overlay_ = !hitbox_overlay_; break;
-            case 8:
+            case 9: hitbox_overlay_ = !hitbox_overlay_; break;
+            case 10:
                 scanlines_ = static_cast<ScanlineMode>((static_cast<int>(scanlines_) + delta + 3) % 3);
                 break;
-            case 9: {
+            case 11: {
                 int v = muted_ ? 0 : volume_percent_;
                 v += delta * 10;
                 if (v < 0) v = 100;
@@ -1050,22 +1303,91 @@ int ShellApp::run() {
                 audio_ring.volume_percent = volume_percent_;
                 break;
             }
-            case 10:
-                test_pulse_frames = 12;
-                close_pause_menu();
-                show_toast("OPENING ARCADE TEST / DIFFICULTY MENU", kColCyan);
+            case 12:
+                open_operator_menu();
                 break;
-            case 11:
+            case 13:
                 machine_.reset();
                 audio_ring.clear();
                 autofire_gen.reset();
-                close_pause_menu();
+                close_all_menus();
                 show_toast("MACHINE RESET", kColAccent);
                 break;
-            case 12:
+            case 14:
                 running = false;
                 break;
             default: break;
+        }
+    };
+
+    auto execute_operator_action = [&](int act) {
+        switch (act) {
+            case 0:
+                machine_.inputs().dip_freeplay = !machine_.inputs().dip_freeplay;
+                save_live_config();
+                show_toast(machine_.inputs().dip_freeplay ? "FREE PLAY: ON" : "FREE PLAY: OFF (COIN MODE)");
+                break;
+            case 1:
+                machine_.inputs().dip_music_off = !machine_.inputs().dip_music_off;
+                save_live_config();
+                show_toast(machine_.inputs().dip_music_off ? "BGM DIP: OFF" : "BGM DIP: ON");
+                break;
+            case 2:
+                machine_.inputs().dip_voice_off = !machine_.inputs().dip_voice_off;
+                save_live_config();
+                show_toast(machine_.inputs().dip_voice_off ? "VOICE DIP: OFF" : "VOICE DIP: ON");
+                break;
+            case 3:
+                machine_.inputs().dip_stop = !machine_.inputs().dip_stop;
+                show_toast(machine_.inputs().dip_stop ? "STOP DIP: ON" : "STOP DIP: OFF");
+                break;
+            case 4:
+            case 5:
+            case 6:
+            case 7:
+                test_pulse_frames = 12;
+                close_all_menus();
+                show_toast("ENTERING RAW PGM TEST MENU", kColCyan);
+                break;
+            case 8:
+                save_nvram_snapshot();
+                break;
+            case 9:
+                close_all_menus();
+                break;
+            default: break;
+        }
+    };
+
+    auto pause_nav_dir = [&](int dx, int dy) {
+        if (dy < 0) {
+            if (menu_pane == 0) menu_action = (menu_action + kPauseActionCount - 1) % kPauseActionCount;
+            else                state_slot_ = (state_slot_ + 9) % 10;
+        } else if (dy > 0) {
+            if (menu_pane == 0) menu_action = (menu_action + 1) % kPauseActionCount;
+            else                state_slot_ = (state_slot_ + 1) % 10;
+        } else if (dx < 0) {
+            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
+                execute_pause_action(menu_action, -1);
+            } else {
+                menu_pane = 0;
+            }
+        } else if (dx > 0) {
+            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
+                execute_pause_action(menu_action, +1);
+            } else {
+                menu_pane = 1;
+            }
+        }
+    };
+
+    auto operator_nav_dir = [&](int dx, int dy) {
+        if (dy < 0) {
+            op_sel = (op_sel + kOpActionCount - 1) % kOpActionCount;
+        } else if (dy > 0) {
+            op_sel = (op_sel + 1) % kOpActionCount;
+        } else if (dx != 0 && op_sel <= 3) {
+            execute_operator_action(op_sel);
         }
     };
 
@@ -1073,7 +1395,7 @@ int ShellApp::run() {
         int cur_w = 0, cur_h = 0;
         SDL_GetRendererOutputSize(renderer, &cur_w, &cur_h);
 
-        // Compute centered Pause Menu rect for mouse hit-testing
+        // Compute centered Pause / Operator Menu rect for mouse hit-testing
         {
             const double ma = static_cast<double>(kMenuW) / static_cast<double>(kMenuH);
             const int max_w = static_cast<int>(cur_w * 0.90);
@@ -1100,9 +1422,79 @@ int ShellApp::run() {
                     pad.close();
                     pad.scan_all();
                 }
+            } else if (operator_menu_open_) {
+                // ============================================================
+                // Standalone Arcade Operator Menu Input (Keyboard / Pad / Stick / Mouse)
+                // ============================================================
+                if (ev.type == SDL_KEYDOWN) {
+                    switch (ev.key.keysym.sym) {
+                        case SDLK_ESCAPE:
+                        case SDLK_F2:
+                            close_all_menus();
+                            break;
+                        case SDLK_UP:
+                        case SDLK_w:
+                            operator_nav_dir(0, -1);
+                            break;
+                        case SDLK_DOWN:
+                        case SDLK_s:
+                            operator_nav_dir(0, +1);
+                            break;
+                        case SDLK_LEFT:
+                        case SDLK_a:
+                            operator_nav_dir(-1, 0);
+                            break;
+                        case SDLK_RIGHT:
+                        case SDLK_d:
+                            operator_nav_dir(+1, 0);
+                            break;
+                        case SDLK_RETURN:
+                        case SDLK_KP_ENTER:
+                        case SDLK_SPACE:
+                            execute_operator_action(op_sel);
+                            break;
+                        default: break;
+                    }
+                } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    switch (ev.cbutton.button) {
+                        case SDL_CONTROLLER_BUTTON_B:
+                        case SDL_CONTROLLER_BUTTON_GUIDE:
+                        case SDL_CONTROLLER_BUTTON_BACK:
+                            close_all_menus();
+                            break;
+                        case SDL_CONTROLLER_BUTTON_A:
+                        case SDL_CONTROLLER_BUTTON_START:
+                            execute_operator_action(op_sel);
+                            break;
+                        default: break;
+                    }
+                } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
+                    switch (ev.jbutton.button) {
+                        case 0:
+                        case 7:
+                        case 9:
+                            execute_operator_action(op_sel);
+                            break;
+                        case 1:
+                        case 6:
+                        case 8:
+                            close_all_menus();
+                            break;
+                        default: break;
+                    }
+                } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
+                    if (pause_dst_rect.w > 0 && pause_dst_rect.h > 0) {
+                        const int mx = (ev.button.x - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
+                        const int my = (ev.button.y - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
+                        if (mx >= 20 && mx < 358 && my >= 68 && my < 68 + kOpActionCount * 30) {
+                            op_sel = (my - 68) / 30;
+                            execute_operator_action(op_sel);
+                        }
+                    }
+                }
             } else if (pause_menu_open_) {
                 // ============================================================
-                // Pause & Savestate Menu Input Handling (Keyboard / Pad / Mouse)
+                // Pause & Savestate Menu Input Handling (Keyboard / Pad / Stick / Mouse)
                 // ============================================================
                 if (ev.type == SDL_KEYDOWN) {
                     const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
@@ -1114,29 +1506,29 @@ int ShellApp::run() {
                         case SDLK_ESCAPE:
                         case SDLK_p:
                         case SDLK_F5:
-                            close_pause_menu();
+                            close_all_menus();
+                            break;
+                        case SDLK_F2:
+                            open_operator_menu();
                             break;
                         case SDLK_TAB:
                             menu_pane = 1 - menu_pane;
                             break;
                         case SDLK_UP:
                         case SDLK_w:
-                            if (menu_pane == 0) menu_action = (menu_action + kPauseActionCount - 1) % kPauseActionCount;
-                            else                state_slot_ = (state_slot_ + 9) % 10;
+                            pause_nav_dir(0, -1);
                             break;
                         case SDLK_DOWN:
                         case SDLK_s:
                             if (ev.key.keysym.sym == SDLK_s && menu_pane == 1) {
                                 do_save_state();
-                            } else if (menu_pane == 0) {
-                                menu_action = (menu_action + 1) % kPauseActionCount;
                             } else {
-                                state_slot_ = (state_slot_ + 1) % 10;
+                                pause_nav_dir(0, +1);
                             }
                             break;
                         case SDLK_LEFT:
                         case SDLK_a:
-                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) {
+                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
                                 execute_pause_action(menu_action, -1);
                             } else {
                                 menu_pane = 1 - menu_pane;
@@ -1144,11 +1536,17 @@ int ShellApp::run() {
                             break;
                         case SDLK_RIGHT:
                         case SDLK_d:
-                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) {
+                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
                                 execute_pause_action(menu_action, +1);
                             } else {
                                 menu_pane = 1 - menu_pane;
                             }
+                            break;
+                        case SDLK_PAGEUP:
+                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, +5);
+                            break;
+                        case SDLK_PAGEDOWN:
+                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, -5);
                             break;
                         case SDLK_RETURN:
                         case SDLK_KP_ENTER:
@@ -1157,7 +1555,7 @@ int ShellApp::run() {
                                 execute_pause_action(menu_action, +1);
                             } else {
                                 if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                    if (do_load_state()) close_pause_menu();
+                                    if (do_load_state()) close_all_menus();
                                 } else {
                                     do_save_state();
                                 }
@@ -1168,7 +1566,7 @@ int ShellApp::run() {
                             break;
                         case SDLK_F9:
                         case SDLK_l:
-                            if (do_load_state()) close_pause_menu();
+                            if (do_load_state()) close_all_menus();
                             break;
                         case SDLK_F7:
                             step_one_frame = true;
@@ -1185,26 +1583,16 @@ int ShellApp::run() {
                     switch (ev.cbutton.button) {
                         case SDL_CONTROLLER_BUTTON_B:
                         case SDL_CONTROLLER_BUTTON_GUIDE:
-                            close_pause_menu();
-                            break;
-                        case SDL_CONTROLLER_BUTTON_DPAD_UP:
-                            if (menu_pane == 0) menu_action = (menu_action + kPauseActionCount - 1) % kPauseActionCount;
-                            else                state_slot_ = (state_slot_ + 9) % 10;
-                            break;
-                        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-                            if (menu_pane == 0) menu_action = (menu_action + 1) % kPauseActionCount;
-                            else                state_slot_ = (state_slot_ + 1) % 10;
-                            break;
-                        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) execute_pause_action(menu_action, -1);
-                            else menu_pane = 0;
-                            break;
-                        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 9) execute_pause_action(menu_action, +1);
-                            else menu_pane = 1;
+                            close_all_menus();
                             break;
                         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, -5);
+                            else menu_pane = 1 - menu_pane;
+                            break;
                         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, +5);
+                            else menu_pane = 1 - menu_pane;
+                            break;
                         case SDL_CONTROLLER_BUTTON_Y:
                             menu_pane = 1 - menu_pane;
                             break;
@@ -1213,7 +1601,7 @@ int ShellApp::run() {
                             do_save_state();
                             break;
                         case SDL_CONTROLLER_BUTTON_RIGHTSTICK:
-                            if (do_load_state()) close_pause_menu();
+                            if (do_load_state()) close_all_menus();
                             break;
                         case SDL_CONTROLLER_BUTTON_A:
                         case SDL_CONTROLLER_BUTTON_START:
@@ -1221,7 +1609,7 @@ int ShellApp::run() {
                                 execute_pause_action(menu_action, +1);
                             } else {
                                 if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                    if (do_load_state()) close_pause_menu();
+                                    if (do_load_state()) close_all_menus();
                                 } else {
                                     do_save_state();
                                 }
@@ -1229,14 +1617,46 @@ int ShellApp::run() {
                             break;
                         default: break;
                     }
+                } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
+                    switch (ev.jbutton.button) {
+                        case 0:
+                        case 7:
+                        case 9:
+                            if (menu_pane == 0) {
+                                execute_pause_action(menu_action, +1);
+                            } else {
+                                if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
+                                    if (do_load_state()) close_all_menus();
+                                } else {
+                                    do_save_state();
+                                }
+                            }
+                            break;
+                        case 1:
+                            close_all_menus();
+                            break;
+                        case 2:
+                        case 4:
+                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, -5);
+                            else menu_pane = 1 - menu_pane;
+                            break;
+                        case 5:
+                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, +5);
+                            else menu_pane = 1 - menu_pane;
+                            break;
+                        case 3:
+                            do_save_state();
+                            break;
+                        default: break;
+                    }
                 } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                     if (pause_dst_rect.w > 0 && pause_dst_rect.h > 0) {
                         const int mx = (ev.button.x - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
                         const int my = (ev.button.y - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
-                        // Action rows (x: 18..282, y: 66..365)
-                        if (mx >= 18 && mx < 282 && my >= 66 && my < 66 + kPauseActionCount * 23) {
+                        // Action rows (x: 18..282, y: 65..365)
+                        if (mx >= 18 && mx < 282 && my >= 65 && my < 65 + kPauseActionCount * 20) {
                             menu_pane = 0;
-                            menu_action = (my - 66) / 23;
+                            menu_action = (my - 65) / 20;
                             execute_pause_action(menu_action, +1);
                         }
                         // Slot rows (x: 302..582, y: 66..336)
@@ -1244,14 +1664,14 @@ int ShellApp::run() {
                             menu_pane = 1;
                             state_slot_ = (my - 66) / 27;
                             if (ev.button.clicks >= 2 && slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                if (do_load_state()) close_pause_menu();
+                                if (do_load_state()) close_all_menus();
                             }
                         }
                         // SAVE / LOAD buttons
                         if (mx >= 306 && mx < 436 && my >= 342 && my < 370) {
                             do_save_state();
                         } else if (mx >= 448 && mx < 578 && my >= 342 && my < 370) {
-                            if (do_load_state()) close_pause_menu();
+                            if (do_load_state()) close_all_menus();
                         }
                     }
                 }
@@ -1284,6 +1704,9 @@ int ShellApp::run() {
                         case SDLK_p:
                         case SDLK_F5:
                             open_pause_menu();
+                            break;
+                        case SDLK_F2:
+                            open_operator_menu();
                             break;
                         case SDLK_F1:
                             do_save_state();
@@ -1392,9 +1815,21 @@ int ShellApp::run() {
             }
         }
 
+        // Poll GameController D-Pad + Left Analog Stick AND Raw USB Joystick for active menu navigation
+        if (operator_menu_open_) {
+            int dx = 0, dy = 0;
+            menu_nav.poll(pad.controller, pad.joystick, 140u, dx, dy);
+            if (dx != 0 || dy != 0) operator_nav_dir(dx, dy);
+        } else if (pause_menu_open_) {
+            const uint32_t rep = (menu_pane == 0 && menu_action == 4) ? 65u : 135u;
+            int dx = 0, dy = 0;
+            menu_nav.poll(pad.controller, pad.joystick, rep, dx, dy);
+            if (dx != 0 || dy != 0) pause_nav_dir(dx, dy);
+        }
+
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
         bool rapid_fire_held = false;
-        if (!pause_menu_open_) {
+        if (!pause_menu_open_ && !operator_menu_open_) {
             update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys);
             pad.merge_into(machine_.inputs(), rapid_fire_held);
             if (test_pulse_frames > 0) {
@@ -1421,35 +1856,43 @@ int ShellApp::run() {
 
         tracker.update(machine_, measured_fps, is_native);
 
-        // Compute centered playfield viewport
+        // Compute centered, strictly aspect-locked playfield viewport with Cave X360-style Zoom
         const int dw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
         const int dh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
-        SDL_Rect dst_rect{};
+        const double src_aspect = arcade_aspect_
+            ? (tate_mode_ ? (3.0 / 4.0) : (4.0 / 3.0))
+            : (static_cast<double>(dw) / static_cast<double>(dh));
+        const double dst_aspect = static_cast<double>(cur_w) / static_cast<double>(std::max(1, cur_h));
+
+        int base_w = dw;
+        int base_h = dh;
         if (integer_scaling_ && cur_w >= dw && cur_h >= dh) {
             const int mult = std::max(1, std::min(cur_w / dw, cur_h / dh));
-            dst_rect.w = dw * mult;
-            dst_rect.h = dh * mult;
-            dst_rect.x = (cur_w - dst_rect.w) / 2;
-            dst_rect.y = (cur_h - dst_rect.h) / 2;
-        } else {
-            const double src_aspect = static_cast<double>(dw) / static_cast<double>(dh);
-            const double dst_aspect = static_cast<double>(cur_w) / static_cast<double>(std::max(1, cur_h));
-            if (dst_aspect > src_aspect) {
-                dst_rect.h = cur_h;
-                dst_rect.w = static_cast<int>(cur_h * src_aspect + 0.5);
-                dst_rect.x = (cur_w - dst_rect.w) / 2;
-                dst_rect.y = 0;
-            } else {
-                dst_rect.w = cur_w;
-                dst_rect.h = static_cast<int>(cur_w / src_aspect + 0.5);
-                dst_rect.x = 0;
-                dst_rect.y = (cur_h - dst_rect.h) / 2;
+            base_h = dh * mult;
+            base_w = arcade_aspect_ ? static_cast<int>(base_h * src_aspect + 0.5) : (dw * mult);
+            if (base_w > cur_w) {
+                base_w = cur_w;
+                base_h = static_cast<int>(base_w / src_aspect + 0.5);
             }
+        } else if (dst_aspect > src_aspect) {
+            base_h = cur_h;
+            base_w = static_cast<int>(cur_h * src_aspect + 0.5);
+        } else {
+            base_w = cur_w;
+            base_h = static_cast<int>(cur_w / src_aspect + 0.5);
         }
 
-        // Determine if widescreen sidebars have enough room for M2 Side-Panel Gadgets
-        const int left_margin  = dst_rect.x;
-        const int right_margin = cur_w - (dst_rect.x + dst_rect.w);
+        // Apply uniform zoom (75%..150%) to BOTH width and height so aspect ratio is ALWAYS preserved
+        const double zoom = static_cast<double>(std::clamp(display_zoom_percent_, 75, 150)) / 100.0;
+        SDL_Rect dst_rect{};
+        dst_rect.w = std::max(64, static_cast<int>(base_w * zoom + 0.5));
+        dst_rect.h = std::max(64, static_cast<int>(base_h * zoom + 0.5));
+        dst_rect.x = (cur_w - dst_rect.w) / 2;
+        dst_rect.y = (cur_h - dst_rect.h) / 2;
+
+        // Determine if widescreen sidebars have enough room in the pillarbox margins
+        const int left_margin  = std::max(0, dst_rect.x);
+        const int right_margin = std::max(0, cur_w - (dst_rect.x + dst_rect.w));
         const bool show_sidebars = side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
 
         // Prepare game framebuffer texture
@@ -1516,6 +1959,10 @@ int ShellApp::run() {
         SDL_SetRenderDrawColor(renderer, 8, 10, 16, 255);
         SDL_RenderClear(renderer);
 
+        // Draw center game playfield + optional CRT scanlines first
+        SDL_RenderCopy(renderer, active_tex, nullptr, &dst_rect);
+        draw_scanlines_overlay(renderer, dst_rect, tate_mode_, scanlines_);
+
         // Render M2 ShotTriggers-style Left & Right Sidebars in the pillarbox margins!
         if (show_sidebars) {
             render_left_gadget_panel(left_side_buf.data(), roms_,
@@ -1552,21 +1999,23 @@ int ShellApp::run() {
             SDL_RenderCopy(renderer, tex_right_side, nullptr, &r_rect);
         }
 
-        // Draw center game playfield + optional CRT scanlines
-        SDL_RenderCopy(renderer, active_tex, nullptr, &dst_rect);
-        draw_scanlines_overlay(renderer, dst_rect, tate_mode_, scanlines_);
-
-        // Draw In-Game Pause & Savestate Browser Modal if open
-        if (pause_menu_open_) {
+        // Draw In-Game Pause Menu or Standalone Arcade Operator Menu Modal if open
+        if (pause_menu_open_ || operator_menu_open_) {
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 168);
             SDL_Rect full_screen{0, 0, cur_w, cur_h};
             SDL_RenderFillRect(renderer, &full_screen);
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 
-            render_pause_menu(pause_buf.data(), menu_pane, menu_action, state_slot_, slot_metas,
-                              fullscreen_, side_gadgets_, practice_speed_, autofire_rate_,
-                              hitbox_overlay_, scanlines_, volume_percent_, muted_);
+            if (operator_menu_open_) {
+                render_operator_menu(pause_buf.data(), op_sel, roms_, machine_.inputs(),
+                                     nv_snap_count, last_nv_snap);
+            } else {
+                render_pause_menu(pause_buf.data(), menu_pane, menu_action, state_slot_, slot_metas,
+                                  fullscreen_, display_zoom_percent_, arcade_aspect_,
+                                  side_gadgets_, practice_speed_, autofire_rate_,
+                                  hitbox_overlay_, scanlines_, volume_percent_, muted_);
+            }
             SDL_UpdateTexture(tex_pause, nullptr, pause_buf.data(), kMenuW * 4);
             SDL_RenderCopy(renderer, tex_pause, nullptr, &pause_dst_rect);
         }

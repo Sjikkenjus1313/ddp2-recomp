@@ -93,6 +93,8 @@ void test_config_m5_roundtrip() {
     saved.tate_mode = false;
     saved.scale = 3;
     saved.fullscreen = true;
+    saved.display_zoom_percent = 111;
+    saved.arcade_aspect = false;
     saved.side_gadgets = false;
     saved.integer_scaling = true;
     saved.scanlines = ddp2::ScanlineMode::Arcade;
@@ -101,6 +103,8 @@ void test_config_m5_roundtrip() {
     saved.volume_percent = 70;
     saved.enable_audio = true;
     saved.freeplay = false;
+    saved.dip_music_on = false;
+    saved.dip_voice_on = false;
     saved.show_hud = false;
 
     CHECK(ddp2::save_launcher_config(tmp, saved));
@@ -112,12 +116,16 @@ void test_config_m5_roundtrip() {
     CHECK(loaded.tate_mode == false);
     CHECK(loaded.scale == 3);
     CHECK(loaded.fullscreen == true);
+    CHECK(loaded.display_zoom_percent == 111);
+    CHECK(loaded.arcade_aspect == false);
     CHECK(loaded.side_gadgets == false);
     CHECK(loaded.integer_scaling == true);
     CHECK(loaded.scanlines == ddp2::ScanlineMode::Arcade);
     CHECK(loaded.autofire_rate == ddp2::AutofireRate::Hz15);
     CHECK(loaded.hitbox_overlay == true);
     CHECK(loaded.volume_percent == 70);
+    CHECK(loaded.dip_music_on == false);
+    CHECK(loaded.dip_voice_on == false);
     CHECK(loaded.freeplay == false);
     CHECK(loaded.show_hud == false);
 

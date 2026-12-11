@@ -145,6 +145,10 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             if (sc >= 1 && sc <= 4) out_cfg.scale = sc;
         } else if (key == "fullscreen") {
             out_cfg.fullscreen = parse_bool(val, out_cfg.fullscreen);
+        } else if (key == "display_zoom") {
+            out_cfg.display_zoom_percent = std::clamp(std::atoi(val.c_str()), 75, 150);
+        } else if (key == "arcade_aspect") {
+            out_cfg.arcade_aspect = parse_bool(val, out_cfg.arcade_aspect);
         } else if (key == "side_gadgets") {
             out_cfg.side_gadgets = parse_bool(val, out_cfg.side_gadgets);
         } else if (key == "integer_scaling") {
@@ -162,6 +166,10 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             out_cfg.volume_percent = std::clamp(vol, 0, 100);
         } else if (key == "freeplay") {
             out_cfg.freeplay = parse_bool(val, out_cfg.freeplay);
+        } else if (key == "dip_music") {
+            out_cfg.dip_music_on = parse_bool(val, out_cfg.dip_music_on);
+        } else if (key == "dip_voice") {
+            out_cfg.dip_voice_on = parse_bool(val, out_cfg.dip_voice_on);
         } else if (key == "audio") {
             out_cfg.enable_audio = parse_bool(val, out_cfg.enable_audio);
         } else if (key == "hud") {
@@ -184,6 +192,8 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "tate = " << (cfg.tate_mode ? 1 : 0) << "\n";
     f << "scale = " << std::clamp(cfg.scale, 1, 4) << "\n";
     f << "fullscreen = " << (cfg.fullscreen ? 1 : 0) << "\n";
+    f << "display_zoom = " << std::clamp(cfg.display_zoom_percent, 75, 150) << "\n";
+    f << "arcade_aspect = " << (cfg.arcade_aspect ? 1 : 0) << "\n";
     f << "side_gadgets = " << (cfg.side_gadgets ? 1 : 0) << "\n";
     f << "integer_scaling = " << (cfg.integer_scaling ? 1 : 0) << "\n";
     f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
@@ -191,6 +201,8 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "hitbox_overlay = " << (cfg.hitbox_overlay ? 1 : 0) << "\n";
     f << "volume = " << std::clamp(cfg.volume_percent, 0, 100) << "\n";
     f << "freeplay = " << (cfg.freeplay ? 1 : 0) << "\n";
+    f << "dip_music = " << (cfg.dip_music_on ? 1 : 0) << "\n";
+    f << "dip_voice = " << (cfg.dip_voice_on ? 1 : 0) << "\n";
     f << "audio = " << (cfg.enable_audio ? 1 : 0) << "\n";
     f << "hud = " << (cfg.show_hud ? 1 : 0) << "\n";
     f << "prefer_native = " << (cfg.prefer_native ? 1 : 0) << "\n";

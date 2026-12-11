@@ -196,8 +196,11 @@ uint16_t PgmMachine::read_port_dsw() const {
     // bit 4: Stop (1=Off, 0=On)
     // bit 7: Debug (1=Off, 0=On)
     uint16_t v = 0xFFFFu;
-    if (inputs_.dip_service)  v &= ~0x0001u;
-    if (inputs_.dip_freeplay) v &= ~0x0008u;
+    if (inputs_.dip_service)   v &= ~0x0001u;
+    if (inputs_.dip_music_off) v &= ~0x0002u;
+    if (inputs_.dip_voice_off) v &= ~0x0004u;
+    if (inputs_.dip_freeplay)  v &= ~0x0008u;
+    if (inputs_.dip_stop)      v &= ~0x0010u;
     return v;
 }
 

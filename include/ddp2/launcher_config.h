@@ -20,12 +20,16 @@ struct LauncherConfig {
     bool           tate_mode = true;
     int            scale = 2;
     bool           fullscreen = false;
-    bool           side_gadgets = true; // M2 ShotTriggers-style widescreen sidebars
+    int            display_zoom_percent = 100; // Cave X360-style screen size (75..150%, aspect locked)
+    bool           arcade_aspect = true;       // true = 3:4 Arcade CRT (TATE) / 4:3, false = 1:2/2:1 raw pixel
+    bool           side_gadgets = true;        // M2 ShotTriggers-style widescreen sidebars
     bool           integer_scaling = false;
     ScanlineMode   scanlines = ScanlineMode::Off;
     AutofireRate   autofire_rate = AutofireRate::Hz30;
     bool           hitbox_overlay = false;
     bool           freeplay = true;
+    bool           dip_music_on = true;
+    bool           dip_voice_on = true;
     bool           enable_audio = true;
     int            volume_percent = 100;
     bool           show_hud = true;

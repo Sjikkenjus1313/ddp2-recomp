@@ -188,7 +188,7 @@ LauncherSelection LauncherApp::run_once() {
     // Pane 0 = Regions (0..5), Pane 1 = Options (0..10)
     int active_pane = 0;
     int sel_opt_idx = 0;
-    constexpr int kNumOpts = 11;
+    constexpr int kNumOpts = 12;
     std::string status_banner;
     uint32_t status_color = kColTextDim;
 
@@ -212,20 +212,25 @@ LauncherSelection LauncherApp::run_once() {
                 }
                 break;
             }
-            case 2: config_.side_gadgets = !config_.side_gadgets; break;
-            case 3: config_.integer_scaling = !config_.integer_scaling; break;
-            case 4: {
+            case 2:
+                config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta, 75, 150);
+                break;
+            case 3:
+                config_.arcade_aspect = !config_.arcade_aspect;
+                break;
+            case 4: config_.side_gadgets = !config_.side_gadgets; break;
+            case 5: {
                 const int m = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
                 config_.scanlines = static_cast<ScanlineMode>(m);
                 break;
             }
-            case 5: {
+            case 6: {
                 const int r = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
                 config_.autofire_rate = static_cast<AutofireRate>(r);
                 break;
             }
-            case 6: config_.hitbox_overlay = !config_.hitbox_overlay; break;
-            case 7: {
+            case 7: config_.hitbox_overlay = !config_.hitbox_overlay; break;
+            case 8: {
                 // Step volume 0 (Muted) -> 10% .. 100%
                 int v = config_.enable_audio ? config_.volume_percent : 0;
                 v += delta * 10;
@@ -235,11 +240,11 @@ LauncherSelection LauncherApp::run_once() {
                 config_.volume_percent = (v > 0) ? v : 100;
                 break;
             }
-            case 8:
+            case 9:
                 config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2;
                 break;
-            case 9: config_.freeplay = !config_.freeplay; break;
-            case 10: config_.prefer_native = !config_.prefer_native; break;
+            case 10: config_.freeplay = !config_.freeplay; break;
+            case 11: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
     };
@@ -422,9 +427,9 @@ LauncherSelection LauncherApp::run_once() {
                         status_banner.clear();
                         if (ev.button.clicks >= 2 && try_launch()) running = false;
                     }
-                    // Option rows (x: 356..624, y: 120..329)
-                    if (cx >= 356 && cx < 624 && cy >= 120 && cy < 120 + kNumOpts * 19) {
-                        sel_opt_idx = (cy - 120) / 19;
+                    // Option rows (x: 356..624, y: 120..324)
+                    if (cx >= 356 && cx < 624 && cy >= 120 && cy < 120 + kNumOpts * 17) {
+                        sel_opt_idx = (cy - 120) / 17;
                         active_pane = 1;
                         adjust_option(sel_opt_idx, +1);
                     }
@@ -433,17 +438,67 @@ LauncherSelection LauncherApp::run_once() {
                         if (try_launch()) running = false;
                     }
                 }
+            } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
+                switch (ev.jbutton.button) {
+                    case 0:
+                        if (active_pane == 1) adjust_option(sel_opt_idx, +1);
+                        else if (try_launch()) running = false;
+                        break;
+                    case 1:
+                        if (active_pane == 1) active_pane = 0;
+                        else running = false;
+                        break;
+                    case 2:
+                    case 3:
+                        active_pane = 1 - active_pane;
+                        break;
+                    case 4:
+                        sel_ver_idx = (sel_ver_idx + 2) % 3;
+                        status_banner.clear();
+                        break;
+                    case 5:
+                        sel_ver_idx = (sel_ver_idx + 1) % 3;
+                        status_banner.clear();
+                        break;
+                    case 7:
+                    case 9:
+                        if (try_launch()) running = false;
+                        break;
+                    default: break;
+                }
             }
         }
 
-        // Left analog stick navigation with simple repeat debounce
-        if (pad.controller) {
-            const int16_t lx = SDL_GameControllerGetAxis(pad.controller, SDL_CONTROLLER_AXIS_LEFTX);
-            const int16_t ly = SDL_GameControllerGetAxis(pad.controller, SDL_CONTROLLER_AXIS_LEFTY);
-            const int ax = (lx < -16000) ? -1 : ((lx > 16000) ? 1 : 0);
-            const int ay = (ly < -16000) ? -1 : ((ly > 16000) ? 1 : 0);
+        // Left analog stick & raw USB joystick navigation with smooth repeat debounce
+        {
+            int ax = 0, ay = 0;
+            if (pad.controller) {
+                const int16_t lx = SDL_GameControllerGetAxis(pad.controller, SDL_CONTROLLER_AXIS_LEFTX);
+                const int16_t ly = SDL_GameControllerGetAxis(pad.controller, SDL_CONTROLLER_AXIS_LEFTY);
+                if (lx < -14000) ax = -1;
+                else if (lx > 14000) ax = 1;
+                if (ly < -14000) ay = -1;
+                else if (ly > 14000) ay = 1;
+            } else if (pad.joystick) {
+                if (SDL_JoystickNumHats(pad.joystick) > 0) {
+                    const uint8_t hat = SDL_JoystickGetHat(pad.joystick, 0);
+                    if (hat & SDL_HAT_LEFT)  ax = -1;
+                    if (hat & SDL_HAT_RIGHT) ax = 1;
+                    if (hat & SDL_HAT_UP)    ay = -1;
+                    if (hat & SDL_HAT_DOWN)  ay = 1;
+                }
+                if (SDL_JoystickNumAxes(pad.joystick) >= 2) {
+                    const int16_t lx = SDL_JoystickGetAxis(pad.joystick, 0);
+                    const int16_t ly = SDL_JoystickGetAxis(pad.joystick, 1);
+                    if (lx < -14000) ax = -1;
+                    else if (lx > 14000) ax = 1;
+                    if (ly < -14000) ay = -1;
+                    else if (ly > 14000) ay = 1;
+                }
+            }
             const uint32_t now_ms = SDL_GetTicks();
-            if ((ax != 0 || ay != 0) && (ax != prev_axis_x || ay != prev_axis_y || now_ms - last_stick_ms > 200u)) {
+            const uint32_t repeat_ms = (active_pane == 1 && sel_opt_idx == 2) ? 75u : 180u;
+            if ((ax != 0 || ay != 0) && (ax != prev_axis_x || ay != prev_axis_y || now_ms - last_stick_ms > repeat_ms)) {
                 if (ay < 0) {
                     if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 5) % 6;
                     else                  sel_opt_idx = (sel_opt_idx + kNumOpts - 1) % kNumOpts;
@@ -563,9 +618,9 @@ LauncherSelection LauncherApp::run_once() {
                           active_pane == 1 ? kColBorderHi : kColBorder);
 
         const char* opt_names[kNumOpts] = {
-            "Orientation", "Display Mode", "M2 Gadgets", "Pixel Scaling",
-            "CRT Scanlines", "Autofire (A)", "Hitbox Overlay", "Audio Volume",
-            "PGM BIOS", "Free Play DIP", "CPU Backend"
+            "Orientation", "Display Mode", "Screen Zoom", "Aspect Ratio",
+            "M2 Gadgets", "CRT Scanlines", "Autofire (A)", "Hitbox Overlay",
+            "Audio Volume", "PGM BIOS", "Free Play DIP", "CPU Backend"
         };
         char opt_vals[kNumOpts][32];
         std::snprintf(opt_vals[0], 32, "%s", config_.tate_mode ? "TATE (270 CCW)" : "Landscape");
@@ -574,30 +629,31 @@ LauncherSelection LauncherApp::run_once() {
         } else {
             std::snprintf(opt_vals[1], 32, "Window %dx", config_.scale);
         }
-        std::snprintf(opt_vals[2], 32, "%s", config_.side_gadgets ? "ON (Sidebars)" : "OFF");
-        std::snprintf(opt_vals[3], 32, "%s", config_.integer_scaling ? "Exact Integer" : "Aspect Fit");
-        std::snprintf(opt_vals[4], 32, "%s", scanline_mode_name(config_.scanlines));
-        std::snprintf(opt_vals[5], 32, "%s", autofire_rate_short(config_.autofire_rate));
-        std::snprintf(opt_vals[6], 32, "%s", config_.hitbox_overlay ? "ON (Sprites)" : "OFF");
+        std::snprintf(opt_vals[2], 32, "%d%% (Aspect Lock)", config_.display_zoom_percent);
+        std::snprintf(opt_vals[3], 32, "%s", config_.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel");
+        std::snprintf(opt_vals[4], 32, "%s", config_.side_gadgets ? "ON (Sidebars)" : "OFF");
+        std::snprintf(opt_vals[5], 32, "%s", scanline_mode_name(config_.scanlines));
+        std::snprintf(opt_vals[6], 32, "%s", autofire_rate_short(config_.autofire_rate));
+        std::snprintf(opt_vals[7], 32, "%s", config_.hitbox_overlay ? "ON (Sprites)" : "OFF");
         if (config_.enable_audio) {
-            std::snprintf(opt_vals[7], 32, "%d%% (44.1kHz)", config_.volume_percent);
+            std::snprintf(opt_vals[8], 32, "%d%% (44.1kHz)", config_.volume_percent);
         } else {
-            std::snprintf(opt_vals[7], 32, "Muted");
+            std::snprintf(opt_vals[8], 32, "Muted");
         }
-        std::snprintf(opt_vals[8], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
-        std::snprintf(opt_vals[9], 32, "%s", config_.freeplay ? "ON (Free)" : "OFF (Coins)");
-        std::snprintf(opt_vals[10], 32, "%s", config_.prefer_native ? "Native Recomp" : "Musashi Ref");
+        std::snprintf(opt_vals[9], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
+        std::snprintf(opt_vals[10], 32, "%s", config_.freeplay ? "ON (Free)" : "OFF (Coins)");
+        std::snprintf(opt_vals[11], 32, "%s", config_.prefer_native ? "Native Recomp" : "Musashi Ref");
 
         for (int oi = 0; oi < kNumOpts; ++oi) {
-            const int oy = 120 + oi * 19;
+            const int oy = 120 + oi * 17;
             const bool sel = (active_pane == 1 && oi == sel_opt_idx);
             if (sel) {
-                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 17, kColRowSel);
-                draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 17, kColAccent);
+                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 16, kColRowSel);
+                draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 16, kColAccent);
             }
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 366, oy + 5, opt_names[oi],
+            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 366, oy + 4, opt_names[oi],
                            sel ? kColTitle : kColTextDim, 0, 1);
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 468, oy + 5, opt_vals[oi],
+            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 468, oy + 4, opt_vals[oi],
                            sel ? kColReadyNat : kColText, 0, 1);
         }
 
@@ -686,6 +742,8 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.tate_mode = config_.tate_mode;
         scfg.scale = config_.scale;
         scfg.fullscreen = config_.fullscreen;
+        scfg.display_zoom_percent = config_.display_zoom_percent;
+        scfg.arcade_aspect = config_.arcade_aspect;
         scfg.side_gadgets = config_.side_gadgets;
         scfg.integer_scaling = config_.integer_scaling;
         scfg.scanlines = config_.scanlines;
@@ -695,9 +753,12 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.volume_percent = config_.volume_percent;
         scfg.show_hud = config_.show_hud;
         scfg.freeplay = config_.freeplay;
+        scfg.dip_music_on = config_.dip_music_on;
+        scfg.dip_voice_on = config_.dip_voice_on;
         scfg.rom_dir = rom_dir_;
         scfg.nvram_path = rom_dir_ / (loaded.set_name + ".nv");
         scfg.states_dir = rom_dir_ / "states";
+        scfg.config_ini_path = config_path_;
         scfg.trace_out_path = trace_out_path;
         scfg.miss_trace_out_path = miss_trace_out_path;
         scfg.recomp_module = sel.selected_module;
@@ -712,7 +773,9 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
 
         ShellApp app(loaded, scfg);
         app.run();
-        // When user presses Esc in-game, loop returns cleanly to Launcher UI!
+        // Reload config in case display zoom / fullscreen / DIPs were changed in-game
+        load_launcher_config(config_path_, config_);
+        // When user exits in-game, loop returns cleanly to Launcher UI!
     }
 }
 

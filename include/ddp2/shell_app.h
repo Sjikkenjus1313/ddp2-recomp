@@ -10,21 +10,26 @@
 namespace ddp2 {
 
 struct ShellConfig {
-    bool tate_mode = true;         // Default vertical (270 deg CCW) for DoDonPachi II
-    int  scale = 2;                // 2x -> 448x896 TATE or 896x448 Landscape
-    bool fullscreen = false;       // Start directly in Fullscreen Desktop mode
-    bool side_gadgets = true;      // M2 ShotTriggers-style widescreen sidebars in black margins
-    bool integer_scaling = false;  // Snap viewport to exact integer multiple inside window
+    bool tate_mode = true;            // Default vertical (270 deg CCW) for DoDonPachi II
+    int  scale = 2;                   // 2x -> 448x896 TATE or 896x448 Landscape
+    bool fullscreen = false;          // Start directly in Fullscreen Desktop mode
+    int  display_zoom_percent = 100;  // Cave X360-style screen size (75..150%, aspect locked)
+    bool arcade_aspect = true;        // true = 3:4 Arcade CRT (TATE) / 4:3, false = 1:2 / 2:1 raw pixel
+    bool side_gadgets = true;         // M2 ShotTriggers-style widescreen sidebars in black margins
+    bool integer_scaling = false;     // Snap viewport to exact integer multiple inside window
     ScanlineMode scanlines = ScanlineMode::Off;
     AutofireRate autofire_rate = AutofireRate::Hz30;
-    bool hitbox_overlay = false;   // Live sprite/bullet bounding box + core overlay (toggle H)
+    bool hitbox_overlay = false;      // Live sprite/bullet bounding box + core overlay (toggle H)
     bool enable_audio = true;
-    int  volume_percent = 100;     // Master audio volume 0..100%
-    bool show_hud = true;          // Compact telemetry + input display (toggle F8)
+    int  volume_percent = 100;        // Master audio volume 0..100%
+    bool show_hud = true;             // Compact telemetry + input display (toggle F8)
     bool freeplay = true;
+    bool dip_music_on = true;
+    bool dip_voice_on = true;
     std::filesystem::path rom_dir;
     std::filesystem::path nvram_path;
     std::filesystem::path states_dir;
+    std::filesystem::path config_ini_path;
     std::filesystem::path trace_out_path;
     std::filesystem::path miss_trace_out_path;
     const recomp::RecompModuleDescriptor* recomp_module = nullptr;
@@ -40,6 +45,7 @@ public:
 
 private:
     std::filesystem::path slot_path(int slot) const;
+    void save_live_config() const;
 
     const LoadedRomSet& roms_;
     ShellConfig config_;
@@ -48,6 +54,8 @@ private:
     bool tate_mode_ = true;
     bool integer_scaling_ = false;
     bool fullscreen_ = false;
+    int  display_zoom_percent_ = 100;
+    bool arcade_aspect_ = true;
     bool side_gadgets_ = true;
     ScanlineMode scanlines_ = ScanlineMode::Off;
     AutofireRate autofire_rate_ = AutofireRate::Hz30;
@@ -56,6 +64,7 @@ private:
     bool show_hud_ = true;
     bool paused_ = false;
     bool pause_menu_open_ = false;
+    bool operator_menu_open_ = false;
     bool muted_ = false;
     int  volume_percent_ = 100;
     int  scale_ = 2;

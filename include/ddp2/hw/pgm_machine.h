@@ -51,7 +51,10 @@ struct PgmInputState {
     bool test_btn = false;
     bool service_btn = false;
     bool dip_service = false;
-    bool dip_freeplay = true; // Default Free Play ON for easy UAT!
+    bool dip_music_off = false; // bit 1 active-LOW: true -> Music OFF
+    bool dip_voice_off = false; // bit 2 active-LOW: true -> Voice OFF
+    bool dip_freeplay = true;   // bit 3 active-LOW: Default Free Play ON
+    bool dip_stop = false;      // bit 4 active-LOW: Stop / Hardware Freeze
 };
 
 /// Native IGS PGM Motherboard Shell for DoDonPachi II: Bee Storm.
