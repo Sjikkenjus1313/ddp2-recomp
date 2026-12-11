@@ -149,18 +149,12 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         kv("UPSCALER",     graphics_filter_name(v.gfx_filter), Theme::kCyan);
         kv("ZOOM / ASPECT", std::to_string(v.display_zoom_percent) + "%  " + (v.arcade_aspect ? "3:4 CRT" : "1:2 RAW"),
                            Theme::kTextHi);
-        {
-            char lbuf[40];
-            std::snprintf(lbuf, sizeof(lbuf), "%.1f ms (%.2ff)",
-                          v.measured_lag_ms, v.measured_lag_ms / 16.896);
-            kv("PIPELINE LAG", lbuf, v.measured_lag_ms <= 8.0 ? Theme::kEmerald : Theme::kAmber);
-        }
 
         draw_tactical_card(buf, W, H, rx + 14, body_y + body_h - 104, rw - 28, 88, 0xFF101622u, Theme::kBorderDim, 0);
         draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 94, "QUICK TIPS", Theme::kAmber, 1);
         draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 76, "- LB/RB or Q/E switches tabs", Theme::kTextMid, 1);
         draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 60, "- ABOUT GAME p.6 explains", Theme::kTextMid, 1);
-        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 46, "  Practice Mode & Input Lag!", Theme::kTextMid, 1);
+        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 46, "  Practice Mode & Replays!", Theme::kTextMid, 1);
         draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 30, "- CONTROLS tab remaps keys/pad", Theme::kTextMid, 1);
     } else if (v.active_tab == kPauseTabStates) {
         // 2x5 Visual Savestate Slot Browser

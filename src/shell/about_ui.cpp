@@ -15,7 +15,7 @@ const char* about_page_title(int page_idx) {
         case 2: return "3/6  SCORING, CHAIN & STAGE 7 TLB";
         case 3: return "4/6  ROM VERSIONS (100/101/102) & REGIONS";
         case 4: return "5/6  IGS PGM HARDWARE & RECOMPILATION";
-        case 5: return "6/6  PRACTICE MODE, REPLAYS & INPUT LAG";
+        case 5: return "6/6  PRACTICE MODE, REPLAYS & PRO TIPS";
         default: return "ABOUT THIS GAME";
     }
 }
@@ -289,7 +289,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             ty += 15;
         }
 
-        // Right Card: Replays & Input Lag Meter
+        // Right Card: Replays & Quick Tips
         const int rx = x + half_w + 12;
         const int top_h = 128;
         draw_tactical_card(buf, w, h, rx, cy, half_w, top_h, Theme::kBgCard, Theme::kBorderDim, Theme::kCyan);
@@ -313,18 +313,18 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         const int bh = std::max(100, ch - top_h - 12);
         draw_tactical_card(buf, w, h, rx, by, half_w, bh, 0xFF101520u, Theme::kEmerald, Theme::kEmerald);
         int ly = by + 14;
-        draw_text_shadow(buf, w, h, rx + 14, ly, "LIVE INPUT LAG METER (LAG: X.Xms)", Theme::kEmerald, 1);
+        draw_text_shadow(buf, w, h, rx + 14, ly, "QUICK HOTKEYS & DISPLAY TIPS", Theme::kEmerald, 1);
         ly += 20;
-        const char* lag_lines[] = {
-            "- Displayed next to FPS on the right sidebar!",
-            "- Measures internal PC software pipeline lag:",
-            "  Input Poll -> 68K/Video -> Screen Present.",
-            "- Zero VSync queue = ultra-low ~2-6ms (0.2f)!",
-            "- Note: Hardware factors (USB pad, monitor,",
-            "  original arcade ROM 2-3f buffer) add on top.",
-            "  Tip: Fullscreen + Sharp/xBR gives lowest lag!",
+        const char* tip_lines[] = {
+            "- [ESC / P / Guide] : Tactical Pause Menu",
+            "- [F1 / L3] & [F9 / R3] : Quick-Save / Load",
+            "- [R / LB] : Instant Retry Pinned Practice",
+            "- [U] : Cycle HD Filter (Sharp/Scale2x/xBR/CRT)",
+            "- [Alt+Enter] : Fullscreen   [F4] : TATE/Land",
+            "- [F2] : Operator Menu (DIPs & ROM Settings)",
+            "- [H] : Hitbox Overlay   [M] : M2 Sidebars",
         };
-        for (const char* l : lag_lines) {
+        for (const char* l : tip_lines) {
             draw_text_shadow(buf, w, h, rx + 14, ly, l, Theme::kTextMid, 1);
             ly += 15;
         }

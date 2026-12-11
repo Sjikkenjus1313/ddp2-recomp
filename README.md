@@ -27,10 +27,11 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 - **MC68000 & Optional ARM7TDMI → C++20 Static Recompiler (`ddp2_recomp`)**:
   - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into native C++20 (`100.000%` Musashi parity), plus an optional `--arm7` static lifting pass for the **IGS027A ARM7TDMI** (ARM32 + Thumb16) protection MCU!
 - **Illustrated "About This Game" Encyclopedia**:
-  - 5 easy-to-read illustrated pages inside the app + [docs/ABOUT_THE_GAME.md](docs/ABOUT_THE_GAME.md) covering CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining & Stage 7 TLB, `v100`/`v101`/`v102` differences, and IGS PGM hardware.
-- **M2 ShotTriggers–Style Calibrated Widescreen Side-Panel Gadgets**:
+  - 6 easy-to-read illustrated pages inside the app + [docs/ABOUT_THE_GAME.md](docs/ABOUT_THE_GAME.md) covering CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining & Stage 7 TLB, `v100`/`v101`/`v102` differences, IGS PGM hardware, and a step-by-step Practice Mode & Replays guide.
+- **M2 ShotTriggers–Style Calibrated Widescreen Side-Panel Gadgets & Steady 59.19 Hz Pacing**:
   - **Left Sidebar**: Total Score, Hi-Score, **Per-Stage Score vs Personal Best**, Stage 7 TLB (400M) tracker, **4-Level Shot Power Meter (`LV 1/4` → `MAX`)**, Bombs, Lives, Hit Chain, Energy Gauge, Active Savestate Slot.
   - **Right Sidebar**: **Live Stage Boss & Midboss HP Meter (`0–100%` + destructible parts count)**, 7-Stage Progress Ladder, and Live 8-way Arcade Stick & Button Monitor.
+  - **Hybrid Precision Arcade Frame Pacer**: Locked to native `59.1856 Hz` PGM refresh without VSync bounce, with full **Quit to Desktop** in the Pause Menu and an original **DDP2 Bee** executable & window icon.
 
 ---
 

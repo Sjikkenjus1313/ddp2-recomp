@@ -51,7 +51,6 @@ struct PauseMenuView {
     const LoadedRomSet* roms = nullptr;
     bool native_mode = false;
     Ddp2LiveTelemetry telemetry{};
-    double measured_lag_ms = 0.0;
     int  active_slot = 0;
     std::array<SavestateSlotMeta, 10> slots{};
 

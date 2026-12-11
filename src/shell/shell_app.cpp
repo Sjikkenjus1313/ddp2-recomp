@@ -401,8 +401,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
 // ============================================================================
 void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                                const Ddp2StageRecords& rec, const hw::PgmInputState& in,
-                               bool rapid_active, int volume_percent, bool muted,
-                               double measured_lag_ms) {
+                               bool rapid_active, int volume_percent, bool muted) {
     std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
     draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
 
@@ -526,18 +525,14 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     draw_big_btn(88,  386, "C: ENRG", in.p1_b3, kColCyan);
     draw_big_btn(156, 386, "R: AUTO", rapid_active, kColTitle);
 
-    // Clean compact FPS + Software Input Lag + Volume footer
+    // Clean compact FPS / Volume & Shortcut Footer (no audio voice polyphony clutter)
     char ftxt[64];
-    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f  LAG:%4.1fms",
-                  tel.fps, measured_lag_ms);
-    draw_text_argb(buf, kSideW, kSideH, 14, 424, ftxt,
-                   measured_lag_ms <= 8.0 ? kColGreen : kColTitle, 0, 1);
-    char vtxt[64];
-    std::snprintf(vtxt, sizeof(vtxt), "VOL:%-4s  (%.2f frames)",
-                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str(),
-                  measured_lag_ms / 16.896);
-    draw_text_argb(buf, kSideW, kSideH, 14, 438, vtxt, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 454, "ESC:Menu  U:HD  Alt+Ent:Full", kColTextDim, 0, 1);
+    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f     VOL:%s",
+                  tel.fps,
+                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
+    draw_text_argb(buf, kSideW, kSideH, 14, 430, ftxt, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 446, "ESC: Menu   U: HD Filter", kColTextDim, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 458, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
 }
 
 constexpr int kOpActionCount = 10;
@@ -1116,7 +1111,6 @@ int ShellApp::run() {
     uint64_t fps_timer = next_frame_tick;
     int fps_frames = 0;
     double measured_fps = 0.0;
-    double measured_lag_ms = 0.0;
     int shot_num = 1;
 
     AutofireGenerator autofire_gen;
@@ -2080,7 +2074,6 @@ int ShellApp::run() {
             if (dx != 0 || dy != 0) pause_nav_dir(dx, dy);
         }
 
-        const uint64_t t_input_poll = SDL_GetPerformanceCounter();
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
         bool rapid_fire_held = false;
         AutofireRate frame_af_rate = autofire_rate_;
@@ -2179,11 +2172,11 @@ int ShellApp::run() {
             char line1[128], line2[128];
             const char* spd = paused_ ? "PAUSE" : practice_speed_short(practice_speed_);
             if (is_native) {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f LAG:%3.1fms %s",
-                              measured_fps, measured_lag_ms, spd);
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f NAT:%5.1f%% %s",
+                              measured_fps, machine_.native_ratio_percent(), spd);
             } else {
-                std::snprintf(line1, sizeof(line1), "FPS:%4.1f LAG:%3.1fms %s",
-                              measured_fps, measured_lag_ms, spd);
+                std::snprintf(line1, sizeof(line1), "FPS:%4.1f EMU %s %s",
+                              measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
             }
             if (tate_mode_) {
                 std::snprintf(line2, sizeof(line2), "S%d:%c AF:%-4s %s %s",
@@ -2263,7 +2256,7 @@ int ShellApp::run() {
                 render_right_gadget_panel(right_side_buf.data(),
                                           tracker.telemetry(), tracker.records(),
                                           machine_.inputs(), rapid_fire_held,
-                                          volume_percent_, muted_, measured_lag_ms);
+                                          volume_percent_, muted_);
 
                 SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
                 SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
@@ -2317,7 +2310,6 @@ int ShellApp::run() {
                 pv.roms = &roms_;
                 pv.native_mode = is_native;
                 pv.telemetry = tracker.telemetry();
-                pv.measured_lag_ms = measured_lag_ms;
                 pv.active_slot = state_slot_;
                 for (int s = 0; s < 10; ++s) {
                     pv.slots[static_cast<size_t>(s)] = {
@@ -2359,13 +2351,6 @@ int ShellApp::run() {
         }
 
         SDL_RenderPresent(renderer);
-
-        // Measure software pipeline latency (Input Poll -> 68K/IGS023 Frame -> HD Filter -> Present)
-        if (!paused_) {
-            const uint64_t t_presented = SDL_GetPerformanceCounter();
-            const double inst_lag = static_cast<double>(t_presented - t_input_poll) * 1000.0 / static_cast<double>(perf_freq);
-            measured_lag_ms = (measured_lag_ms <= 0.01) ? inst_lag : (measured_lag_ms * 0.88 + inst_lag * 0.12);
-        }
 
         // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing
         const double speed_mul = paused_ ? 1.0
