@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ddp2/input_remap.h"
 #include "ddp2/qol.h"
 #include "ddp2/recomp/m68k_state.h"
 #include "ddp2/rom_loader.h"
@@ -24,6 +25,7 @@ struct LauncherConfig {
     bool           arcade_aspect = true;       // true = 3:4 Arcade CRT (TATE) / 4:3, false = 1:2/2:1 raw pixel
     bool           side_gadgets = true;        // M2 ShotTriggers-style widescreen sidebars
     bool           integer_scaling = false;
+    GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode   scanlines = ScanlineMode::Off;
     AutofireRate   autofire_rate = AutofireRate::Hz30;
     bool           hitbox_overlay = false;
@@ -34,6 +36,7 @@ struct LauncherConfig {
     int            volume_percent = 100;
     bool           show_hud = true;
     bool           prefer_native = true; // Use compiled native C++ module when available
+    InputRemapConfig input_remap{};
 };
 
 enum class SetAvailability : uint8_t {

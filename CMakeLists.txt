@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 0.5.0
+    VERSION 1.1.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )
@@ -61,17 +61,18 @@ target_include_directories(ddp2_core PUBLIC
 )
 target_link_libraries(ddp2_core PRIVATE ddp2_warnings)
 
-# MC68000 Decoder & Static Recompiler Library (Milestone 3)
+# MC68000 & ARM7TDMI Decoder & Static Recompiler Library (Milestones 3 & 6)
 add_library(ddp2_recomp_lib STATIC
     src/recomp/m68k_decoder.cpp
     src/recomp/m68k_recompiler.cpp
+    src/recomp/arm7_recompiler.cpp
 )
 target_include_directories(ddp2_recomp_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 target_link_libraries(ddp2_recomp_lib PRIVATE ddp2_warnings)
 
-# Native IGS PGM Hardware Library (Milestone 2 + Milestone 3 runtime + Milestone 4 launcher config)
+# Native IGS PGM Hardware & Tactical UI Library (Milestones 2..6)
 add_library(ddp2_hw STATIC
     src/hw/v3021_rtc.cpp
     src/hw/igs023_video.cpp
@@ -79,9 +80,16 @@ add_library(ddp2_hw STATIC
     src/hw/igs027a_prot.cpp
     src/hw/ics2115_audio.cpp
     src/hw/pgm_machine.cpp
+    src/hw/replay.cpp
     src/recomp/recomp_runtime.cpp
     src/launcher/launcher_config.cpp
     src/shell/ddp2_gadgets.cpp
+    src/shell/input_remap.cpp
+    src/shell/gfx_filter.cpp
+    src/shell/practice.cpp
+    src/shell/ui_theme.cpp
+    src/shell/about_ui.cpp
+    src/shell/pause_ui.cpp
 )
 target_include_directories(ddp2_hw PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -130,7 +138,7 @@ if(DDP2_BUILD_VIEWER)
     endif()
 endif()
 
-# Milestone 2 + 4: Native IGS PGM Hardware Shell & Launcher
+# Milestone 2 + 4 + 6: Native IGS PGM Hardware Shell & Tactical Launcher
 if(DDP2_BUILD_SHELL)
     add_executable(ddp2_shell
         src/shell_main.cpp
@@ -148,7 +156,7 @@ if(DDP2_BUILD_SHELL)
     endif()
 endif()
 
-# Milestone 3a + 4: MC68000 -> C++20 Multi-Version Static Recompiler CLI Tool
+# Milestone 3a + 4 + 6: MC68000 & ARM7TDMI -> C++20 Multi-Version Static Recompiler CLI Tool
 if(DDP2_BUILD_RECOMP)
     add_executable(ddp2_recomp
         src/recomp_main.cpp
@@ -163,7 +171,7 @@ if(DDP2_BUILD_RECOMP)
     endif()
 endif()
 
-# Milestone 3b + 4: Statically Recompiled Native PC Executable + Multi-Version Launcher
+# Milestone 3b + 4 + 6: Statically Recompiled Native PC Executable + Multi-Version Launcher
 if(DDP2_GENERATED_DIR AND EXISTS "${DDP2_GENERATED_DIR}/recomp_sources.cmake")
     include("${DDP2_GENERATED_DIR}/recomp_sources.cmake")
     add_library(ddp2_recompiled_game STATIC
@@ -245,4 +253,14 @@ if(DDP2_BUILD_TESTS)
         ddp2_warnings
     )
     add_test(NAME milestone5_qol_tests COMMAND ddp2_qol_tests)
+
+    add_executable(ddp2_tactical_tests
+        tests/test_milestone6.cpp
+    )
+    target_link_libraries(ddp2_tactical_tests PRIVATE
+        ddp2_recomp_lib
+        ddp2_hw
+        ddp2_warnings
+    )
+    add_test(NAME milestone6_tactical_tests COMMAND ddp2_tactical_tests)
 endif()

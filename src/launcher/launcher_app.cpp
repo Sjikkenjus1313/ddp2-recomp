@@ -1,12 +1,14 @@
 #include "ddp2/launcher_app.h"
+#include "ddp2/about_ui.h"
 #include "ddp2/igs023_gfx.h"
 #include "ddp2/shell_app.h"
+#include "ddp2/ui_theme.h"
 
 #include <SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
-#include <cstring>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -15,89 +17,117 @@ namespace ddp2 {
 
 namespace {
 
-constexpr int kCanvasW = 640;
-constexpr int kCanvasH = 460;
+constexpr int kCanvasW = 860;
+constexpr int kCanvasH = 540;
 
-// Clean arcade-cabinet color palette (ARGB8888)
-constexpr uint32_t kColBg         = 0xFF0B0F18u;
-constexpr uint32_t kColPanel      = 0xFF131A28u;
-constexpr uint32_t kColPanelAlt   = 0xFF182234u;
-constexpr uint32_t kColBorder     = 0xFF2B3B58u;
-constexpr uint32_t kColBorderHi   = 0xFFFFB300u;
-constexpr uint32_t kColAccent     = 0xFFFFB300u; // Bee-gold highlight
-constexpr uint32_t kColTitle      = 0xFFFFD54Fu;
-constexpr uint32_t kColText       = 0xFFE6EDF7u;
-constexpr uint32_t kColTextDim    = 0xFF7D8DA8u;
-constexpr uint32_t kColReadyNat   = 0xFF3DDB6Eu;
-constexpr uint32_t kColReadyShell = 0xFF4FC3F7u;
-constexpr uint32_t kColMissing    = 0xFF667085u;
-constexpr uint32_t kColError      = 0xFFFF5A5Fu;
-constexpr uint32_t kColRowSel     = 0xFF23334Eu;
-constexpr uint32_t kColBtnLaunch  = 0xFF1F6F43u;
-constexpr uint32_t kColBtnLaunchHi= 0xFF2BA85Eu;
+constexpr int kTabPlay     = 0;
+constexpr int kTabSettings = 1;
+constexpr int kTabAbout    = 2;
+constexpr int kTabCount    = 3;
 
-void draw_rect_outline(uint32_t* buf, int w, int h, int x, int y, int rw, int rh, uint32_t col) {
-    fill_rect_argb(buf, w, h, x, y, rw, 1, col);
-    fill_rect_argb(buf, w, h, x, y + rh - 1, rw, 1, col);
-    fill_rect_argb(buf, w, h, x, y, 1, rh, col);
-    fill_rect_argb(buf, w, h, x + rw - 1, y, 1, rh, col);
-}
-
-const char* version_date(GameVersion v) {
-    switch (v) {
-        case GameVersion::V102: return "09/10/01";
-        case GameVersion::V101: return "07/10/01";
-        case GameVersion::V100: return "05/21/01";
-    }
-    return "";
-}
+const char* const kTabLabels[kTabCount] = {
+    "PLAY  (18 SETS)",
+    "SETTINGS",
+    "ABOUT THIS GAME"
+};
 
 struct LauncherPad {
-    SDL_GameController* controller = nullptr;
-    SDL_Joystick* joystick = nullptr;
-    SDL_JoystickID id = -1;
-    std::string name;
+    SDL_GameController* gc = nullptr;
+    SDL_Joystick*       joy = nullptr;
+    SDL_JoystickID      id = -1;
 
-    void close() {
-        if (controller) {
-            SDL_GameControllerClose(controller);
-            controller = nullptr;
-        } else if (joystick) {
-            SDL_JoystickClose(joystick);
-        }
-        joystick = nullptr;
-        id = -1;
-        name.clear();
-    }
-
-    void try_open(int idx) {
-        if (controller || joystick) return;
-        if (SDL_IsGameController(idx)) {
-            controller = SDL_GameControllerOpen(idx);
-            if (controller) {
-                joystick = SDL_GameControllerGetJoystick(controller);
-                id = SDL_JoystickInstanceID(joystick);
-                const char* n = SDL_GameControllerName(controller);
-                name = n ? n : "GameController";
-            }
-        } else {
-            joystick = SDL_JoystickOpen(idx);
-            if (joystick) {
-                id = SDL_JoystickInstanceID(joystick);
-                const char* n = SDL_JoystickName(joystick);
-                name = n ? n : "USB Joystick";
-            }
-        }
-    }
-
-    void scan_all() {
+    void open_first() {
+        close();
         const int n = SDL_NumJoysticks();
         for (int i = 0; i < n; ++i) {
-            try_open(i);
-            if (controller || joystick) break;
+            if (SDL_IsGameController(i)) {
+                gc = SDL_GameControllerOpen(i);
+                if (gc) {
+                    id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gc));
+                    return;
+                }
+            } else {
+                joy = SDL_JoystickOpen(i);
+                if (joy) {
+                    id = SDL_JoystickInstanceID(joy);
+                    return;
+                }
+            }
+        }
+    }
+
+    void close() {
+        if (gc)  { SDL_GameControllerClose(gc); gc = nullptr; }
+        if (joy) { SDL_JoystickClose(joy);      joy = nullptr; }
+        id = -1;
+    }
+
+    void sample_dirs(bool& up, bool& down, bool& left, bool& right) const {
+        up = down = left = right = false;
+        constexpr int kDead = 16000;
+        if (gc) {
+            if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_UP))    up = true;
+            if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_DOWN))  down = true;
+            if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_LEFT))  left = true;
+            if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) right = true;
+            const int16_t lx = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX);
+            const int16_t ly = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY);
+            if (ly < -kDead) up = true;
+            if (ly >  kDead) down = true;
+            if (lx < -kDead) left = true;
+            if (lx >  kDead) right = true;
+        } else if (joy) {
+            if (SDL_JoystickNumHats(joy) > 0) {
+                const uint8_t hat = SDL_JoystickGetHat(joy, 0);
+                if (hat & SDL_HAT_UP)    up = true;
+                if (hat & SDL_HAT_DOWN)  down = true;
+                if (hat & SDL_HAT_LEFT)  left = true;
+                if (hat & SDL_HAT_RIGHT) right = true;
+            }
+            if (SDL_JoystickNumAxes(joy) >= 2) {
+                const int16_t ax = SDL_JoystickGetAxis(joy, 0);
+                const int16_t ay = SDL_JoystickGetAxis(joy, 1);
+                if (ay < -kDead) up = true;
+                if (ay >  kDead) down = true;
+                if (ax < -kDead) left = true;
+                if (ax >  kDead) right = true;
+            }
         }
     }
 };
+
+struct DirRepeater {
+    bool prev[4]{ false, false, false, false };
+    uint32_t next_ms[4]{ 0, 0, 0, 0 };
+
+    void update(bool u, bool d, bool l, bool r, uint32_t now,
+                bool& trig_u, bool& trig_d, bool& trig_l, bool& trig_r) {
+        const bool cur[4] = { u, d, l, r };
+        bool out[4] = { false, false, false, false };
+        for (int i = 0; i < 4; ++i) {
+            if (cur[i]) {
+                if (!prev[i]) {
+                    out[i] = true;
+                    next_ms[i] = now + 260u;
+                } else if (static_cast<int32_t>(now - next_ms[i]) >= 0) {
+                    out[i] = true;
+                    next_ms[i] = now + 95u;
+                }
+            }
+            prev[i] = cur[i];
+        }
+        trig_u = out[0]; trig_d = out[1]; trig_l = out[2]; trig_r = out[3];
+    }
+};
+
+const char* version_highlight_short(GameVersion v) {
+    switch (v) {
+        case GameVersion::V102: return "09/10/01  4-Button Option Formation Cycle (Recommended)";
+        case GameVersion::V101: return "07/10/01  Summer 2001 Revision (Classic 3-Button)";
+        case GameVersion::V100: return "05/21/01  Original Arcade Release (Classic 3-Button)";
+    }
+    return "";
+}
 
 } // namespace
 
@@ -109,29 +139,49 @@ LauncherApp::LauncherApp(std::filesystem::path rom_dir,
       config_path_(rom_dir_ / "ddp2_config.ini"),
       compiled_modules_(compiled_modules),
       module_count_(module_count),
-      config_(initial_config) {}
+      config_(std::move(initial_config)) {}
 
 LauncherSelection LauncherApp::run_once() {
     LauncherSelection result{};
     result.config = config_;
 
-    SDL_SetMainReady();
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) != 0) {
-        std::fprintf(stderr, "Launcher SDL_Init failed: %s\n", SDL_GetError());
+    auto rescan = [&]() -> LauncherCatalog {
+        const DetectedRomInventory inv = scan_rom_directory(rom_dir_);
+        return build_launcher_catalog(rom_dir_, inv, compiled_modules_, module_count_);
+    };
+
+    LauncherCatalog catalog = rescan();
+
+    // Locate initial selection index (0..17: 3 versions x 6 regions)
+    int selected_set = 0;
+    for (int i = 0; i < static_cast<int>(catalog.sets.size()); ++i) {
+        if (catalog.sets[static_cast<size_t>(i)].spec.version == config_.version &&
+            catalog.sets[static_cast<size_t>(i)].spec.region  == config_.region) {
+            selected_set = i;
+            break;
+        }
+    }
+    // If initial set is missing, jump to first ready set
+    if (!catalog.sets.empty() && catalog.sets[static_cast<size_t>(selected_set)].status == SetAvailability::MissingRom) {
+        for (int i = 0; i < static_cast<int>(catalog.sets.size()); ++i) {
+            if (catalog.sets[static_cast<size_t>(i)].status != SetAvailability::MissingRom) {
+                selected_set = i;
+                break;
+            }
+        }
+    }
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
+        std::cerr << "[Launcher] SDL_Init failed: " << SDL_GetError() << "\n";
         return result;
     }
 
-    LauncherPad pad;
-    pad.scan_all();
-
     SDL_Window* window = SDL_CreateWindow(
-        "DoDonPachi II: Bee Storm - Native PC Launcher",
+        "DoDonPachi II: Bee Storm (ddp2-recomp) — Tactical Launcher",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        960, 690,
-        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
-    );
+        1040, 650,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
     if (!window) {
-        pad.close();
         SDL_Quit();
         return result;
     }
@@ -140,566 +190,405 @@ LauncherSelection LauncherApp::run_once() {
     if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer) {
         SDL_DestroyWindow(window);
-        pad.close();
         SDL_Quit();
         return result;
     }
 
-    SDL_Texture* tex = SDL_CreateTexture(
-        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kCanvasW, kCanvasH
-    );
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                         SDL_TEXTUREACCESS_STREAMING, kCanvasW, kCanvasH);
+    std::vector<uint32_t> canvas(static_cast<size_t>(kCanvasW * kCanvasH), ui::Theme::kBgDeep);
 
-    // Scan ROM inventory & build 18-set matrix
-    LauncherCatalog catalog = build_launcher_catalog(
-        rom_dir_, scan_rom_directory(rom_dir_), compiled_modules_, module_count_);
+    LauncherPad pad;
+    pad.open_first();
+    DirRepeater rep;
 
-    // Version order in catalog: 0=V102, 1=V101, 2=V100
-    // Region order in catalog:  0=World, 1=Japan, 2=HongKong, 3=Korea, 4=Taiwan, 5=China
-    static constexpr GameVersion kVerTab[3] = { GameVersion::V102, GameVersion::V101, GameVersion::V100 };
-    static constexpr GameRegion  kRegRow[6] = {
-        GameRegion::World, GameRegion::Japan, GameRegion::HongKong,
-        GameRegion::Korea, GameRegion::Taiwan, GameRegion::China
-    };
+    int active_tab = kTabPlay;
+    int setting_idx = 0;
+    int about_page = 0;
+    constexpr int kSettingCount = 12;
 
-    int sel_ver_idx = 0;
-    int sel_reg_idx = 0;
-    for (int i = 0; i < 3; ++i) if (kVerTab[i] == config_.version) sel_ver_idx = i;
-    for (int i = 0; i < 6; ++i) if (kRegRow[i] == config_.region)  sel_reg_idx = i;
-
-    // Auto-snap to first available ready set if saved selection is missing
-    auto get_entry = [&](int vi, int ri) -> const SetEntryStatus& {
-        return catalog.sets[static_cast<size_t>(vi * 6 + ri)];
-    };
-    if (get_entry(sel_ver_idx, sel_reg_idx).status == SetAvailability::MissingRom) {
-        for (int vi = 0; vi < 3; ++vi) {
-            bool found = false;
-            for (int ri = 0; ri < 6; ++ri) {
-                if (get_entry(vi, ri).status != SetAvailability::MissingRom) {
-                    sel_ver_idx = vi;
-                    sel_reg_idx = ri;
-                    found = true;
-                    break;
-                }
-            }
-            if (found) break;
-        }
-    }
-
-    // Pane 0 = Regions (0..5), Pane 1 = Options (0..10)
-    int active_pane = 0;
-    int sel_opt_idx = 0;
-    constexpr int kNumOpts = 12;
     std::string status_banner;
-    uint32_t status_color = kColTextDim;
+    uint32_t status_expire_ms = 0;
 
-    auto sync_config_from_selection = [&]() {
-        config_.version = kVerTab[sel_ver_idx];
-        config_.region  = kRegRow[sel_reg_idx];
-    };
-
-    auto adjust_option = [&](int idx, int delta) {
-        switch (idx) {
-            case 0: config_.tate_mode = !config_.tate_mode; break;
-            case 1: {
-                // 0..3 -> Window 1x..4x, 4 -> Fullscreen
-                int mode = config_.fullscreen ? 4 : (std::clamp(config_.scale, 1, 4) - 1);
-                mode = (mode + delta + 5) % 5;
-                if (mode == 4) {
-                    config_.fullscreen = true;
-                } else {
-                    config_.fullscreen = false;
-                    config_.scale = mode + 1;
-                }
-                break;
-            }
-            case 2:
-                config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta, 75, 150);
-                break;
-            case 3:
-                config_.arcade_aspect = !config_.arcade_aspect;
-                break;
-            case 4: config_.side_gadgets = !config_.side_gadgets; break;
-            case 5: {
-                const int m = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
-                config_.scanlines = static_cast<ScanlineMode>(m);
-                break;
-            }
-            case 6: {
-                const int r = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
-                config_.autofire_rate = static_cast<AutofireRate>(r);
-                break;
-            }
-            case 7: config_.hitbox_overlay = !config_.hitbox_overlay; break;
-            case 8: {
-                // Step volume 0 (Muted) -> 10% .. 100%
-                int v = config_.enable_audio ? config_.volume_percent : 0;
-                v += delta * 10;
-                if (v < 0) v = 100;
-                if (v > 100) v = 0;
-                config_.enable_audio = (v > 0);
-                config_.volume_percent = (v > 0) ? v : 100;
-                break;
-            }
-            case 9:
-                config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2;
-                break;
-            case 10: config_.freeplay = !config_.freeplay; break;
-            case 11: config_.prefer_native = !config_.prefer_native; break;
-            default: break;
-        }
+    auto set_status = [&](const std::string& msg) {
+        status_banner = msg;
+        status_expire_ms = SDL_GetTicks() + 3000u;
     };
 
     auto try_launch = [&]() -> bool {
-        sync_config_from_selection();
-        const auto& e = get_entry(sel_ver_idx, sel_reg_idx);
-        if (e.status == SetAvailability::MissingRom) {
-            status_banner = "Cannot launch " + std::string(e.spec.mame_set_name) + ": " + e.detail;
-            status_color = kColError;
+        if (selected_set < 0 || selected_set >= static_cast<int>(catalog.sets.size())) return false;
+        const auto& entry = catalog.sets[static_cast<size_t>(selected_set)];
+        if (entry.status == SetAvailability::MissingRom) {
+            set_status("CANNOT LAUNCH: " + entry.detail);
             return false;
         }
+        config_.version = entry.spec.version;
+        config_.region  = entry.spec.region;
         save_launcher_config(config_path_, config_);
         result.launch_requested = true;
         result.config = config_;
-        result.selected_module = config_.prefer_native ? e.native_module : nullptr;
+        result.selected_module = (config_.prefer_native && entry.native_module) ? entry.native_module : nullptr;
         return true;
     };
 
-    std::vector<uint32_t> canvas(static_cast<size_t>(kCanvasW) * kCanvasH, kColBg);
+    auto adjust_setting = [&](int delta) {
+        switch (setting_idx) {
+            case 0: config_.fullscreen = !config_.fullscreen; break;
+            case 1: config_.tate_mode = !config_.tate_mode; break;
+            case 2: config_.arcade_aspect = !config_.arcade_aspect; break;
+            case 3: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
+            case 4: {
+                int gf = (static_cast<int>(config_.gfx_filter) + delta + 4) % 4;
+                config_.gfx_filter = static_cast<GraphicsFilter>(gf);
+                break;
+            }
+            case 5: {
+                int sm = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
+                config_.scanlines = static_cast<ScanlineMode>(sm);
+                break;
+            }
+            case 6: config_.side_gadgets = !config_.side_gadgets; break;
+            case 7: {
+                int af = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
+                config_.autofire_rate = static_cast<AutofireRate>(af);
+                break;
+            }
+            case 8: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
+            case 9: config_.freeplay = !config_.freeplay; break;
+            case 10: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
+            case 11: config_.prefer_native = !config_.prefer_native; break;
+            default: break;
+        }
+        save_launcher_config(config_path_, config_);
+    };
+
     bool running = true;
-    int prev_axis_x = 0, prev_axis_y = 0;
-    uint32_t last_stick_ms = 0;
+    SDL_Rect dst_rect{ 0, 0, 1040, 650 };
 
     while (running) {
-        // Compute current aspect-preserving viewport for mouse hit-testing
-        int win_w = 0, win_h = 0;
-        SDL_GetRendererOutputSize(renderer, &win_w, &win_h);
-        const double src_aspect = static_cast<double>(kCanvasW) / static_cast<double>(kCanvasH);
-        const double dst_aspect = static_cast<double>(win_w) / static_cast<double>(std::max(1, win_h));
-        SDL_Rect dst_rect{};
-        if (dst_aspect > src_aspect) {
-            dst_rect.h = win_h;
-            dst_rect.w = static_cast<int>(win_h * src_aspect + 0.5);
-            dst_rect.x = (win_w - dst_rect.w) / 2;
-            dst_rect.y = 0;
-        } else {
-            dst_rect.w = win_w;
-            dst_rect.h = static_cast<int>(win_w / src_aspect + 0.5);
-            dst_rect.x = 0;
-            dst_rect.y = (win_h - dst_rect.h) / 2;
-        }
+        const uint32_t now = SDL_GetTicks();
+        bool nav_u = false, nav_d = false, nav_l = false, nav_r = false;
+        bool confirm = false, cancel = false;
+        int tab_delta = 0;
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
                 running = false;
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED || ev.type == SDL_JOYDEVICEADDED) {
-                pad.try_open(ev.jdevice.which);
+                if (!pad.gc && !pad.joy) pad.open_first();
             } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED || ev.type == SDL_JOYDEVICEREMOVED) {
-                if (ev.jdevice.which == pad.id) {
-                    pad.close();
-                    pad.scan_all();
-                }
+                if (ev.cdevice.which == pad.id) pad.open_first();
             } else if (ev.type == SDL_KEYDOWN) {
                 switch (ev.key.keysym.sym) {
-                    case SDLK_ESCAPE:
-                        running = false;
-                        break;
-                    case SDLK_q:
-                    case SDLK_PAGEUP:
-                        sel_ver_idx = (sel_ver_idx + 2) % 3;
-                        status_banner.clear();
-                        break;
-                    case SDLK_e:
-                    case SDLK_PAGEDOWN:
-                        sel_ver_idx = (sel_ver_idx + 1) % 3;
-                        status_banner.clear();
-                        break;
-                    case SDLK_TAB:
-                        active_pane = 1 - active_pane;
-                        break;
-                    case SDLK_UP:
-                    case SDLK_w:
-                        if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 5) % 6;
-                        else                  sel_opt_idx = (sel_opt_idx + kNumOpts - 1) % kNumOpts;
-                        status_banner.clear();
-                        break;
-                    case SDLK_DOWN:
-                    case SDLK_s:
-                        if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 1) % 6;
-                        else                  sel_opt_idx = (sel_opt_idx + 1) % kNumOpts;
-                        status_banner.clear();
-                        break;
-                    case SDLK_LEFT:
-                    case SDLK_a:
-                        if (active_pane == 1) adjust_option(sel_opt_idx, -1);
-                        else                  active_pane = 1;
-                        break;
-                    case SDLK_RIGHT:
-                    case SDLK_d:
-                        if (active_pane == 1) adjust_option(sel_opt_idx, +1);
-                        else                  active_pane = 1;
-                        break;
-                    case SDLK_RETURN:
-                    case SDLK_KP_ENTER:
-                    case SDLK_SPACE:
-                        if (active_pane == 1 && ev.key.keysym.sym == SDLK_SPACE) {
-                            adjust_option(sel_opt_idx, +1);
-                        } else if (try_launch()) {
-                            running = false;
-                        }
-                        break;
+                    case SDLK_ESCAPE: cancel = true; break;
+                    case SDLK_UP:    case SDLK_w: nav_u = true; break;
+                    case SDLK_DOWN:  case SDLK_s: nav_d = true; break;
+                    case SDLK_LEFT:  case SDLK_a: nav_l = true; break;
+                    case SDLK_RIGHT: case SDLK_d: nav_r = true; break;
+                    case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: case SDLK_z: confirm = true; break;
+                    case SDLK_q: tab_delta = -1; break;
+                    case SDLK_e: case SDLK_TAB: tab_delta = +1; break;
                     case SDLK_F5:
-                        catalog = build_launcher_catalog(
-                            rom_dir_, scan_rom_directory(rom_dir_), compiled_modules_, module_count_);
-                        status_banner = "Rescanned ROM directory (" + std::to_string(catalog.ready_native_count) +
-                                        " native, " + std::to_string(catalog.ready_shell_count) + " shell ready)";
-                        status_color = kColReadyShell;
+                        catalog = rescan();
+                        set_status("ROM DIRECTORY RESCANNED");
                         break;
-                    default:
-                        break;
+                    default: break;
                 }
             } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
                 switch (ev.cbutton.button) {
-                    case SDL_CONTROLLER_BUTTON_DPAD_UP:
-                        if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 5) % 6;
-                        else                  sel_opt_idx = (sel_opt_idx + kNumOpts - 1) % kNumOpts;
-                        status_banner.clear();
-                        break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-                        if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 1) % 6;
-                        else                  sel_opt_idx = (sel_opt_idx + 1) % kNumOpts;
-                        status_banner.clear();
-                        break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-                        if (active_pane == 1) adjust_option(sel_opt_idx, -1);
-                        else                  active_pane = 1;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-                        if (active_pane == 1) adjust_option(sel_opt_idx, +1);
-                        else                  active_pane = 1;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-                        sel_ver_idx = (sel_ver_idx + 2) % 3;
-                        status_banner.clear();
-                        break;
-                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-                        sel_ver_idx = (sel_ver_idx + 1) % 3;
-                        status_banner.clear();
-                        break;
-                    case SDL_CONTROLLER_BUTTON_X:
-                    case SDL_CONTROLLER_BUTTON_Y:
-                        active_pane = 1 - active_pane;
-                        break;
                     case SDL_CONTROLLER_BUTTON_A:
-                        if (active_pane == 1) adjust_option(sel_opt_idx, +1);
-                        else if (try_launch()) running = false;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_START:
-                        if (try_launch()) running = false;
-                        break;
-                    case SDL_CONTROLLER_BUTTON_B:
-                    case SDL_CONTROLLER_BUTTON_BACK:
-                        if (active_pane == 1) active_pane = 0;
-                        else running = false;
-                        break;
-                    default:
-                        break;
+                    case SDL_CONTROLLER_BUTTON_START: confirm = true; break;
+                    case SDL_CONTROLLER_BUTTON_B:     cancel = true; break;
+                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  tab_delta = -1; break;
+                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: tab_delta = +1; break;
+                    default: break;
                 }
+            } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.gc) {
+                if (ev.jbutton.button == 0 || ev.jbutton.button == 7) confirm = true;
+                else if (ev.jbutton.button == 1) cancel = true;
+                else if (ev.jbutton.button == 4) tab_delta = -1;
+                else if (ev.jbutton.button == 5) tab_delta = +1;
             } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 if (dst_rect.w > 0 && dst_rect.h > 0) {
                     const int cx = (ev.button.x - dst_rect.x) * kCanvasW / dst_rect.w;
                     const int cy = (ev.button.y - dst_rect.y) * kCanvasH / dst_rect.h;
-                    // Version tabs (y: 62..94)
-                    if (cy >= 62 && cy < 94) {
-                        for (int i = 0; i < 3; ++i) {
-                            const int tx = 16 + i * 204;
-                            if (cx >= tx && cx < tx + 196) {
-                                sel_ver_idx = i;
-                                active_pane = 0;
-                                status_banner.clear();
+                    // Top tab bar click (y: 66..98)
+                    if (cy >= 66 && cy <= 98 && cx >= 52 && cx <= kCanvasW - 52) {
+                        const int tw = (kCanvasW - 104) / kTabCount;
+                        active_tab = std::clamp((cx - 52) / tw, 0, kTabCount - 1);
+                    } else if (active_tab == kTabPlay) {
+                        // 3x6 grid click (x: 24..836, y: 120..366)
+                        if (cx >= 24 && cx < 836 && cy >= 120 && cy < 366) {
+                            const int row = (cy - 120) / 82;
+                            const int col = (cx - 24) / 135;
+                            if (row >= 0 && row < 3 && col >= 0 && col < 6) {
+                                const int idx = row * 6 + col;
+                                if (idx == selected_set && ev.button.clicks >= 2) {
+                                    confirm = true;
+                                } else {
+                                    selected_set = idx;
+                                }
+                            }
+                        } else if (cx >= 610 && cx <= 836 && cy >= 390 && cy <= 466) {
+                            confirm = true; // Click PLAY button
+                        }
+                    } else if (active_tab == kTabSettings) {
+                        if (cy >= 124 && cy < 480) {
+                            const int idx = (cy - 124) / 29;
+                            if (idx >= 0 && idx < kSettingCount) {
+                                setting_idx = idx;
+                                adjust_setting((cx > kCanvasW / 2) ? +1 : -1);
                             }
                         }
+                    } else if (active_tab == kTabAbout) {
+                        if (cy >= 114 && cy <= 148) {
+                            if (cx < kCanvasW / 2) nav_l = true;
+                            else nav_r = true;
+                        }
                     }
-                    // Region rows (x: 16..340, y: 122..326)
-                    if (cx >= 16 && cx < 340 && cy >= 122 && cy < 122 + 6 * 34) {
-                        sel_reg_idx = (cy - 122) / 34;
-                        active_pane = 0;
-                        status_banner.clear();
-                        if (ev.button.clicks >= 2 && try_launch()) running = false;
-                    }
-                    // Option rows (x: 356..624, y: 120..324)
-                    if (cx >= 356 && cx < 624 && cy >= 120 && cy < 120 + kNumOpts * 17) {
-                        sel_opt_idx = (cy - 120) / 17;
-                        active_pane = 1;
-                        adjust_option(sel_opt_idx, +1);
-                    }
-                    // Launch button (x: 356..624, y: 392..428)
-                    if (cx >= 356 && cx < 624 && cy >= 392 && cy < 428) {
-                        if (try_launch()) running = false;
-                    }
-                }
-            } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
-                switch (ev.jbutton.button) {
-                    case 0:
-                        if (active_pane == 1) adjust_option(sel_opt_idx, +1);
-                        else if (try_launch()) running = false;
-                        break;
-                    case 1:
-                        if (active_pane == 1) active_pane = 0;
-                        else running = false;
-                        break;
-                    case 2:
-                    case 3:
-                        active_pane = 1 - active_pane;
-                        break;
-                    case 4:
-                        sel_ver_idx = (sel_ver_idx + 2) % 3;
-                        status_banner.clear();
-                        break;
-                    case 5:
-                        sel_ver_idx = (sel_ver_idx + 1) % 3;
-                        status_banner.clear();
-                        break;
-                    case 7:
-                    case 9:
-                        if (try_launch()) running = false;
-                        break;
-                    default: break;
                 }
             }
         }
 
-        // Left analog stick & raw USB joystick navigation with smooth repeat debounce
-        {
-            int ax = 0, ay = 0;
-            if (pad.controller) {
-                const int16_t lx = SDL_GameControllerGetAxis(pad.controller, SDL_CONTROLLER_AXIS_LEFTX);
-                const int16_t ly = SDL_GameControllerGetAxis(pad.controller, SDL_CONTROLLER_AXIS_LEFTY);
-                if (lx < -14000) ax = -1;
-                else if (lx > 14000) ax = 1;
-                if (ly < -14000) ay = -1;
-                else if (ly > 14000) ay = 1;
-            } else if (pad.joystick) {
-                if (SDL_JoystickNumHats(pad.joystick) > 0) {
-                    const uint8_t hat = SDL_JoystickGetHat(pad.joystick, 0);
-                    if (hat & SDL_HAT_LEFT)  ax = -1;
-                    if (hat & SDL_HAT_RIGHT) ax = 1;
-                    if (hat & SDL_HAT_UP)    ay = -1;
-                    if (hat & SDL_HAT_DOWN)  ay = 1;
-                }
-                if (SDL_JoystickNumAxes(pad.joystick) >= 2) {
-                    const int16_t lx = SDL_JoystickGetAxis(pad.joystick, 0);
-                    const int16_t ly = SDL_JoystickGetAxis(pad.joystick, 1);
-                    if (lx < -14000) ax = -1;
-                    else if (lx > 14000) ax = 1;
-                    if (ly < -14000) ay = -1;
-                    else if (ly > 14000) ay = 1;
-                }
+        // Poll gamepad/joystick directions with smooth auto-repeat
+        bool pu = false, pd = false, pl = false, pr = false;
+        pad.sample_dirs(pu, pd, pl, pr);
+        bool ru = false, rd = false, rl = false, rr = false;
+        rep.update(pu, pd, pl, pr, now, ru, rd, rl, rr);
+        nav_u = nav_u || ru; nav_d = nav_d || rd; nav_l = nav_l || rl; nav_r = nav_r || rr;
+
+        if (tab_delta != 0) {
+            active_tab = (active_tab + tab_delta + kTabCount) % kTabCount;
+        }
+
+        if (cancel) {
+            if (active_tab != kTabPlay) {
+                active_tab = kTabPlay;
+            } else {
+                save_launcher_config(config_path_, config_);
+                running = false;
             }
-            const uint32_t now_ms = SDL_GetTicks();
-            const uint32_t repeat_ms = (active_pane == 1 && sel_opt_idx == 2) ? 75u : 180u;
-            if ((ax != 0 || ay != 0) && (ax != prev_axis_x || ay != prev_axis_y || now_ms - last_stick_ms > repeat_ms)) {
-                if (ay < 0) {
-                    if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 5) % 6;
-                    else                  sel_opt_idx = (sel_opt_idx + kNumOpts - 1) % kNumOpts;
-                } else if (ay > 0) {
-                    if (active_pane == 0) sel_reg_idx = (sel_reg_idx + 1) % 6;
-                    else                  sel_opt_idx = (sel_opt_idx + 1) % kNumOpts;
-                } else if (ax != 0) {
-                    if (active_pane == 1) adjust_option(sel_opt_idx, ax);
-                    else                  active_pane = 1;
-                }
-                last_stick_ms = now_ms;
+        }
+
+        if (active_tab == kTabPlay) {
+            int row = selected_set / 6;
+            int col = selected_set % 6;
+            if (nav_u) row = (row + 2) % 3;
+            if (nav_d) row = (row + 1) % 3;
+            if (nav_l) col = (col + 5) % 6;
+            if (nav_r) col = (col + 1) % 6;
+            selected_set = row * 6 + col;
+            if (confirm) {
+                if (try_launch()) running = false;
             }
-            prev_axis_x = ax;
-            prev_axis_y = ay;
+        } else if (active_tab == kTabSettings) {
+            if (nav_u) setting_idx = (setting_idx + kSettingCount - 1) % kSettingCount;
+            if (nav_d) setting_idx = (setting_idx + 1) % kSettingCount;
+            if (nav_l) adjust_setting(-1);
+            if (nav_r || confirm) adjust_setting(+1);
+        } else if (active_tab == kTabAbout) {
+            if (nav_l) about_page = (about_page + ui::kAboutPageCount - 1) % ui::kAboutPageCount;
+            if (nav_r || confirm) about_page = (about_page + 1) % ui::kAboutPageCount;
         }
 
         // ====================================================================
-        // Render Launcher Canvas (640x460)
+        // Render Bee Storm Tactical Launcher UI
         // ====================================================================
-        std::fill(canvas.begin(), canvas.end(), kColBg);
+        ui::fill_honeycomb_bg(canvas.data(), kCanvasW, kCanvasH);
 
-        // Top Header Bar
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, 0, kCanvasW, 52, kColPanel);
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, 51, kCanvasW, 2, kColAccent);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 10,
-                       "DODONPACHI II: BEE STORM", kColTitle, 0, 2);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 30,
-                       "NATIVE PC RECOMPILATION  |  MULTI-VERSION & 6-REGION LAUNCHER", kColTextDim, 0, 1);
+        // Header banner
+        ui::fill_vgrad(canvas.data(), kCanvasW, kCanvasH, 0, 3, kCanvasW, 56, 0xFF1A1610u, 0xFF0E121Cu);
+        ui::draw_wasp_emblem(canvas.data(), kCanvasW, kCanvasH, 34, 31, 20);
+        ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 66, 12,
+                             "DODONPACHI II : BEE STORM", ui::Theme::kAmberBright, 2);
+        ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 66, 36,
+                             "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.1", ui::Theme::kTextMid, 1);
 
-        // Controller & ROM Dir badge (top-right)
-        char top_right[96];
-        if (!pad.name.empty()) {
-            std::snprintf(top_right, sizeof(top_right), "PAD: %.22s", pad.name.c_str());
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 460, 12, top_right, kColReadyNat, 0, 1);
-        } else {
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 480, 12, "INPUT: KEYBOARD", kColTextDim, 0, 1);
-        }
-        std::snprintf(top_right, sizeof(top_right), "SETS: %d NAT / %d EMU",
-                      catalog.ready_native_count, catalog.ready_shell_count);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 460, 28, top_right, kColReadyShell, 0, 1);
+        // Ready counter badge on top right
+        char rbuf[48];
+        std::snprintf(rbuf, sizeof(rbuf), "%d READY (%d NATIVE)",
+                      catalog.ready_native_count + catalog.ready_shell_count,
+                      catalog.ready_native_count);
+        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, kCanvasW - 190, 20, rbuf,
+                       0xFF14281Eu, ui::Theme::kEmerald, 1);
 
-        // Version Tabs (v102, v101, v100)
-        for (int vi = 0; vi < 3; ++vi) {
-            const int tx = 16 + vi * 204;
-            const bool active = (vi == sel_ver_idx);
-            int ver_nat = 0, ver_emu = 0;
-            for (int ri = 0; ri < 6; ++ri) {
-                const auto st = get_entry(vi, ri).status;
-                if (st == SetAvailability::ReadyNative) ver_nat++;
-                else if (st == SetAvailability::ReadyShell) ver_emu++;
+        // Top 3-Tab Navigation Bar
+        ui::draw_tab_bar(canvas.data(), kCanvasW, kCanvasH, 16, 66, kCanvasW - 32, 32,
+                         kTabLabels, kTabCount, active_tab);
+
+        if (active_tab == kTabPlay) {
+            // 3x6 Version x Region Grid (Spacious, ultra-clear!)
+            static constexpr const char* kVerTitles[3] = {
+                "VER. 102  (RECOMMENDED — 4-BTN OPTION CYCLE)",
+                "VER. 101  (SUMMER 2001 REVISION)",
+                "VER. 100  (ORIGINAL MAY 2001 RELEASE)"
+            };
+            const int grid_x = 24;
+            const int cell_w = 132;
+            const int cell_gap = 4;
+
+            for (int r = 0; r < 3; ++r) {
+                const int ry = 110 + r * 84;
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, grid_x, ry,
+                                     kVerTitles[r], (r == 0) ? ui::Theme::kAmberBright : ui::Theme::kTextMid, 1);
+
+                for (int c = 0; c < 6; ++c) {
+                    const int idx = r * 6 + c;
+                    const auto& e = catalog.sets[static_cast<size_t>(idx)];
+                    const int cx = grid_x + c * (cell_w + cell_gap);
+                    const int cy = ry + 14;
+                    const int ch = 60;
+                    const bool is_sel = (idx == selected_set);
+
+                    uint32_t bg = ui::Theme::kBgCard;
+                    uint32_t border = ui::Theme::kBorderDim;
+                    uint32_t accent = 0;
+                    if (is_sel) {
+                        bg = ui::Theme::kBgSelected;
+                        border = ui::Theme::kAmberBright;
+                        accent = ui::Theme::kAmberBright;
+                    } else if (e.status == SetAvailability::ReadyNative) {
+                        accent = ui::Theme::kEmerald;
+                    } else if (e.status == SetAvailability::ReadyShell) {
+                        accent = ui::Theme::kCyan;
+                    }
+
+                    ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, cx, cy, cell_w, ch, bg, border, accent);
+
+                    const std::string reg_name = region_to_string(e.spec.region);
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 10,
+                                         reg_name, is_sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 23,
+                                         e.spec.mame_set_name, ui::Theme::kTextDim, 1);
+
+                    if (e.status == SetAvailability::ReadyNative) {
+                        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
+                                       "NATIVE C++", 0xFF102A1Du, ui::Theme::kEmerald, 1);
+                    } else if (e.status == SetAvailability::ReadyShell) {
+                        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
+                                       "READY", 0xFF102230u, ui::Theme::kCyan, 1);
+                    } else {
+                        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
+                                       "MISSING", 0xFF281216u, ui::Theme::kCrimson, 1);
+                    }
+                }
             }
 
-            fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, tx, 62, 196, 32, active ? kColRowSel : kColPanel);
-            draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, tx, 62, 196, 32, active ? kColBorderHi : kColBorder);
+            // Bottom Selected Set Briefing Card + Big PLAY Button
+            const auto& sel = catalog.sets[static_cast<size_t>(selected_set)];
+            const int bot_y = 374;
+            const int bot_h = 114;
+            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, bot_y, 576, bot_h,
+                                   ui::Theme::kBgPanel, ui::Theme::kBorderAmber, ui::Theme::kAmber);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 12,
+                                 std::string(sel.spec.title), ui::Theme::kAmberBright, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 28,
+                                 version_highlight_short(sel.spec.version), ui::Theme::kTextHi, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 46,
+                                 "ENGINE: " + sel.detail,
+                                 sel.status == SetAvailability::MissingRom ? ui::Theme::kCrimson : ui::Theme::kEmerald, 1);
 
-            char tlabel[48];
-            std::snprintf(tlabel, sizeof(tlabel), "VER. %u (%s)", game_version_number(kVerTab[vi]), version_date(kVerTab[vi]));
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, tx + 10, 68, tlabel, active ? kColTitle : kColText, 0, 1);
+            char disp_buf[128];
+            std::snprintf(disp_buf, sizeof(disp_buf), "DISPLAY: %s | %s | Zoom %d%% | Filter: %s | Gadgets: %s",
+                          config_.fullscreen ? "Fullscreen" : "Windowed",
+                          config_.tate_mode ? "TATE" : "Land",
+                          config_.display_zoom_percent,
+                          graphics_filter_short(config_.gfx_filter),
+                          config_.side_gadgets ? "ON" : "OFF");
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 68, disp_buf, ui::Theme::kTextMid, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 88,
+                                 "ROM DIR: " + rom_dir_.string(), ui::Theme::kTextDim, 1);
 
-            const char* badge = (ver_nat > 0) ? "[NATIVE C++]" : ((ver_emu > 0) ? "[SHELL EMU]" : "[NO ROM]");
-            const uint32_t bcol = (ver_nat > 0) ? kColReadyNat : ((ver_emu > 0) ? kColReadyShell : kColMissing);
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, tx + 10, 81, badge, bcol, 0, 1);
+            // Prominent LAUNCH button card
+            const bool can_play = (sel.status != SetAvailability::MissingRom);
+            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 612, bot_y, 224, bot_h,
+                                   can_play ? 0xFF2E220Eu : 0xFF1E1418u,
+                                   can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson,
+                                   can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 668, bot_y + 30,
+                                 can_play ? "LAUNCH" : "MISSING", can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson, 2);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 640, bot_y + 66,
+                                 can_play ? "[ENTER / A / START]" : "Add legal ROMs to roms/",
+                                 ui::Theme::kTextHi, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 652, bot_y + 84,
+                                 "[F5] Rescan ROM Folder", ui::Theme::kTextMid, 1);
+        } else if (active_tab == kTabSettings) {
+            // Spacious, decluttered Settings Tab
+            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376,
+                                   ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kAmber);
 
-            char rcnt[24];
-            std::snprintf(rcnt, sizeof(rcnt), "%d/6 REG", ver_nat + ver_emu);
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, tx + 132, 81, rcnt, kColTextDim, 0, 1);
-        }
+            struct SettingRow { const char* label; std::string value; float slider; };
+            std::vector<SettingRow> rows = {
+                { "Fullscreen Desktop Mode",  config_.fullscreen ? "ON" : "OFF", -1.0f },
+                { "Screen Orientation",       config_.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
+                { "Aspect Ratio",             config_.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel", -1.0f },
+                { "Screen Size Zoom (X360)",  std::to_string(config_.display_zoom_percent) + "%",
+                                              static_cast<float>(config_.display_zoom_percent - 75) / 75.0f },
+                { "HD Graphics Filter",       graphics_filter_name(config_.gfx_filter), -1.0f },
+                { "CRT Scanlines",            scanline_mode_name(config_.scanlines), -1.0f },
+                { "M2 Side-Panel Gadgets",    config_.side_gadgets ? "ON (Widescreen)" : "OFF", -1.0f },
+                { "Rapid-Fire Autofire Rate", autofire_rate_name(config_.autofire_rate), -1.0f },
+                { "Master Audio Volume",      std::to_string(config_.volume_percent) + "%",
+                                              static_cast<float>(config_.volume_percent) / 100.0f },
+                { "Hardware Free Play DIP",   config_.freeplay ? "ON (Free Play)" : "OFF (Coin)", -1.0f },
+                { "PGM System BIOS",          config_.bios == PgmBiosVersion::V2 ? "BIOS V2 (Default)" : "BIOS V1", -1.0f },
+                { "CPU Execution Engine",     config_.prefer_native ? "Native C++20 (When Linked)" : "Reference Shell", -1.0f },
+            };
 
-        // Left Pane: 6-Region List
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 106,
-                       "SELECT REGION (6 ARCADE REGIONS)", active_pane == 0 ? kColAccent : kColTextDim, 0, 1);
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 16, 118, 324, 212, kColPanel);
-        draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 16, 118, 324, 212,
-                          active_pane == 0 ? kColBorderHi : kColBorder);
+            for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+                const int ry = 124 + i * 29;
+                const bool is_sel = (i == setting_idx);
+                if (is_sel) {
+                    fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry, kCanvasW - 72, 25, ui::Theme::kBgSelected);
+                    draw_rect_outline_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry, kCanvasW - 72, 25, ui::Theme::kAmber);
+                }
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 52, ry + 8,
+                                     (is_sel ? "> " : "  ") + std::string(rows[static_cast<size_t>(i)].label),
+                                     is_sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
 
-        for (int ri = 0; ri < 6; ++ri) {
-            const auto& e = get_entry(sel_ver_idx, ri);
-            const int ry = 122 + ri * 34;
-            const bool sel = (ri == sel_reg_idx);
-            if (sel) {
-                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 20, ry, 316, 30, kColRowSel);
-                draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 20, ry, 316, 30,
-                                  active_pane == 0 ? kColAccent : kColBorder);
-            } else if ((ri & 1) == 1) {
-                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 20, ry, 316, 30, kColPanelAlt);
+                const int vx = 450;
+                if (rows[static_cast<size_t>(i)].slider >= 0.0f) {
+                    ui::draw_slider_bar(canvas.data(), kCanvasW, kCanvasH, vx, ry + 6, 200, 12,
+                                        rows[static_cast<size_t>(i)].slider,
+                                        is_sel ? ui::Theme::kAmberBright : ui::Theme::kCyan);
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, vx + 214, ry + 8,
+                                         rows[static_cast<size_t>(i)].value,
+                                         is_sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
+                } else {
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, vx, ry + 8,
+                                         "< " + rows[static_cast<size_t>(i)].value + " >",
+                                         is_sel ? ui::Theme::kAmberBright : ui::Theme::kCyan, 1);
+                }
             }
-
-            const bool ready = (e.status != SetAvailability::MissingRom);
-            char rtitle[64];
-            std::snprintf(rtitle, sizeof(rtitle), "%s %-10s (%s)",
-                          sel ? ">" : " ",
-                          region_to_string(kRegRow[ri]),
-                          e.spec.mame_set_name);
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 26, ry + 6, rtitle,
-                           ready ? (sel ? kColTitle : kColText) : kColMissing, 0, 1);
-
-            const char* pill = (e.status == SetAvailability::ReadyNative) ? "NATIVE C++"
-                             : (e.status == SetAvailability::ReadyShell)  ? "SHELL EMU"
-                                                                          : "MISSING";
-            const uint32_t pcol = (e.status == SetAvailability::ReadyNative) ? kColReadyNat
-                                : (e.status == SetAvailability::ReadyShell)  ? kColReadyShell
-                                                                             : kColMissing;
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 252, ry + 11, pill, pcol, 0, 1);
-
-            // Region sub-line
-            char sub[48];
-            std::snprintf(sub, sizeof(sub), "IGS027A: %-3s  68K: v%u",
-                          region_to_short_code(kRegRow[ri]), game_version_number(kVerTab[sel_ver_idx]));
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 38, ry + 18, sub, kColTextDim, 0, 1);
-        }
-
-        // Right Pane: Launch Options
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 356, 106,
-                       "LAUNCH SETTINGS (SAVED TO INI)", active_pane == 1 ? kColAccent : kColTextDim, 0, 1);
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 356, 118, 268, 212, kColPanel);
-        draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 356, 118, 268, 212,
-                          active_pane == 1 ? kColBorderHi : kColBorder);
-
-        const char* opt_names[kNumOpts] = {
-            "Orientation", "Display Mode", "Screen Zoom", "Aspect Ratio",
-            "M2 Gadgets", "CRT Scanlines", "Autofire (A)", "Hitbox Overlay",
-            "Audio Volume", "PGM BIOS", "Free Play DIP", "CPU Backend"
-        };
-        char opt_vals[kNumOpts][32];
-        std::snprintf(opt_vals[0], 32, "%s", config_.tate_mode ? "TATE (270 CCW)" : "Landscape");
-        if (config_.fullscreen) {
-            std::snprintf(opt_vals[1], 32, "Fullscreen");
         } else {
-            std::snprintf(opt_vals[1], 32, "Window %dx", config_.scale);
+            // Illustrated 5-page About This Game Encyclopedia!
+            ui::render_about_game_panel(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376, about_page);
         }
-        std::snprintf(opt_vals[2], 32, "%d%% (Aspect Lock)", config_.display_zoom_percent);
-        std::snprintf(opt_vals[3], 32, "%s", config_.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel");
-        std::snprintf(opt_vals[4], 32, "%s", config_.side_gadgets ? "ON (Sidebars)" : "OFF");
-        std::snprintf(opt_vals[5], 32, "%s", scanline_mode_name(config_.scanlines));
-        std::snprintf(opt_vals[6], 32, "%s", autofire_rate_short(config_.autofire_rate));
-        std::snprintf(opt_vals[7], 32, "%s", config_.hitbox_overlay ? "ON (Sprites)" : "OFF");
-        if (config_.enable_audio) {
-            std::snprintf(opt_vals[8], 32, "%d%% (44.1kHz)", config_.volume_percent);
+
+        // Status banner or clean footer
+        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, kCanvasH - 34, kCanvasW, 31, 0xFF0C101Au);
+        if (!status_banner.empty() && static_cast<int32_t>(status_expire_ms - now) > 0) {
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 24, kCanvasH - 23,
+                                 status_banner, ui::Theme::kAmberBright, 1);
         } else {
-            std::snprintf(opt_vals[8], 32, "Muted");
-        }
-        std::snprintf(opt_vals[9], 32, "%s", config_.bios == PgmBiosVersion::V2 ? "PGM BIOS V2" : "PGM BIOS V1");
-        std::snprintf(opt_vals[10], 32, "%s", config_.freeplay ? "ON (Free)" : "OFF (Coins)");
-        std::snprintf(opt_vals[11], 32, "%s", config_.prefer_native ? "Native Recomp" : "Musashi Ref");
-
-        for (int oi = 0; oi < kNumOpts; ++oi) {
-            const int oy = 120 + oi * 17;
-            const bool sel = (active_pane == 1 && oi == sel_opt_idx);
-            if (sel) {
-                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 16, kColRowSel);
-                draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 360, oy, 260, 16, kColAccent);
-            }
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 366, oy + 4, opt_names[oi],
-                           sel ? kColTitle : kColTextDim, 0, 1);
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 468, oy + 4, opt_vals[oi],
-                           sel ? kColReadyNat : kColText, 0, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 24, kCanvasH - 23,
+                                 "LB/RB or Q/E: Switch Tab   ARROWS/STICK: Navigate   ENTER/A: Launch/Toggle   ESC/B: Exit",
+                                 ui::Theme::kTextMid, 1);
         }
 
-        // Bottom Details Card
-        const auto& cur = get_entry(sel_ver_idx, sel_reg_idx);
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 16, 340, 608, 44, kColPanel);
-        draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 16, 340, 608, 44, kColBorder);
-
-        char det1[128], det2[128];
-        std::snprintf(det1, sizeof(det1), "SELECTED: %s", cur.spec.title);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 24, 348, det1, kColTitle, 0, 1);
-        if (!status_banner.empty()) {
-            std::snprintf(det2, sizeof(det2), "%s", status_banner.c_str());
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 24, 364, det2, status_color, 0, 1);
-        } else {
-            std::snprintf(det2, sizeof(det2), "STATUS: %s  |  DIR: %s",
-                          cur.detail.c_str(), rom_dir_.string().c_str());
-            const uint32_t dcol = (cur.status == SetAvailability::ReadyNative) ? kColReadyNat
-                                : (cur.status == SetAvailability::ReadyShell)  ? kColReadyShell
-                                                                               : kColError;
-            draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 24, 364, det2, dcol, 0, 1);
-        }
-
-        // Launch Button & Hints (left hint column strictly <= x=344 so zero overlap with button at x=356)
-        const bool can_launch = (cur.status != SetAvailability::MissingRom);
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 356, 392, 268, 36,
-                       can_launch ? kColBtnLaunchHi : kColPanelAlt);
-        draw_rect_outline(canvas.data(), kCanvasW, kCanvasH, 356, 392, 268, 36,
-                          can_launch ? kColReadyNat : kColBorder);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 378, 404,
-                       can_launch ? "LAUNCH GAME (ENTER / A / START)" : "SELECT A READY SET TO LAUNCH",
-                       can_launch ? 0xFFFFFFFFu : kColMissing, 0, 1);
-
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 396,
-                       "UP/DN: Select  TAB/X: Pane  Q/E or LB/RB: Version", kColTextDim, 0, 1);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 412,
-                       "LEFT/RIGHT: Option  F5: Rescan  ESC/B: Quit", kColTextDim, 0, 1);
-
-        // Footer bar
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, 438, kCanvasW, 22, kColPanel);
-        draw_text_argb(canvas.data(), kCanvasW, kCanvasH, 16, 445,
-                       "IN-GAME: ESC/P Pause & Save Menu  Alt+Enter Fullscreen  F1/L3 Save  F9/R3 Load  H Hitbox",
-                       kColTextDim, 0, 1);
+        // Aspect-fit letterboxed present into resizable window
+        int win_w = 1040, win_h = 650;
+        SDL_GetWindowSize(window, &win_w, &win_h);
+        const double scale = std::min(static_cast<double>(win_w) / kCanvasW,
+                                      static_cast<double>(win_h) / kCanvasH);
+        const int dw = std::max(1, static_cast<int>(kCanvasW * scale));
+        const int dh = std::max(1, static_cast<int>(kCanvasH * scale));
+        dst_rect = { (win_w - dw) / 2, (win_h - dh) / 2, dw, dh };
 
         SDL_UpdateTexture(tex, nullptr, canvas.data(), kCanvasW * static_cast<int>(sizeof(uint32_t)));
-        SDL_SetRenderDrawColor(renderer, 11, 15, 24, 255);
+        SDL_SetRenderDrawColor(renderer, 7, 9, 15, 255);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, tex, nullptr, &dst_rect);
         SDL_RenderPresent(renderer);
@@ -746,6 +635,7 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.arcade_aspect = config_.arcade_aspect;
         scfg.side_gadgets = config_.side_gadgets;
         scfg.integer_scaling = config_.integer_scaling;
+        scfg.gfx_filter = config_.gfx_filter;
         scfg.scanlines = config_.scanlines;
         scfg.autofire_rate = config_.autofire_rate;
         scfg.hitbox_overlay = config_.hitbox_overlay;
@@ -755,9 +645,12 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.freeplay = config_.freeplay;
         scfg.dip_music_on = config_.dip_music_on;
         scfg.dip_voice_on = config_.dip_voice_on;
+        scfg.input_remap = config_.input_remap;
         scfg.rom_dir = rom_dir_;
         scfg.nvram_path = rom_dir_ / (loaded.set_name + ".nv");
         scfg.states_dir = rom_dir_ / "states";
+        scfg.practice_dir = rom_dir_ / "practice";
+        scfg.replays_dir = rom_dir_ / "replays";
         scfg.config_ini_path = config_path_;
         scfg.trace_out_path = trace_out_path;
         scfg.miss_trace_out_path = miss_trace_out_path;
@@ -773,9 +666,8 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
 
         ShellApp app(loaded, scfg);
         app.run();
-        // Reload config in case display zoom / fullscreen / DIPs were changed in-game
+        // Reload config in case display zoom / filters / remaps / DIPs were changed in-game
         load_launcher_config(config_path_, config_);
-        // When user exits in-game, loop returns cleanly to Launcher UI!
     }
 }
 

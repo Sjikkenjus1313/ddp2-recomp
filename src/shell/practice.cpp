@@ -1,0 +1,131 @@
+#include "ddp2/practice.h"
+
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+
+namespace ddp2 {
+
+namespace {
+
+// Verified DDP2 68000 Main RAM offsets (calibrated from real savestates in Milestone 5)
+constexpr uint32_t kAddrInGameActive = 0x812602u;
+constexpr uint32_t kAddrShotPower    = 0x81260Bu; // 0..3 (LV 1..LV 4 MAX)
+constexpr uint32_t kAddrBombStock    = 0x81260Fu; // 0..5
+constexpr uint32_t kAddrEnergyGauge  = 0x815A20u; // u32 0..0x10000
+constexpr uint32_t kAddrLivesLeft    = 0x815A72u; // u8
+
+std::string format_mtime(const std::filesystem::path& p) {
+    std::error_code ec;
+    const auto ft = std::filesystem::last_write_time(p, ec);
+    if (ec) return {};
+    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ft - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+    const std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
+    std::tm tm_val{};
+#ifdef _WIN32
+    localtime_s(&tm_val, &tt);
+#else
+    localtime_r(&tt, &tm_val);
+#endif
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%02d-%02d %02d:%02d",
+                  tm_val.tm_mon + 1, tm_val.tm_mday, tm_val.tm_hour, tm_val.tm_min);
+    return buf;
+}
+
+} // namespace
+
+const std::array<PracticePresetMeta, kPracticePresetCount>& practice_preset_catalog() {
+    static const std::array<PracticePresetMeta, kPracticePresetCount> kCatalog = {{
+        { 0, "ST1",  "Stage 1: Waking of Insects",   1, false },
+        { 1, "ST1B", "Stage 1 Boss Drill",           1, true  },
+        { 2, "ST2",  "Stage 2: Attack",              2, false },
+        { 3, "ST2B", "Stage 2 Boss Drill",           2, true  },
+        { 4, "ST3",  "Stage 3: Soar",                3, false },
+        { 5, "ST3B", "Stage 3 Boss Drill",           3, true  },
+        { 6, "ST4",  "Stage 4: Invasion",            4, false },
+        { 7, "ST5",  "Stage 5: Imprisonment",        5, false },
+        { 8, "ST6",  "Stage 6: The End",             6, false },
+        { 9, "TLB",  "Stage 7: The Truth (Hibachi)", 7, true  },
+    }};
+    return kCatalog;
+}
+
+std::filesystem::path practice_preset_path(const std::filesystem::path& practice_dir,
+                                           const std::string& set_name,
+                                           int preset_id) {
+    if (preset_id < 0 || preset_id >= kPracticePresetCount) preset_id = 0;
+    const auto& meta = practice_preset_catalog()[static_cast<size_t>(preset_id)];
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "%s_preset_%02d_%s.ddp2state",
+                  set_name.c_str(), preset_id, meta.short_tag);
+    return practice_dir / buf;
+}
+
+std::array<PracticePresetStatus, kPracticePresetCount> scan_practice_presets(
+    const std::filesystem::path& practice_dir,
+    const std::string& set_name) {
+    std::array<PracticePresetStatus, kPracticePresetCount> out{};
+    const auto& catalog = practice_preset_catalog();
+    std::error_code ec;
+
+    for (int i = 0; i < kPracticePresetCount; ++i) {
+        auto& st = out[static_cast<size_t>(i)];
+        st.meta = catalog[static_cast<size_t>(i)];
+        st.path = practice_preset_path(practice_dir, set_name, i);
+        if (std::filesystem::exists(st.path, ec)) {
+            st.captured = true;
+            st.file_size = std::filesystem::file_size(st.path, ec);
+            st.timestamp = format_mtime(st.path);
+        }
+    }
+    return out;
+}
+
+bool capture_practice_preset(const hw::PgmMachine& machine,
+                             const std::filesystem::path& practice_dir,
+                             const std::string& set_name,
+                             int preset_id) {
+    std::error_code ec;
+    std::filesystem::create_directories(practice_dir, ec);
+    const auto path = practice_preset_path(practice_dir, set_name, preset_id);
+    return machine.save_state_file(path);
+}
+
+bool load_practice_preset(hw::PgmMachine& machine,
+                          const std::filesystem::path& practice_dir,
+                          const std::string& set_name,
+                          int preset_id) {
+    const auto path = practice_preset_path(practice_dir, set_name, preset_id);
+    return machine.load_state_file(path);
+}
+
+void practice_apply_max_power(hw::PgmMachine& machine) {
+    machine.bus_write8(kAddrShotPower, 3u);
+}
+
+void practice_refill_bombs_and_energy(hw::PgmMachine& machine) {
+    machine.bus_write8(kAddrBombStock, 5u);
+    machine.bus_write32(kAddrEnergyGauge, 0x00010000u);
+}
+
+void practice_apply_full_lives(hw::PgmMachine& machine) {
+    machine.bus_write8(kAddrLivesLeft, 5u);
+}
+
+void practice_tick_modifiers(hw::PgmMachine& machine, const PracticeModifiers& mods) {
+    if (!mods.invincible_drill) return;
+    const auto& ram = machine.main_ram();
+    if (ram[kAddrInGameActive - 0x800000u] == 0u) return;
+    // Keep lives & energy topped up during bullet-pattern study drills
+    if (ram[kAddrLivesLeft - 0x800000u] < 3u) {
+        machine.bus_write8(kAddrLivesLeft, 3u);
+    }
+    if (ram[kAddrBombStock - 0x800000u] < 3u) {
+        machine.bus_write8(kAddrBombStock, 3u);
+    }
+    machine.bus_write32(kAddrEnergyGauge, 0x00010000u);
+}
+
+} // namespace ddp2

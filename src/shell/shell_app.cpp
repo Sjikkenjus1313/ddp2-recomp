@@ -1,7 +1,12 @@
 #include "ddp2/shell_app.h"
+#include "ddp2/about_ui.h"
 #include "ddp2/ddp2_gadgets.h"
+#include "ddp2/gfx_filter.h"
 #include "ddp2/igs023_gfx.h"
 #include "ddp2/launcher_config.h"
+#include "ddp2/pause_ui.h"
+#include "ddp2/practice.h"
+#include "ddp2/replay.h"
 
 #include <SDL.h>
 
@@ -9,6 +14,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -535,120 +541,7 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     draw_text_argb(buf, kSideW, kSideH, 14, 456, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
 }
 
-// ============================================================================
-// In-Game Pause & Savestate Browser Modal (600x420)
-// ============================================================================
-constexpr int kPauseActionCount = 15;
-constexpr int kOpActionCount    = 10;
-
-void render_pause_menu(uint32_t* buf, int active_pane, int action_idx, int active_slot,
-                       const std::array<StateSlotMeta, 10>& slots,
-                       bool fullscreen, int display_zoom_percent, bool arcade_aspect,
-                       bool side_gadgets, PracticeSpeed spd,
-                       AutofireRate af, bool hitbox, ScanlineMode crt,
-                       int volume_percent, bool muted) {
-    std::fill(buf, buf + static_cast<size_t>(kMenuW) * kMenuH, kColBg);
-    draw_outline_argb(buf, kMenuW, kMenuH, 0, 0, kMenuW, kMenuH, kColAccent);
-    draw_outline_argb(buf, kMenuW, kMenuH, 1, 1, kMenuW - 2, kMenuH - 2, kColAccent);
-
-    // Header
-    fill_rect_argb(buf, kMenuW, kMenuH, 2, 2, kMenuW - 4, 38, kColPanel);
-    fill_rect_argb(buf, kMenuW, kMenuH, 2, 40, kMenuW - 4, 2, kColAccent);
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 10, "PAUSED - SAVESTATES & SETTINGS", kColTitle, 0, 2);
-
-    char sbadge[32];
-    std::snprintf(sbadge, sizeof(sbadge), "ACTIVE: SLOT %d", active_slot);
-    draw_text_argb(buf, kMenuW, kMenuH, 468, 16, sbadge, kColGreen, 0, 1);
-
-    // Left Column: Actions & Live Settings (x: 14..286, y: 60..378)
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 48, "GAME & DISPLAY MENU",
-                   active_pane == 0 ? kColAccent : kColTextDim, 0, 1);
-    fill_rect_argb(buf, kMenuW, kMenuH, 14, 60, 272, 318, kColPanel);
-    draw_outline_argb(buf, kMenuW, kMenuH, 14, 60, 272, 318,
-                      active_pane == 0 ? kColAccent : kColBorder);
-
-    char labels[kPauseActionCount][48];
-    std::snprintf(labels[0],  48, "RESUME GAME");
-    std::snprintf(labels[1],  48, "SAVE TO SLOT %d", active_slot);
-    std::snprintf(labels[2],  48, "LOAD FROM SLOT %d", active_slot);
-    std::snprintf(labels[3],  48, "DISPLAY: %s", fullscreen ? "FULLSCREEN" : "WINDOWED");
-    std::snprintf(labels[4],  48, "SCREEN SIZE: %d%%", display_zoom_percent);
-    std::snprintf(labels[5],  48, "ASPECT: %s", arcade_aspect ? "3:4 ARCADE CRT" : "1:2 RAW PIXEL");
-    std::snprintf(labels[6],  48, "M2 GADGETS: %s", side_gadgets ? "ON" : "OFF");
-    std::snprintf(labels[7],  48, "SLOW-MO: %s", practice_speed_short(spd));
-    std::snprintf(labels[8],  48, "AUTOFIRE: %s", autofire_rate_short(af));
-    std::snprintf(labels[9],  48, "HITBOX OVERLAY: %s", hitbox ? "ON" : "OFF");
-    std::snprintf(labels[10], 48, "CRT SCANLINES: %s", scanline_mode_name(crt));
-    std::snprintf(labels[11], 48, "VOLUME: %s", muted ? "MUTED" : (std::to_string(volume_percent) + "%").c_str());
-    std::snprintf(labels[12], 48, "OPERATOR MENU (F2)");
-    std::snprintf(labels[13], 48, "SOFT RESET MACHINE");
-    std::snprintf(labels[14], 48, "RETURN TO LAUNCHER");
-
-    for (int i = 0; i < kPauseActionCount; ++i) {
-        const int ry = 65 + i * 20;
-        const bool sel = (active_pane == 0 && i == action_idx);
-        if (sel) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 264, 18, kColRowSel);
-            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 264, 18, kColAccent);
-        }
-        uint32_t col = sel ? kColTitle : kColText;
-        if (i == 0) col = kColGreen;
-        if (i == 4) col = sel ? kColTitle : kColGreen;
-        if (i == 12) col = sel ? kColTitle : kColCyan;
-        if (i == 14) col = sel ? kColRed : 0xFFFF8A80u;
-        draw_text_argb(buf, kMenuW, kMenuH, 26, ry + 5, labels[i], col, 0, 1);
-    }
-
-    // Right Column: 10-Slot Visual Savestate Browser (x: 298..586, y: 60..378)
-    draw_text_argb(buf, kMenuW, kMenuH, 300, 48, "SAVESTATE SLOTS (0 - 9)",
-                   active_pane == 1 ? kColAccent : kColTextDim, 0, 1);
-    fill_rect_argb(buf, kMenuW, kMenuH, 298, 60, 288, 318, kColPanel);
-    draw_outline_argb(buf, kMenuW, kMenuH, 298, 60, 288, 318,
-                      active_pane == 1 ? kColAccent : kColBorder);
-
-    for (int s = 0; s < 10; ++s) {
-        const int ry = 66 + s * 27;
-        const bool sel = (s == active_slot);
-        if (sel) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 302, ry, 280, 24, kColRowSel);
-            draw_outline_argb(buf, kMenuW, kMenuH, 302, ry, 280, 24,
-                              active_pane == 1 ? kColAccent : kColCyan);
-        } else if ((s & 1) == 1) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 302, ry, 280, 24, kColPanelAlt);
-        }
-
-        char sname[32];
-        std::snprintf(sname, sizeof(sname), "%sSLOT %d", sel ? ">" : " ", s);
-        draw_text_argb(buf, kMenuW, kMenuH, 308, ry + 8, sname, sel ? kColTitle : kColText, 0, 1);
-
-        if (slots[static_cast<size_t>(s)].exists) {
-            draw_text_argb(buf, kMenuW, kMenuH, 366, ry + 8, "SAVED", kColGreen, 0, 1);
-            char meta[48];
-            std::snprintf(meta, sizeof(meta), "F:%-6llu %s",
-                          static_cast<unsigned long long>(slots[static_cast<size_t>(s)].frame_count),
-                          slots[static_cast<size_t>(s)].timestamp_str.c_str());
-            draw_text_argb(buf, kMenuW, kMenuH, 414, ry + 8, meta, kColCyan, 0, 1);
-        } else {
-            draw_text_argb(buf, kMenuW, kMenuH, 366, ry + 8, "EMPTY", kColTextDim, 0, 1);
-        }
-    }
-
-    // Quick Save / Quick Load clickable buttons at bottom of slot column
-    fill_rect_argb(buf, kMenuW, kMenuH, 306, 342, 130, 28, 0xFF1F6F43u);
-    draw_outline_argb(buf, kMenuW, kMenuH, 306, 342, 130, 28, kColGreen);
-    draw_text_argb(buf, kMenuW, kMenuH, 326, 352, "SAVE (S / F1)", 0xFFFFFFFFu, 0, 1);
-
-    const bool has_slot = slots[static_cast<size_t>(active_slot)].exists;
-    fill_rect_argb(buf, kMenuW, kMenuH, 448, 342, 130, 28, has_slot ? 0xFF1B4F72u : kColPanelAlt);
-    draw_outline_argb(buf, kMenuW, kMenuH, 448, 342, 130, 28, has_slot ? kColCyan : kColBorder);
-    draw_text_argb(buf, kMenuW, kMenuH, 468, 352, "LOAD (L / F9)", has_slot ? 0xFFFFFFFFu : kColTextDim, 0, 1);
-
-    // Footer hints
-    fill_rect_argb(buf, kMenuW, kMenuH, 2, 388, kMenuW - 4, 30, kColPanel);
-    draw_text_argb(buf, kMenuW, kMenuH, 14, 398,
-                   "STICK/DPAD: Move  L/R: Adjust (LB/RB: +/-5% Zoom / Pane)  A: OK  B/ESC: Resume",
-                   kColTextDim, 0, 1);
-}
+constexpr int kOpActionCount = 10;
 
 // ============================================================================
 // Standalone Arcade Operator Menu Popup (600x420) - Triggered via F2 / Pause
@@ -880,25 +773,32 @@ struct PadState {
         }
     }
 
-    void merge_into(hw::PgmInputState& in, bool& rapid_fire_held) const {
+    void merge_into(hw::PgmInputState& in, bool& rapid_fire_held, const InputRemapConfig& remap) const {
         constexpr int16_t kDeadzone = 8000;
+        auto pad_pressed = [&](BindableAction a) -> bool {
+            const auto& b = remap.binding(a);
+            if (controller && b.pad_button >= 0 && b.pad_button < SDL_CONTROLLER_BUTTON_MAX) {
+                if (SDL_GameControllerGetButton(controller, static_cast<SDL_GameControllerButton>(b.pad_button))) {
+                    return true;
+                }
+            }
+            if (!controller && joystick && b.raw_joy_button >= 0 && b.raw_joy_button < SDL_JoystickNumButtons(joystick)) {
+                if (SDL_JoystickGetButton(joystick, b.raw_joy_button)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
         if (controller) {
             const int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
             const int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
             const int16_t rt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_UP)    || ly < -kDeadzone) in.p1_up    = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_DOWN)  || ly >  kDeadzone) in.p1_down  = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_LEFT)  || lx < -kDeadzone) in.p1_left  = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx >  kDeadzone) in.p1_right = true;
-
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_A))             in.p1_b1 = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_X) || rt > 10000) rapid_fire_held = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_B))             in.p1_b2 = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_Y) ||
-                SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) in.p1_b3 = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_LEFTSHOULDER))  in.p1_b4 = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_START))         in.p1_start = true;
-            if (SDL_GameControllerGetButton(controller, SDL_CONTROLLER_BUTTON_BACK))          in.coin1    = true;
+            if (ly < -kDeadzone) in.p1_up    = true;
+            if (ly >  kDeadzone) in.p1_down  = true;
+            if (lx < -kDeadzone) in.p1_left  = true;
+            if (lx >  kDeadzone) in.p1_right = true;
+            if (rt > 10000)      rapid_fire_held = true;
         } else if (joystick) {
             if (SDL_JoystickNumHats(joystick) > 0) {
                 const uint8_t hat = SDL_JoystickGetHat(joystick, 0);
@@ -915,37 +815,46 @@ struct PadState {
                 if (ax < -kDeadzone) in.p1_left  = true;
                 if (ax >  kDeadzone) in.p1_right = true;
             }
-            const int nb = SDL_JoystickNumButtons(joystick);
-            if (nb > 0 && SDL_JoystickGetButton(joystick, 0)) in.p1_b1 = true;
-            if (nb > 1 && SDL_JoystickGetButton(joystick, 1)) in.p1_b2 = true;
-            if (nb > 2 && SDL_JoystickGetButton(joystick, 2)) in.p1_b3 = true;
-            if (nb > 3 && SDL_JoystickGetButton(joystick, 3)) rapid_fire_held = true;
-            if (nb > 6 && SDL_JoystickGetButton(joystick, 6)) in.coin1 = true;
-            if (nb > 7 && SDL_JoystickGetButton(joystick, 7)) in.p1_start = true;
-            if (nb > 8 && SDL_JoystickGetButton(joystick, 8)) in.coin1 = true;
-            if (nb > 9 && SDL_JoystickGetButton(joystick, 9)) in.p1_start = true;
         }
+
+        if (pad_pressed(BindableAction::Up))      in.p1_up = true;
+        if (pad_pressed(BindableAction::Down))    in.p1_down = true;
+        if (pad_pressed(BindableAction::Left))    in.p1_left = true;
+        if (pad_pressed(BindableAction::Right))   in.p1_right = true;
+        if (pad_pressed(BindableAction::ShotA))   in.p1_b1 = true;
+        if (pad_pressed(BindableAction::BombB))   in.p1_b2 = true;
+        if (pad_pressed(BindableAction::RapidC))  rapid_fire_held = true;
+        if (pad_pressed(BindableAction::OptionD)) { in.p1_b3 = true; in.p1_b4 = true; }
+        if (pad_pressed(BindableAction::Start))   in.p1_start = true;
+        if (pad_pressed(BindableAction::Coin))    in.coin1 = true;
     }
 };
 
-void update_inputs_from_keyboard(hw::PgmInputState& in, bool& rapid_fire_held, const uint8_t* keys) {
-    in.p1_up    = keys[SDL_SCANCODE_UP]    || keys[SDL_SCANCODE_W];
-    in.p1_down  = keys[SDL_SCANCODE_DOWN]  || keys[SDL_SCANCODE_S];
-    in.p1_left  = keys[SDL_SCANCODE_LEFT]  || keys[SDL_SCANCODE_A];
-    in.p1_right = keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D];
+void update_inputs_from_keyboard(hw::PgmInputState& in, bool& rapid_fire_held,
+                                 const uint8_t* keys, const InputRemapConfig& remap) {
+    auto key_down = [&](BindableAction a) -> bool {
+        const auto& b = remap.binding(a);
+        if (b.key_primary >= 0 && b.key_primary < SDL_NUM_SCANCODES && keys[b.key_primary]) return true;
+        if (b.key_secondary >= 0 && b.key_secondary < SDL_NUM_SCANCODES && keys[b.key_secondary]) return true;
+        return false;
+    };
 
-    in.p1_b1    = keys[SDL_SCANCODE_Z] || keys[SDL_SCANCODE_J] || keys[SDL_SCANCODE_SPACE];
-    in.p1_b2    = keys[SDL_SCANCODE_X] || keys[SDL_SCANCODE_K];
-    in.p1_b3    = keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_L];
-    in.p1_b4    = keys[SDL_SCANCODE_N];
-    rapid_fire_held = keys[SDL_SCANCODE_V] || keys[SDL_SCANCODE_LSHIFT];
+    in.p1_up    = key_down(BindableAction::Up);
+    in.p1_down  = key_down(BindableAction::Down);
+    in.p1_left  = key_down(BindableAction::Left);
+    in.p1_right = key_down(BindableAction::Right);
 
-    in.p1_start = keys[SDL_SCANCODE_1] || keys[SDL_SCANCODE_RETURN];
+    in.p1_b1    = key_down(BindableAction::ShotA) || keys[SDL_SCANCODE_SPACE];
+    in.p1_b2    = key_down(BindableAction::BombB);
+    in.p1_b3    = key_down(BindableAction::OptionD);
+    in.p1_b4    = key_down(BindableAction::OptionD);
+    rapid_fire_held = key_down(BindableAction::RapidC);
+
+    in.p1_start = key_down(BindableAction::Start);
     in.p2_start = keys[SDL_SCANCODE_2];
-    in.coin1    = keys[SDL_SCANCODE_5] || keys[SDL_SCANCODE_TAB];
+    in.coin1    = key_down(BindableAction::Coin);
     in.coin2    = keys[SDL_SCANCODE_6];
 
-    // F2 now opens our clean standalone Operator Menu popup (Raw Test Menu is inside it!)
     in.test_btn    = false;
     in.service_btn = keys[SDL_SCANCODE_9];
 }
@@ -961,13 +870,15 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       display_zoom_percent_(std::clamp(config.display_zoom_percent, 75, 150)),
       arcade_aspect_(config.arcade_aspect),
       side_gadgets_(config.side_gadgets),
+      gfx_filter_(config.gfx_filter),
       scanlines_(config.scanlines),
       autofire_rate_(config.autofire_rate),
       hitbox_overlay_(config.hitbox_overlay),
       show_hud_(config.show_hud),
       muted_(!config.enable_audio),
       volume_percent_(std::clamp(config.volume_percent, 0, 100)),
-      scale_(std::clamp(config.scale, 1, 4)) {
+      scale_(std::clamp(config.scale, 1, 4)),
+      input_remap_(config.input_remap) {
     machine_.init(roms_);
     if (config_.recomp_module) {
         machine_.set_recomp_module(config_.recomp_module);
@@ -998,6 +909,7 @@ void ShellApp::save_live_config() const {
     lc.arcade_aspect = arcade_aspect_;
     lc.side_gadgets = side_gadgets_;
     lc.integer_scaling = integer_scaling_;
+    lc.gfx_filter = gfx_filter_;
     lc.scanlines = scanlines_;
     lc.autofire_rate = autofire_rate_;
     lc.hitbox_overlay = hitbox_overlay_;
@@ -1007,6 +919,7 @@ void ShellApp::save_live_config() const {
     lc.freeplay = machine_.inputs().dip_freeplay;
     lc.dip_music_on = !machine_.inputs().dip_music_off;
     lc.dip_voice_on = !machine_.inputs().dip_voice_off;
+    lc.input_remap = input_remap_;
     save_launcher_config(config_.config_ini_path, lc);
 }
 
@@ -1105,6 +1018,14 @@ int ShellApp::run() {
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         hw::Igs023Video::kHeight, hw::Igs023Video::kWidth
     );
+    SDL_Texture* tex_land_2x = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+        hw::Igs023Video::kWidth * 2, hw::Igs023Video::kHeight * 2
+    );
+    SDL_Texture* tex_tate_2x = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+        hw::Igs023Video::kHeight * 2, hw::Igs023Video::kWidth * 2
+    );
     SDL_Texture* tex_left_side = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kSideW, kSideH
     );
@@ -1113,6 +1034,10 @@ int ShellApp::run() {
     );
     SDL_Texture* tex_pause = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kMenuW, kMenuH
+    );
+    SDL_Texture* tex_pause_v2 = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+        ui::kPauseCanvasW, ui::kPauseCanvasH
     );
 
     AudioRing audio_ring;
@@ -1133,10 +1058,15 @@ int ShellApp::run() {
         }
     }
 
-    // Initialize M2 Telemetry & Stage PB Tracker + Savestate Slot Cache
+    // Initialize M2 Telemetry & Stage PB Tracker + Savestate, Practice Preset & Replay Caches
     const std::filesystem::path data_dir = !config_.rom_dir.empty()
         ? config_.rom_dir
         : (!config_.nvram_path.empty() ? config_.nvram_path.parent_path() : std::filesystem::path("."));
+    const std::filesystem::path practice_dir = !config_.practice_dir.empty()
+        ? config_.practice_dir : (data_dir / "practice");
+    const std::filesystem::path replays_dir = !config_.replays_dir.empty()
+        ? config_.replays_dir : (data_dir / "replays");
+
     Ddp2TelemetryTracker tracker;
     tracker.init(load_ddp2_ram_map(data_dir, roms_.version),
                  data_dir / (roms_.set_name + "_records.ini"));
@@ -1149,10 +1079,25 @@ int ShellApp::run() {
     };
     refresh_all_slots();
 
+    std::array<PracticePresetStatus, kPracticePresetCount> practice_presets =
+        scan_practice_presets(practice_dir, roms_.set_name);
+    std::vector<ReplaySummary> saved_replays = scan_replays(replays_dir);
+    ReplayRecorder replay_recorder;
+    ReplayPlayer   replay_player;
+    PracticeModifiers practice_mods{};
+    int active_practice_preset = -1;
+
+    auto refresh_practice_and_replays = [&]() {
+        practice_presets = scan_practice_presets(practice_dir, roms_.set_name);
+        saved_replays = scan_replays(replays_dir);
+    };
+
     std::vector<uint32_t> display_buf(static_cast<size_t>(hw::Igs023Video::kWidth) * hw::Igs023Video::kHeight);
+    std::vector<uint32_t> filtered_buf(static_cast<size_t>(hw::Igs023Video::kWidth * 2) * (hw::Igs023Video::kHeight * 2));
     std::vector<uint32_t> left_side_buf(static_cast<size_t>(kSideW) * kSideH);
     std::vector<uint32_t> right_side_buf(static_cast<size_t>(kSideW) * kSideH);
     std::vector<uint32_t> pause_buf(static_cast<size_t>(kMenuW) * kMenuH);
+    std::vector<uint32_t> pause_v2_buf(static_cast<size_t>(ui::kPauseCanvasW) * ui::kPauseCanvasH);
 
     constexpr int kAudioSamplesPerFrame = static_cast<int>(hw::PgmSoundSystem::kOutputRateHz / hw::PgmMachine::kFrameRateHz + 0.5);
     std::vector<int16_t> frame_audio(static_cast<size_t>(kAudioSamplesPerFrame) * 2);
@@ -1173,7 +1118,7 @@ int ShellApp::run() {
     auto show_toast = [&](const std::string& msg, uint32_t col = kColTitle) {
         toast_msg = msg;
         toast_color = col;
-        toast_until_ms = SDL_GetTicks() + 1800u;
+        toast_until_ms = SDL_GetTicks() + 2000u;
     };
 
     auto toggle_fullscreen = [&]() {
@@ -1201,6 +1146,7 @@ int ShellApp::run() {
     auto do_load_state = [&]() -> bool {
         const auto p = slot_path(state_slot_);
         if (machine_.load_state_file(p)) {
+            replay_player.stop();
             audio_ring.clear();
             autofire_gen.reset();
             next_frame_tick = SDL_GetPerformanceCounter();
@@ -1213,25 +1159,91 @@ int ShellApp::run() {
         return false;
     };
 
-    // Pause & Operator menu UI state
-    int menu_pane = 0;   // 0 = Actions, 1 = Savestate Slots (0..9)
-    int menu_action = 0; // 0..kPauseActionCount-1
+    auto do_clear_state_slot = [&](int slot) {
+        std::error_code ec;
+        const auto p = slot_path(slot);
+        if (std::filesystem::remove(p, ec)) {
+            inspect_state_slot(p, slot_metas[static_cast<size_t>(slot)]);
+            show_toast("CLEARED STATE SLOT " + std::to_string(slot), kColAccent);
+        }
+    };
+
+    auto do_practice_restart = [&]() {
+        if (active_practice_preset >= 0 && active_practice_preset < kPracticePresetCount) {
+            if (load_practice_preset(machine_, practice_dir, roms_.set_name, active_practice_preset)) {
+                replay_player.stop();
+                audio_ring.clear();
+                autofire_gen.reset();
+                next_frame_tick = SDL_GetPerformanceCounter();
+                show_toast(std::string("PRACTICE RESTART: ") +
+                           practice_preset_catalog()[static_cast<size_t>(active_practice_preset)].short_tag, kColCyan);
+                return;
+            }
+        }
+        do_load_state();
+    };
+
+    auto do_toggle_replay_record = [&]() {
+        if (replay_recorder.is_recording()) {
+            const std::time_t now_t = std::time(nullptr);
+            std::tm tm_val{};
+#ifdef _WIN32
+            localtime_s(&tm_val, &now_t);
+#else
+            localtime_r(&now_t, &tm_val);
+#endif
+            char fname[96];
+            std::snprintf(fname, sizeof(fname), "%s_%04d%02d%02d_%02d%02d%02d.ddp2rep",
+                          roms_.set_name.c_str(),
+                          tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
+                          tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
+            const auto out_path = replays_dir / fname;
+            if (replay_recorder.stop_and_save(out_path, tracker.telemetry().score)) {
+                refresh_practice_and_replays();
+                show_toast(std::string("REPLAY SAVED: ") + fname, kColGreen);
+            } else {
+                show_toast("FAILED SAVING REPLAY", kColRed);
+            }
+        } else {
+            replay_player.stop();
+            if (replay_recorder.start(machine_, roms_.set_name, roms_.version, roms_.region)) {
+                show_toast("RECORDING REPLAY STARTED", kColRed);
+            } else {
+                show_toast("FAILED STARTING REPLAY REC", kColRed);
+            }
+        }
+    };
+
+    // 6-Tab Pause Menu & Standalone Operator Menu state
+    int pause_tab = ui::kPauseTabResume;
+    int pause_cursor = 0;
+    int practice_pane = 0;
+    int practice_preset_cursor = 0;
+    int practice_tool_cursor = 0;
+    int about_page = 0;
+    bool remapping_active = false;
+    int remapping_action = 0;
+
     int op_sel = 0;      // 0..kOpActionCount-1
     int nv_snap_count = 0;
     std::string last_nv_snap;
     SDL_Rect pause_dst_rect{};
+    SDL_Rect pause_v2_dst_rect{};
     MenuNavRepeater menu_nav;
 
     auto open_pause_menu = [&]() {
         operator_menu_open_ = false;
         pause_menu_open_ = true;
+        remapping_active = false;
         paused_ = true;
         audio_ring.clear();
         refresh_all_slots();
+        refresh_practice_and_replays();
         menu_nav.reset();
     };
     auto open_operator_menu = [&]() {
         pause_menu_open_ = false;
+        remapping_active = false;
         operator_menu_open_ = true;
         paused_ = true;
         audio_ring.clear();
@@ -1240,6 +1252,7 @@ int ShellApp::run() {
     auto close_all_menus = [&]() {
         pause_menu_open_ = false;
         operator_menu_open_ = false;
+        remapping_active = false;
         paused_ = false;
         next_frame_tick = SDL_GetPerformanceCounter();
         menu_nav.reset();
@@ -1263,60 +1276,182 @@ int ShellApp::run() {
         }
     };
 
-    auto execute_pause_action = [&](int act, int delta) {
-        switch (act) {
-            case 0: close_all_menus(); break;
-            case 1: do_save_state(); break;
-            case 2: if (do_load_state()) close_all_menus(); break;
-            case 3: toggle_fullscreen(); break;
-            case 4:
-                display_zoom_percent_ = std::clamp(display_zoom_percent_ + delta, 75, 150);
-                show_toast("SCREEN SIZE: " + std::to_string(display_zoom_percent_) + "%");
-                break;
-            case 5:
-                arcade_aspect_ = !arcade_aspect_;
-                show_toast(arcade_aspect_ ? "ASPECT: 3:4 ARCADE CRT" : "ASPECT: 1:2 RAW PIXEL");
-                break;
-            case 6:
-                side_gadgets_ = !side_gadgets_;
-                show_toast(side_gadgets_ ? "M2 SIDE GADGETS: ON" : "M2 SIDE GADGETS: OFF");
-                break;
-            case 7:
-                practice_speed_ = static_cast<PracticeSpeed>((static_cast<int>(practice_speed_) + delta + 3) % 3);
-                break;
-            case 8:
+    auto pause_tab_row_count = [&](int tab) -> int {
+        switch (tab) {
+            case ui::kPauseTabResume:   return 7;
+            case ui::kPauseTabStates:   return 10;
+            case ui::kPauseTabPractice: return (practice_pane == 0)
+                                                 ? kPracticePresetCount
+                                                 : (6 + std::min<int>(5, static_cast<int>(saved_replays.size())));
+            case ui::kPauseTabDisplay:  return 10;
+            case ui::kPauseTabControls: return 16; // Autofire + 14 actions + Reset Defaults
+            default:                    return 1;
+        }
+    };
+
+    auto switch_pause_tab = [&](int delta) {
+        pause_tab = (pause_tab + delta + ui::kPauseTabCount) % ui::kPauseTabCount;
+        pause_cursor = (pause_tab == ui::kPauseTabStates) ? state_slot_ : 0;
+        remapping_active = false;
+    };
+
+    auto execute_pause_confirm = [&](int delta) {
+        if (pause_tab == ui::kPauseTabResume) {
+            switch (pause_cursor) {
+                case 0: close_all_menus(); break;
+                case 1: do_save_state(); break;
+                case 2: if (do_load_state()) close_all_menus(); break;
+                case 3:
+                    practice_speed_ = static_cast<PracticeSpeed>((static_cast<int>(practice_speed_) + delta + 3) % 3);
+                    show_toast(std::string("SPEED: ") + practice_speed_short(practice_speed_));
+                    break;
+                case 4: open_operator_menu(); break;
+                case 5:
+                    replay_player.stop();
+                    machine_.reset();
+                    audio_ring.clear();
+                    autofire_gen.reset();
+                    close_all_menus();
+                    show_toast("MACHINE RESET", kColAccent);
+                    break;
+                case 6: running = false; break;
+                default: break;
+            }
+        } else if (pause_tab == ui::kPauseTabStates) {
+            state_slot_ = std::clamp(pause_cursor, 0, 9);
+            if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
+                if (do_load_state()) close_all_menus();
+            } else {
+                do_save_state();
+            }
+        } else if (pause_tab == ui::kPauseTabPractice) {
+            if (practice_pane == 0) {
+                const int pid = std::clamp(practice_preset_cursor, 0, kPracticePresetCount - 1);
+                if (practice_presets[static_cast<size_t>(pid)].captured) {
+                    if (load_practice_preset(machine_, practice_dir, roms_.set_name, pid)) {
+                        active_practice_preset = pid;
+                        replay_player.stop();
+                        audio_ring.clear();
+                        autofire_gen.reset();
+                        close_all_menus();
+                        show_toast(std::string("LOADED PRESET: ") + practice_preset_catalog()[static_cast<size_t>(pid)].title, kColCyan);
+                    }
+                } else {
+                    if (capture_practice_preset(machine_, practice_dir, roms_.set_name, pid)) {
+                        active_practice_preset = pid;
+                        refresh_practice_and_replays();
+                        show_toast(std::string("CAPTURED PRESET: ") + practice_preset_catalog()[static_cast<size_t>(pid)].short_tag, kColGreen);
+                    }
+                }
+            } else {
+                if (practice_tool_cursor == 0) {
+                    do_toggle_replay_record();
+                } else if (practice_tool_cursor == 1) {
+                    if (replay_player.is_playing()) {
+                        replay_player.stop();
+                        show_toast("REPLAY PLAYBACK STOPPED", kColAccent);
+                    } else {
+                        practice_apply_max_power(machine_);
+                        show_toast("SHOT POWER SET TO LV 4 (MAX)", kColGreen);
+                    }
+                } else if (practice_tool_cursor == 2) {
+                    practice_refill_bombs_and_energy(machine_);
+                    show_toast("BOMBS (5) & ENERGY GAUGE REFILLED", kColCyan);
+                } else if (practice_tool_cursor == 3) {
+                    practice_apply_full_lives(machine_);
+                    show_toast("LIVES SET TO 5 (PRACTICE)", kColGreen);
+                } else if (practice_tool_cursor == 4) {
+                    practice_mods.invincible_drill = !practice_mods.invincible_drill;
+                    show_toast(practice_mods.invincible_drill ? "INVINCIBLE DRILL: ON" : "INVINCIBLE DRILL: OFF",
+                               practice_mods.invincible_drill ? kColAccent : kColTitle);
+                } else if (practice_tool_cursor == 5) {
+                    practice_speed_ = static_cast<PracticeSpeed>((static_cast<int>(practice_speed_) + delta + 3) % 3);
+                    show_toast(std::string("SPEED: ") + practice_speed_short(practice_speed_));
+                } else {
+                    const int ridx = practice_tool_cursor - 6;
+                    if (ridx >= 0 && ridx < static_cast<int>(saved_replays.size())) {
+                        std::string err;
+                        if (replay_player.load_and_start(saved_replays[static_cast<size_t>(ridx)].path, machine_, &err)) {
+                            replay_recorder.cancel();
+                            audio_ring.clear();
+                            autofire_gen.reset();
+                            close_all_menus();
+                            show_toast("PLAYING REPLAY: " + saved_replays[static_cast<size_t>(ridx)].filename, kColCyan);
+                        } else {
+                            show_toast("REPLAY ERROR: " + err, kColRed);
+                        }
+                    }
+                }
+            }
+        } else if (pause_tab == ui::kPauseTabDisplay) {
+            switch (pause_cursor) {
+                case 0: toggle_fullscreen(); break;
+                case 1:
+                    tate_mode_ = !tate_mode_;
+                    if (!fullscreen_) {
+                        compute_window_dims(win_w, win_h);
+                        SDL_SetWindowSize(window, win_w, win_h);
+                    }
+                    show_toast(tate_mode_ ? "DISPLAY: TATE" : "DISPLAY: LANDSCAPE");
+                    break;
+                case 2:
+                    arcade_aspect_ = !arcade_aspect_;
+                    show_toast(arcade_aspect_ ? "ASPECT: 3:4 ARCADE CRT" : "ASPECT: 1:2 RAW PIXEL");
+                    break;
+                case 3:
+                    display_zoom_percent_ = std::clamp(display_zoom_percent_ + delta, 75, 150);
+                    show_toast("SCREEN SIZE: " + std::to_string(display_zoom_percent_) + "%");
+                    break;
+                case 4:
+                    gfx_filter_ = static_cast<GraphicsFilter>((static_cast<int>(gfx_filter_) + delta + 4) % 4);
+                    show_toast(std::string("FILTER: ") + graphics_filter_name(gfx_filter_), kColCyan);
+                    break;
+                case 5:
+                    scanlines_ = static_cast<ScanlineMode>((static_cast<int>(scanlines_) + delta + 3) % 3);
+                    show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
+                    break;
+                case 6:
+                    integer_scaling_ = !integer_scaling_;
+                    show_toast(integer_scaling_ ? "INTEGER SCALING: ON" : "INTEGER SCALING: OFF");
+                    break;
+                case 7:
+                    side_gadgets_ = !side_gadgets_;
+                    show_toast(side_gadgets_ ? "M2 SIDE GADGETS: ON" : "M2 SIDE GADGETS: OFF");
+                    break;
+                case 8:
+                    hitbox_overlay_ = !hitbox_overlay_;
+                    show_toast(hitbox_overlay_ ? "HITBOX OVERLAY: ON" : "HITBOX OVERLAY: OFF");
+                    break;
+                case 9: {
+                    int v = muted_ ? 0 : volume_percent_;
+                    v += delta * 10;
+                    if (v < 0) v = 100;
+                    if (v > 100) v = 0;
+                    muted_ = (v == 0);
+                    if (v > 0) volume_percent_ = v;
+                    audio_ring.muted = muted_;
+                    audio_ring.volume_percent = volume_percent_;
+                    break;
+                }
+                default: break;
+            }
+            save_live_config();
+        } else if (pause_tab == ui::kPauseTabControls) {
+            if (pause_cursor == 0) {
                 autofire_rate_ = static_cast<AutofireRate>((static_cast<int>(autofire_rate_) + delta + 5) % 5);
                 autofire_gen.reset();
-                break;
-            case 9: hitbox_overlay_ = !hitbox_overlay_; break;
-            case 10:
-                scanlines_ = static_cast<ScanlineMode>((static_cast<int>(scanlines_) + delta + 3) % 3);
-                break;
-            case 11: {
-                int v = muted_ ? 0 : volume_percent_;
-                v += delta * 10;
-                if (v < 0) v = 100;
-                if (v > 100) v = 0;
-                muted_ = (v == 0);
-                if (v > 0) volume_percent_ = v;
-                audio_ring.muted = muted_;
-                audio_ring.volume_percent = volume_percent_;
-                break;
+                save_live_config();
+                show_toast(std::string("AUTOFIRE: ") + autofire_rate_name(autofire_rate_));
+            } else if (pause_cursor >= 1 && pause_cursor <= static_cast<int>(kBindableActionCount)) {
+                remapping_active = true;
+                remapping_action = pause_cursor - 1;
+            } else if (pause_cursor == static_cast<int>(kBindableActionCount) + 1) {
+                input_remap_.reset_defaults();
+                save_live_config();
+                show_toast("CONTROLS RESET TO DEFAULTS", kColGreen);
             }
-            case 12:
-                open_operator_menu();
-                break;
-            case 13:
-                machine_.reset();
-                audio_ring.clear();
-                autofire_gen.reset();
-                close_all_menus();
-                show_toast("MACHINE RESET", kColAccent);
-                break;
-            case 14:
-                running = false;
-                break;
-            default: break;
+        } else if (pause_tab == ui::kPauseTabAbout) {
+            about_page = (about_page + delta + ui::kAboutPageCount) % ui::kAboutPageCount;
         }
     };
 
@@ -1360,23 +1495,46 @@ int ShellApp::run() {
     };
 
     auto pause_nav_dir = [&](int dx, int dy) {
-        if (dy < 0) {
-            if (menu_pane == 0) menu_action = (menu_action + kPauseActionCount - 1) % kPauseActionCount;
-            else                state_slot_ = (state_slot_ + 9) % 10;
-        } else if (dy > 0) {
-            if (menu_pane == 0) menu_action = (menu_action + 1) % kPauseActionCount;
-            else                state_slot_ = (state_slot_ + 1) % 10;
-        } else if (dx < 0) {
-            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
-                execute_pause_action(menu_action, -1);
-            } else {
-                menu_pane = 0;
+        if (remapping_active) return;
+        if (pause_tab == ui::kPauseTabAbout) {
+            if (dx < 0) about_page = (about_page + ui::kAboutPageCount - 1) % ui::kAboutPageCount;
+            else if (dx > 0) about_page = (about_page + 1) % ui::kAboutPageCount;
+            return;
+        }
+        if (pause_tab == ui::kPauseTabPractice) {
+            if (dx < 0) {
+                if (practice_pane == 1 && practice_tool_cursor == 5) execute_pause_confirm(-1);
+                else practice_pane = 0;
+            } else if (dx > 0) {
+                if (practice_pane == 1 && practice_tool_cursor == 5) execute_pause_confirm(+1);
+                else practice_pane = 1;
+            } else if (dy != 0) {
+                if (practice_pane == 0) {
+                    practice_preset_cursor = (practice_preset_cursor + dy + kPracticePresetCount) % kPracticePresetCount;
+                } else {
+                    const int n = pause_tab_row_count(ui::kPauseTabPractice);
+                    practice_tool_cursor = (practice_tool_cursor + dy + n) % n;
+                }
             }
-        } else if (dx > 0) {
-            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
-                execute_pause_action(menu_action, +1);
-            } else {
-                menu_pane = 1;
+            return;
+        }
+        if (pause_tab == ui::kPauseTabStates) {
+            if (dx != 0) {
+                pause_cursor = (pause_cursor + 5) % 10;
+            } else if (dy != 0) {
+                pause_cursor = (pause_cursor + dy + 10) % 10;
+            }
+            state_slot_ = pause_cursor;
+            return;
+        }
+        const int n = pause_tab_row_count(pause_tab);
+        if (dy != 0) {
+            pause_cursor = (pause_cursor + dy + n) % n;
+        } else if (dx != 0) {
+            if (pause_tab == ui::kPauseTabDisplay ||
+                (pause_tab == ui::kPauseTabResume && pause_cursor == 3) ||
+                (pause_tab == ui::kPauseTabControls && pause_cursor == 0)) {
+                execute_pause_confirm(dx);
             }
         }
     };
@@ -1395,18 +1553,24 @@ int ShellApp::run() {
         int cur_w = 0, cur_h = 0;
         SDL_GetRendererOutputSize(renderer, &cur_w, &cur_h);
 
-        // Compute centered Pause / Operator Menu rect for mouse hit-testing
+        // Compute centered Operator Menu & 6-Tab Pause Menu rects for crisp rendering + mouse hit-testing
         {
             const double ma = static_cast<double>(kMenuW) / static_cast<double>(kMenuH);
             const int max_w = static_cast<int>(cur_w * 0.90);
             const int max_h = static_cast<int>(cur_h * 0.90);
             int mw = std::min(kMenuW * 2, max_w);
             int mh = static_cast<int>(mw / ma + 0.5);
-            if (mh > max_h) {
-                mh = max_h;
-                mw = static_cast<int>(mh * ma + 0.5);
-            }
+            if (mh > max_h) { mh = max_h; mw = static_cast<int>(mh * ma + 0.5); }
             pause_dst_rect = { (cur_w - mw) / 2, (cur_h - mh) / 2, mw, mh };
+
+            const double va = static_cast<double>(ui::kPauseCanvasW) / static_cast<double>(ui::kPauseCanvasH);
+            int vw = std::min(static_cast<int>(cur_w * 0.94), ui::kPauseCanvasW * 2);
+            int vh = static_cast<int>(vw / va + 0.5);
+            if (vh > static_cast<int>(cur_h * 0.94)) {
+                vh = static_cast<int>(cur_h * 0.94);
+                vw = static_cast<int>(vh * va + 0.5);
+            }
+            pause_v2_dst_rect = { (cur_w - vw) / 2, (cur_h - vh) / 2, vw, vh };
         }
 
         SDL_Event ev;
@@ -1494,8 +1658,38 @@ int ShellApp::run() {
                 }
             } else if (pause_menu_open_) {
                 // ============================================================
-                // Pause & Savestate Menu Input Handling (Keyboard / Pad / Stick / Mouse)
+                // 6-Tab Bee Storm Tactical Pause Menu + Live Controls Remapper
                 // ============================================================
+                if (remapping_active) {
+                    const auto act = static_cast<BindableAction>(
+                        std::clamp(remapping_action, 0, static_cast<int>(kBindableActionCount) - 1));
+                    if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
+                        if (ev.key.keysym.sym == SDLK_ESCAPE) {
+                            remapping_active = false;
+                            show_toast("REMAP CANCELLED");
+                        } else {
+                            input_remap_.binding(act).key_primary = static_cast<int>(ev.key.keysym.scancode);
+                            remapping_active = false;
+                            save_live_config();
+                            show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
+                                       scancode_display_name(input_remap_.binding(act).key_primary), kColGreen);
+                        }
+                    } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                        input_remap_.binding(act).pad_button = static_cast<int>(ev.cbutton.button);
+                        remapping_active = false;
+                        save_live_config();
+                        show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
+                                   pad_button_display_name(input_remap_.binding(act).pad_button), kColGreen);
+                    } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
+                        input_remap_.binding(act).raw_joy_button = static_cast<int>(ev.jbutton.button);
+                        remapping_active = false;
+                        save_live_config();
+                        show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
+                                   raw_joy_button_display_name(input_remap_.binding(act).raw_joy_button), kColGreen);
+                    }
+                    continue;
+                }
+
                 if (ev.type == SDL_KEYDOWN) {
                     const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
                     if (alt_held && (ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER)) {
@@ -1511,55 +1705,68 @@ int ShellApp::run() {
                         case SDLK_F2:
                             open_operator_menu();
                             break;
+                        case SDLK_q:
+                            switch_pause_tab(-1);
+                            break;
+                        case SDLK_e:
+                            switch_pause_tab(+1);
+                            break;
                         case SDLK_TAB:
-                            menu_pane = 1 - menu_pane;
+                            if (pause_tab == ui::kPauseTabPractice) practice_pane = 1 - practice_pane;
+                            else switch_pause_tab(+1);
                             break;
                         case SDLK_UP:
                         case SDLK_w:
                             pause_nav_dir(0, -1);
                             break;
                         case SDLK_DOWN:
+                            pause_nav_dir(0, +1);
+                            break;
                         case SDLK_s:
-                            if (ev.key.keysym.sym == SDLK_s && menu_pane == 1) {
+                            if (pause_tab == ui::kPauseTabStates) {
+                                state_slot_ = std::clamp(pause_cursor, 0, 9);
                                 do_save_state();
+                            } else if (pause_tab == ui::kPauseTabPractice && practice_pane == 0) {
+                                const int pid = std::clamp(practice_preset_cursor, 0, kPracticePresetCount - 1);
+                                if (capture_practice_preset(machine_, practice_dir, roms_.set_name, pid)) {
+                                    active_practice_preset = pid;
+                                    refresh_practice_and_replays();
+                                    show_toast(std::string("CAPTURED PRESET: ") + practice_preset_catalog()[static_cast<size_t>(pid)].short_tag, kColGreen);
+                                }
                             } else {
                                 pause_nav_dir(0, +1);
                             }
                             break;
                         case SDLK_LEFT:
                         case SDLK_a:
-                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
-                                execute_pause_action(menu_action, -1);
-                            } else {
-                                menu_pane = 1 - menu_pane;
-                            }
+                            pause_nav_dir(-1, 0);
                             break;
                         case SDLK_RIGHT:
                         case SDLK_d:
-                            if (menu_pane == 0 && menu_action >= 3 && menu_action <= 11) {
-                                execute_pause_action(menu_action, +1);
-                            } else {
-                                menu_pane = 1 - menu_pane;
-                            }
+                            pause_nav_dir(+1, 0);
                             break;
                         case SDLK_PAGEUP:
-                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, +5);
+                            if (pause_tab == ui::kPauseTabDisplay && pause_cursor == 3) execute_pause_confirm(+5);
                             break;
                         case SDLK_PAGEDOWN:
-                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, -5);
+                            if (pause_tab == ui::kPauseTabDisplay && pause_cursor == 3) execute_pause_confirm(-5);
+                            break;
+                        case SDLK_DELETE:
+                        case SDLK_BACKSPACE:
+                            if (pause_tab == ui::kPauseTabStates) {
+                                do_clear_state_slot(std::clamp(pause_cursor, 0, 9));
+                            } else if (pause_tab == ui::kPauseTabControls &&
+                                       pause_cursor >= 1 && pause_cursor <= static_cast<int>(kBindableActionCount)) {
+                                const auto act = static_cast<BindableAction>(pause_cursor - 1);
+                                input_remap_.binding(act) = { -1, -1, -1, -1 };
+                                save_live_config();
+                                show_toast(std::string("CLEARED ") + bindable_action_name(act), kColAccent);
+                            }
                             break;
                         case SDLK_RETURN:
                         case SDLK_KP_ENTER:
                         case SDLK_SPACE:
-                            if (menu_pane == 0) {
-                                execute_pause_action(menu_action, +1);
-                            } else {
-                                if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                    if (do_load_state()) close_all_menus();
-                                } else {
-                                    do_save_state();
-                                }
-                            }
+                            execute_pause_confirm(+1);
                             break;
                         case SDLK_F1:
                             do_save_state();
@@ -1573,9 +1780,11 @@ int ShellApp::run() {
                             break;
                         case SDLK_LEFTBRACKET:
                             state_slot_ = (state_slot_ + 9) % 10;
+                            if (pause_tab == ui::kPauseTabStates) pause_cursor = state_slot_;
                             break;
                         case SDLK_RIGHTBRACKET:
                             state_slot_ = (state_slot_ + 1) % 10;
+                            if (pause_tab == ui::kPauseTabStates) pause_cursor = state_slot_;
                             break;
                         default: break;
                     }
@@ -1586,17 +1795,39 @@ int ShellApp::run() {
                             close_all_menus();
                             break;
                         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, -5);
-                            else menu_pane = 1 - menu_pane;
+                            switch_pause_tab(-1);
                             break;
                         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, +5);
-                            else menu_pane = 1 - menu_pane;
-                            break;
-                        case SDL_CONTROLLER_BUTTON_Y:
-                            menu_pane = 1 - menu_pane;
+                            switch_pause_tab(+1);
                             break;
                         case SDL_CONTROLLER_BUTTON_X:
+                            if (pause_tab == ui::kPauseTabStates) {
+                                state_slot_ = std::clamp(pause_cursor, 0, 9);
+                                do_save_state();
+                            } else if (pause_tab == ui::kPauseTabPractice && practice_pane == 0) {
+                                const int pid = std::clamp(practice_preset_cursor, 0, kPracticePresetCount - 1);
+                                if (capture_practice_preset(machine_, practice_dir, roms_.set_name, pid)) {
+                                    active_practice_preset = pid;
+                                    refresh_practice_and_replays();
+                                    show_toast(std::string("CAPTURED PRESET: ") + practice_preset_catalog()[static_cast<size_t>(pid)].short_tag, kColGreen);
+                                }
+                            } else {
+                                do_save_state();
+                            }
+                            break;
+                        case SDL_CONTROLLER_BUTTON_Y:
+                            if (pause_tab == ui::kPauseTabStates) {
+                                do_clear_state_slot(std::clamp(pause_cursor, 0, 9));
+                            } else if (pause_tab == ui::kPauseTabPractice) {
+                                practice_pane = 1 - practice_pane;
+                            } else if (pause_tab == ui::kPauseTabControls &&
+                                       pause_cursor >= 1 && pause_cursor <= static_cast<int>(kBindableActionCount)) {
+                                const auto act = static_cast<BindableAction>(pause_cursor - 1);
+                                input_remap_.binding(act) = { -1, -1, -1, -1 };
+                                save_live_config();
+                                show_toast(std::string("CLEARED ") + bindable_action_name(act), kColAccent);
+                            }
+                            break;
                         case SDL_CONTROLLER_BUTTON_LEFTSTICK:
                             do_save_state();
                             break;
@@ -1605,15 +1836,7 @@ int ShellApp::run() {
                             break;
                         case SDL_CONTROLLER_BUTTON_A:
                         case SDL_CONTROLLER_BUTTON_START:
-                            if (menu_pane == 0) {
-                                execute_pause_action(menu_action, +1);
-                            } else {
-                                if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                    if (do_load_state()) close_all_menus();
-                                } else {
-                                    do_save_state();
-                                }
-                            }
+                            execute_pause_confirm(+1);
                             break;
                         default: break;
                     }
@@ -1622,56 +1845,58 @@ int ShellApp::run() {
                         case 0:
                         case 7:
                         case 9:
-                            if (menu_pane == 0) {
-                                execute_pause_action(menu_action, +1);
-                            } else {
-                                if (slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                    if (do_load_state()) close_all_menus();
-                                } else {
-                                    do_save_state();
-                                }
-                            }
+                            execute_pause_confirm(+1);
                             break;
                         case 1:
                             close_all_menus();
                             break;
-                        case 2:
                         case 4:
-                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, -5);
-                            else menu_pane = 1 - menu_pane;
+                            switch_pause_tab(-1);
                             break;
                         case 5:
-                            if (menu_pane == 0 && menu_action == 4) execute_pause_action(4, +5);
-                            else menu_pane = 1 - menu_pane;
+                            switch_pause_tab(+1);
                             break;
                         case 3:
-                            do_save_state();
+                            if (pause_tab == ui::kPauseTabPractice && practice_pane == 0) {
+                                const int pid = std::clamp(practice_preset_cursor, 0, kPracticePresetCount - 1);
+                                if (capture_practice_preset(machine_, practice_dir, roms_.set_name, pid)) {
+                                    active_practice_preset = pid;
+                                    refresh_practice_and_replays();
+                                    show_toast("CAPTURED PRESET", kColGreen);
+                                }
+                            } else {
+                                do_save_state();
+                            }
                             break;
                         default: break;
                     }
                 } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
-                    if (pause_dst_rect.w > 0 && pause_dst_rect.h > 0) {
-                        const int mx = (ev.button.x - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
-                        const int my = (ev.button.y - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
-                        // Action rows (x: 18..282, y: 65..365)
-                        if (mx >= 18 && mx < 282 && my >= 65 && my < 65 + kPauseActionCount * 20) {
-                            menu_pane = 0;
-                            menu_action = (my - 65) / 20;
-                            execute_pause_action(menu_action, +1);
-                        }
-                        // Slot rows (x: 302..582, y: 66..336)
-                        if (mx >= 302 && mx < 582 && my >= 66 && my < 66 + 10 * 27) {
-                            menu_pane = 1;
-                            state_slot_ = (my - 66) / 27;
-                            if (ev.button.clicks >= 2 && slot_metas[static_cast<size_t>(state_slot_)].exists) {
-                                if (do_load_state()) close_all_menus();
+                    if (pause_v2_dst_rect.w > 0 && pause_v2_dst_rect.h > 0) {
+                        const int mx = (ev.button.x - pause_v2_dst_rect.x) * ui::kPauseCanvasW / pause_v2_dst_rect.w;
+                        const int my = (ev.button.y - pause_v2_dst_rect.y) * ui::kPauseCanvasH / pause_v2_dst_rect.h;
+                        // Top 6-tab bar click (y: 60..92)
+                        if (my >= 60 && my <= 92 && mx >= 54 && mx <= ui::kPauseCanvasW - 54) {
+                            const int tw = (ui::kPauseCanvasW - 108) / ui::kPauseTabCount;
+                            const int target_tab = std::clamp((mx - 54) / tw, 0, ui::kPauseTabCount - 1);
+                            pause_tab = target_tab;
+                            pause_cursor = (pause_tab == ui::kPauseTabStates) ? state_slot_ : 0;
+                        } else if (pause_tab == ui::kPauseTabResume) {
+                            if (mx >= 32 && mx < 484 && my >= 122 && my < 472) {
+                                const int idx = (my - 122) / 50;
+                                if (idx >= 0 && idx < 7) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
-                        }
-                        // SAVE / LOAD buttons
-                        if (mx >= 306 && mx < 436 && my >= 342 && my < 370) {
-                            do_save_state();
-                        } else if (mx >= 448 && mx < 578 && my >= 342 && my < 370) {
-                            if (do_load_state()) close_all_menus();
+                        } else if (pause_tab == ui::kPauseTabDisplay) {
+                            if (mx >= 32 && mx < ui::kPauseCanvasW - 32 && my >= 118 && my < 488) {
+                                const int idx = (my - 118) / 37;
+                                if (idx >= 0 && idx < 10) {
+                                    pause_cursor = idx;
+                                    execute_pause_confirm((mx < ui::kPauseCanvasW / 2) ? -1 : +1);
+                                }
+                            }
+                        } else if (pause_tab == ui::kPauseTabAbout) {
+                            if (my >= 104 && my <= 138) {
+                                pause_nav_dir((mx < ui::kPauseCanvasW / 2) ? -1 : +1, 0);
+                            }
                         }
                     }
                 }
@@ -1680,11 +1905,15 @@ int ShellApp::run() {
                 // Live Gameplay Input & QoL Hotkeys
                 // ============================================================
                 if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) {
+                    const int btn = static_cast<int>(ev.cbutton.button);
+                    if (btn == input_remap_.binding(BindableAction::QuickSave).pad_button) {
                         do_save_state();
-                    } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+                    } else if (btn == input_remap_.binding(BindableAction::QuickLoad).pad_button) {
                         do_load_state();
-                    } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                    } else if (btn == input_remap_.binding(BindableAction::PracticeRestart).pad_button) {
+                        do_practice_restart();
+                    } else if (btn == input_remap_.binding(BindableAction::PauseMenu).pad_button ||
+                               ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
                         open_pause_menu();
                     } else if (pad.controller &&
                                ((ev.cbutton.button == SDL_CONTROLLER_BUTTON_START &&
@@ -1699,20 +1928,24 @@ int ShellApp::run() {
                         toggle_fullscreen();
                         continue;
                     }
-                    switch (ev.key.keysym.sym) {
-                        case SDLK_ESCAPE:
-                        case SDLK_p:
-                        case SDLK_F5:
-                            open_pause_menu();
-                            break;
+                    const int sc = static_cast<int>(ev.key.keysym.scancode);
+                    auto matches_act = [&](BindableAction a) -> bool {
+                        const auto& b = input_remap_.binding(a);
+                        return (b.key_primary >= 0 && sc == b.key_primary) ||
+                               (b.key_secondary >= 0 && sc == b.key_secondary);
+                    };
+
+                    if (matches_act(BindableAction::PauseMenu) || ev.key.keysym.sym == SDLK_F5) {
+                        open_pause_menu();
+                    } else if (matches_act(BindableAction::QuickSave)) {
+                        do_save_state();
+                    } else if (matches_act(BindableAction::QuickLoad)) {
+                        do_load_state();
+                    } else if (matches_act(BindableAction::PracticeRestart)) {
+                        do_practice_restart();
+                    } else switch (ev.key.keysym.sym) {
                         case SDLK_F2:
                             open_operator_menu();
-                            break;
-                        case SDLK_F1:
-                            do_save_state();
-                            break;
-                        case SDLK_F9:
-                            do_load_state();
                             break;
                         case SDLK_LEFTBRACKET:
                             state_slot_ = (state_slot_ + 9) % 10;
@@ -1725,6 +1958,7 @@ int ShellApp::run() {
                                        (slot_metas[static_cast<size_t>(state_slot_)].exists ? " [SAVED]" : " [EMPTY]"));
                             break;
                         case SDLK_F3:
+                            replay_player.stop();
                             machine_.reset();
                             audio_ring.clear();
                             autofire_gen.reset();
@@ -1768,6 +2002,11 @@ int ShellApp::run() {
                         case SDLK_g:
                             scanlines_ = static_cast<ScanlineMode>((static_cast<uint8_t>(scanlines_) + 1u) % 3u);
                             show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
+                            break;
+                        case SDLK_u:
+                            gfx_filter_ = static_cast<GraphicsFilter>((static_cast<uint8_t>(gfx_filter_) + 1u) % 4u);
+                            save_live_config();
+                            show_toast(std::string("HD FILTER: ") + graphics_filter_name(gfx_filter_), kColCyan);
                             break;
                         case SDLK_i:
                             integer_scaling_ = !integer_scaling_;
@@ -1820,8 +2059,8 @@ int ShellApp::run() {
             int dx = 0, dy = 0;
             menu_nav.poll(pad.controller, pad.joystick, 140u, dx, dy);
             if (dx != 0 || dy != 0) operator_nav_dir(dx, dy);
-        } else if (pause_menu_open_) {
-            const uint32_t rep = (menu_pane == 0 && menu_action == 4) ? 65u : 135u;
+        } else if (pause_menu_open_ && !remapping_active) {
+            const uint32_t rep = (pause_tab == ui::kPauseTabDisplay && pause_cursor == 3) ? 65u : 135u;
             int dx = 0, dy = 0;
             menu_nav.poll(pad.controller, pad.joystick, rep, dx, dy);
             if (dx != 0 || dy != 0) pause_nav_dir(dx, dy);
@@ -1829,22 +2068,35 @@ int ShellApp::run() {
 
         const uint8_t* keys = SDL_GetKeyboardState(nullptr);
         bool rapid_fire_held = false;
+        AutofireRate frame_af_rate = autofire_rate_;
         if (!pause_menu_open_ && !operator_menu_open_) {
-            update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys);
-            pad.merge_into(machine_.inputs(), rapid_fire_held);
-            if (test_pulse_frames > 0) {
-                machine_.inputs().test_btn = true;
-                --test_pulse_frames;
+            if (replay_player.is_playing()) {
+                if (!replay_player.next_frame(machine_.inputs(), rapid_fire_held, frame_af_rate)) {
+                    show_toast("REPLAY FINISHED", kColCyan);
+                }
+            } else {
+                update_inputs_from_keyboard(machine_.inputs(), rapid_fire_held, keys, input_remap_);
+                pad.merge_into(machine_.inputs(), rapid_fire_held, input_remap_);
+                if (test_pulse_frames > 0) {
+                    machine_.inputs().test_btn = true;
+                    --test_pulse_frames;
+                }
             }
         }
 
         if (!paused_ || step_one_frame) {
             const bool stepped = step_one_frame;
             step_one_frame = false;
-            if (autofire_gen.tick(rapid_fire_held, autofire_rate_)) {
+            if (replay_recorder.is_recording() && !replay_player.is_playing()) {
+                replay_recorder.record_frame(machine_.inputs(), rapid_fire_held, frame_af_rate);
+            }
+            if (autofire_gen.tick(rapid_fire_held, frame_af_rate)) {
                 machine_.inputs().p1_b1 = true;
             }
             machine_.run_frame();
+            if (!replay_player.is_playing() && !replay_recorder.is_recording()) {
+                practice_tick_modifiers(machine_, practice_mods);
+            }
             if (audio_dev != 0) {
                 machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
                 if (!stepped && practice_speed_ == PracticeSpeed::Full) {
@@ -1882,7 +2134,6 @@ int ShellApp::run() {
             base_h = static_cast<int>(cur_w / src_aspect + 0.5);
         }
 
-        // Apply uniform zoom (75%..150%) to BOTH width and height so aspect ratio is ALWAYS preserved
         const double zoom = static_cast<double>(std::clamp(display_zoom_percent_, 75, 150)) / 100.0;
         SDL_Rect dst_rect{};
         dst_rect.w = std::max(64, static_cast<int>(base_w * zoom + 0.5));
@@ -1890,7 +2141,6 @@ int ShellApp::run() {
         dst_rect.x = (cur_w - dst_rect.w) / 2;
         dst_rect.y = (cur_h - dst_rect.h) / 2;
 
-        // Determine if widescreen sidebars have enough room in the pillarbox margins
         const int left_margin  = std::max(0, dst_rect.x);
         const int right_margin = std::max(0, cur_w - (dst_rect.x + dst_rect.w));
         const bool show_sidebars = side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
@@ -1921,26 +2171,41 @@ int ShellApp::run() {
                               measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
             }
             if (tate_mode_) {
-                std::snprintf(line2, sizeof(line2), "S%d:%c AF:%-4s V:%3s %s",
+                std::snprintf(line2, sizeof(line2), "S%d:%c AF:%-4s %s %s",
                               state_slot_,
                               slot_metas[static_cast<size_t>(state_slot_)].exists ? '*' : '-',
                               autofire_rate_short(autofire_rate_),
-                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
+                              graphics_filter_short(gfx_filter_),
                               hitbox_overlay_ ? "HB" : "");
             } else {
-                std::snprintf(line2, sizeof(line2), "SLOT:%d(%s) AF:%-4s VOL:%3s%% SPR:%3d VOX:%2d %s",
+                std::snprintf(line2, sizeof(line2), "SLOT:%d(%s) AF:%-4s FLT:%-7s SPR:%3d VOX:%2d",
                               state_slot_,
                               slot_metas[static_cast<size_t>(state_slot_)].exists ? "SAVED" : "EMPTY",
                               autofire_rate_short(autofire_rate_),
-                              muted_ ? "MUT" : std::to_string(volume_percent_).c_str(),
+                              graphics_filter_short(gfx_filter_),
                               machine_.video().last_sprite_count(),
-                              machine_.sound().active_voices(),
-                              hitbox_overlay_ ? "[HITBOX]" : "");
+                              machine_.sound().active_voices());
             }
             draw_text_argb(display_buf.data(), dw, dh, 4, 2, line1,
                            paused_ ? 0xFFF5A623u : (machine_.reached_cart_code() ? 0xFF4CD964u : 0xFFF5A623u), 0, 1);
             draw_text_argb(display_buf.data(), dw, dh, 4, 12, line2, kColCyan, 0, 1);
             draw_compact_input_pill(display_buf.data(), dw, dh, machine_.inputs(), rapid_fire_held);
+        }
+
+        // Live REC / PLAY / PRACTICE DRILL tiny badge at bottom-left of playfield
+        if (replay_recorder.is_recording()) {
+            char b[32];
+            std::snprintf(b, sizeof(b), "REC %u", replay_recorder.frame_count());
+            fill_rect_argb(display_buf.data(), dw, dh, 4, dh - 14, 62, 11, 0xD8380C14u);
+            draw_text_argb(display_buf.data(), dw, dh, 7, dh - 12, b, kColRed, 0, 1);
+        } else if (replay_player.is_playing()) {
+            char b[32];
+            std::snprintf(b, sizeof(b), "PLAY %u/%u", replay_player.frame_index(), replay_player.total_frames());
+            fill_rect_argb(display_buf.data(), dw, dh, 4, dh - 14, 88, 11, 0xD80E2232u);
+            draw_text_argb(display_buf.data(), dw, dh, 7, dh - 12, b, kColCyan, 0, 1);
+        } else if (practice_mods.invincible_drill) {
+            fill_rect_argb(display_buf.data(), dw, dh, 4, dh - 14, 62, 11, 0xD82A200Au);
+            draw_text_argb(display_buf.data(), dw, dh, 7, dh - 12, "PRACTICE", kColAccent, 0, 1);
         }
 
         // Timed Toast Notification Banner
@@ -1953,8 +2218,16 @@ int ShellApp::run() {
             draw_text_argb(display_buf.data(), dw, dh, tx + 6, ty + 4, toast_msg.c_str(), toast_color, 0, 1);
         }
 
-        SDL_Texture* active_tex = tate_mode_ ? tex_tate : tex_land;
-        SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
+        // Upload native 1x OR real-time 2x HD-filtered texture (Scale2x / xBR-Lite HD / CRT Phosphor)
+        SDL_Texture* active_tex = nullptr;
+        if (gfx_filter_ == GraphicsFilter::SharpPixel) {
+            active_tex = tate_mode_ ? tex_tate : tex_land;
+            SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
+        } else {
+            apply_graphics_filter_2x(gfx_filter_, display_buf.data(), dw, dh, filtered_buf.data());
+            active_tex = tate_mode_ ? tex_tate_2x : tex_land_2x;
+            SDL_UpdateTexture(active_tex, nullptr, filtered_buf.data(), (dw * 2) * static_cast<int>(sizeof(uint32_t)));
+        }
 
         SDL_SetRenderDrawColor(renderer, 8, 10, 16, 255);
         SDL_RenderClear(renderer);
@@ -1999,10 +2272,10 @@ int ShellApp::run() {
             SDL_RenderCopy(renderer, tex_right_side, nullptr, &r_rect);
         }
 
-        // Draw In-Game Pause Menu or Standalone Arcade Operator Menu Modal if open
+        // Draw In-Game 6-Tab Bee Storm Pause Menu OR Standalone Arcade Operator Menu Modal
         if (pause_menu_open_ || operator_menu_open_) {
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 168);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 178);
             SDL_Rect full_screen{0, 0, cur_w, cur_h};
             SDL_RenderFillRect(renderer, &full_screen);
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
@@ -2010,14 +2283,60 @@ int ShellApp::run() {
             if (operator_menu_open_) {
                 render_operator_menu(pause_buf.data(), op_sel, roms_, machine_.inputs(),
                                      nv_snap_count, last_nv_snap);
+                SDL_UpdateTexture(tex_pause, nullptr, pause_buf.data(), kMenuW * 4);
+                SDL_RenderCopy(renderer, tex_pause, nullptr, &pause_dst_rect);
             } else {
-                render_pause_menu(pause_buf.data(), menu_pane, menu_action, state_slot_, slot_metas,
-                                  fullscreen_, display_zoom_percent_, arcade_aspect_,
-                                  side_gadgets_, practice_speed_, autofire_rate_,
-                                  hitbox_overlay_, scanlines_, volume_percent_, muted_);
+                ui::PauseMenuView pv{};
+                pv.active_tab = pause_tab;
+                pv.cursor = pause_cursor;
+                pv.practice_pane = practice_pane;
+                pv.practice_preset_cursor = practice_preset_cursor;
+                pv.practice_tool_cursor = practice_tool_cursor;
+                pv.active_practice_preset = active_practice_preset;
+                pv.about_page = about_page;
+                pv.remapping_active = remapping_active;
+                pv.remapping_action = remapping_action;
+                pv.roms = &roms_;
+                pv.native_mode = is_native;
+                pv.telemetry = tracker.telemetry();
+                pv.active_slot = state_slot_;
+                for (int s = 0; s < 10; ++s) {
+                    pv.slots[static_cast<size_t>(s)] = {
+                        slot_metas[static_cast<size_t>(s)].exists,
+                        slot_metas[static_cast<size_t>(s)].payload_size,
+                        slot_metas[static_cast<size_t>(s)].timestamp_str
+                    };
+                }
+                pv.fullscreen = fullscreen_;
+                pv.tate_mode = tate_mode_;
+                pv.arcade_aspect = arcade_aspect_;
+                pv.display_zoom_percent = display_zoom_percent_;
+                pv.gfx_filter = gfx_filter_;
+                pv.scanlines = scanlines_;
+                pv.side_gadgets = side_gadgets_;
+                pv.hitbox_overlay = hitbox_overlay_;
+                pv.integer_scaling = integer_scaling_;
+                pv.volume_percent = volume_percent_;
+                pv.muted = muted_;
+                pv.autofire_rate = autofire_rate_;
+                pv.practice_speed = practice_speed_;
+                pv.practice_mods = practice_mods;
+                pv.input_remap = &input_remap_;
+                pv.presets = practice_presets;
+                pv.replay_recording = replay_recorder.is_recording();
+                pv.replay_rec_frames = replay_recorder.frame_count();
+                pv.replay_playing = replay_player.is_playing();
+                pv.replay_play_frame = replay_player.frame_index();
+                pv.replay_play_total = replay_player.total_frames();
+                pv.replays = saved_replays;
+                if (!toast_msg.empty() && SDL_GetTicks() < toast_until_ms) {
+                    pv.status_banner = toast_msg;
+                }
+
+                ui::render_pause_menu_v2(pause_v2_buf.data(), pv);
+                SDL_UpdateTexture(tex_pause_v2, nullptr, pause_v2_buf.data(), ui::kPauseCanvasW * 4);
+                SDL_RenderCopy(renderer, tex_pause_v2, nullptr, &pause_v2_dst_rect);
             }
-            SDL_UpdateTexture(tex_pause, nullptr, pause_buf.data(), kMenuW * 4);
-            SDL_RenderCopy(renderer, tex_pause, nullptr, &pause_dst_rect);
         }
 
         SDL_RenderPresent(renderer);
@@ -2050,9 +2369,12 @@ int ShellApp::run() {
         SDL_CloseAudioDevice(audio_dev);
     }
     pad.close();
+    SDL_DestroyTexture(tex_pause_v2);
     SDL_DestroyTexture(tex_pause);
     SDL_DestroyTexture(tex_right_side);
     SDL_DestroyTexture(tex_left_side);
+    SDL_DestroyTexture(tex_tate_2x);
+    SDL_DestroyTexture(tex_land_2x);
     SDL_DestroyTexture(tex_tate);
     SDL_DestroyTexture(tex_land);
     SDL_DestroyRenderer(renderer);

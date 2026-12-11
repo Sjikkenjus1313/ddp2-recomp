@@ -1,4 +1,5 @@
 #include "ddp2/crc32.h"
+#include "ddp2/recomp/arm7_recompiler.h"
 #include "ddp2/recomp/m68k_recompiler.h"
 #include "ddp2/rom_loader.h"
 #include "ddp2/rom_manifest.h"
@@ -16,13 +17,14 @@ namespace {
 
 void print_usage(const char* prog) {
     std::cout
-        << "DoDonPachi II: Bee Storm - MC68000 -> C++20 Static Recompiler (Milestone 3/4)\n\n"
+        << "DoDonPachi II: Bee Storm - MC68000 & ARM7TDMI -> C++20 Static Recompiler\n\n"
         << "Usage:\n"
         << "  " << prog << " [ROM_DIR] -o <OUTPUT_DIR> [options]\n\n"
         << "Options:\n"
         << "  --rom-dir <path>         Directory containing ddp2*.zip / pgm.zip\n"
         << "  -o, --out <dir>          Output directory for generated C++20 files (default: ./generated)\n"
         << "  --all-versions           Lift ALL detected versions (v102/v101/v100) into one multi-version binary\n"
+        << "  --arm7                   Also lift IGS027A ARM7TDMI protection ROMs (ARM32 + Thumb16) to C++20\n"
         << "  --version <100|101|102>  Lift a specific DDP2 version only (default: auto-detect)\n"
         << "  --region <reg>           world|japan|hk|korea|taiwan|china\n"
         << "  --bios <v1|v2>           Select PGM BIOS revision\n"
@@ -34,7 +36,7 @@ void print_usage(const char* prog) {
 }
 
 std::filesystem::path default_rom_dir() {
-    const char* candidates[] = { "R:/DDP2recomp", "/r/DDP2recomp", "./roms", "." };
+    const char* candidates[] = { "./roms", "." };
     for (const char* c : candidates) {
         std::error_code ec;
         std::filesystem::path p(c);
@@ -73,6 +75,7 @@ int main(int argc, char** argv) {
     std::vector<std::filesystem::path> trace_files;
     bool rom_dir_set = false;
     bool all_versions = false;
+    bool lift_arm7 = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -86,6 +89,8 @@ int main(int argc, char** argv) {
             out_dir = argv[++i];
         } else if (arg == "--all-versions") {
             all_versions = true;
+        } else if (arg == "--arm7") {
+            lift_arm7 = true;
         } else if (arg == "--version" && i + 1 < argc) {
             auto v = ddp2::parse_version(argv[++i]);
             if (!v) { std::cerr << "Invalid --version\n"; return 2; }
@@ -225,5 +230,36 @@ int main(int argc, char** argv) {
 
     std::cout << "[Recomp] Emitted unified multi-version registry for " << module_tags.size()
               << " version(s) -> " << (out_dir / "recomp_dispatch.cpp").string() << "\n";
+
+    if (lift_arm7) {
+        const ddp2::LoadedRomSet arm_probe = ddp2::load_and_verify_roms(load_opts);
+        if (arm_probe.all_required_ok && !arm_probe.prot_arm_int.empty()) {
+            ddp2::recomp::Arm7Recompiler arm_recomp;
+            ddp2::recomp::Arm7RecompOptions aopts;
+            aopts.region_tag = ddp2::region_to_short_code(arm_probe.region);
+            for (char& ch : aopts.region_tag) {
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            }
+            aopts.out_dir = out_dir;
+            aopts.int_crc32 = ddp2::crc32_compute(arm_probe.prot_arm_int.data(), arm_probe.prot_arm_int.size());
+            if (!arm_probe.prot_arm_ext.empty()) {
+                aopts.ext_crc32 = ddp2::crc32_compute(arm_probe.prot_arm_ext.data(), arm_probe.prot_arm_ext.size());
+            }
+            const auto arep = arm_recomp.recompile(arm_probe.prot_arm_int, arm_probe.prot_arm_ext, aopts);
+            if (arep.ok) {
+                std::cout << "================================================================================\n";
+                std::cout << " IGS027A ARM7TDMI -> C++20 Static Recompilation Report (" << aopts.region_tag << ")\n";
+                std::cout << "================================================================================\n";
+                std::cout << " ARM32 Blocks / Insns  : " << arep.arm_blocks << " blocks / " << arep.arm_insns << " insns\n";
+                std::cout << " Thumb16 Blocks / Insns: " << arep.thumb_blocks << " blocks / " << arep.thumb_insns << " insns\n";
+                std::cout << " Native Fast / Fallback: " << arep.lifted_fast_insns << " fast / " << arep.fallback_insns << " fallback\n";
+                std::cout << " Output File           : " << arep.emitted_cpp.string() << "\n";
+                std::printf(" Elapsed Time          : %.1f ms\n", arep.elapsed_ms);
+                std::cout << "================================================================================\n";
+            } else {
+                std::cerr << "[ARM7 Recomp] Warning: " << arep.error << "\n";
+            }
+        }
+    }
     return 0;
 }

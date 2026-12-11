@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace ddp2::hw {
@@ -52,14 +53,56 @@ public:
     /// Execute a single instruction (ARM or Thumb, checking pending FIQ/IRQ first); returns cycle cost.
     int step();
 
-    // Register accessors (for diagnostics & unit tests)
+    // Register accessors (for diagnostics, unit tests & statically lifted ARM7 blocks)
     uint32_t reg(int idx) const { return r_[idx & 15]; }
     void set_reg(int idx, uint32_t val) { r_[idx & 15] = val; }
+    uint32_t& reg_ref(int idx) { return r_[idx & 15]; }
     uint32_t pc() const { return r_[15]; }
+    void set_pc(uint32_t val) { r_[15] = val; }
     uint32_t cpsr() const { return cpsr_; }
     bool thumb_mode() const { return (cpsr_ & kFlagT) != 0; }
     void set_cpsr(uint32_t val);
+    Arm7Bus* bus() const { return bus_; }
     uint64_t total_instructions() const { return total_insns_; }
+    void add_executed_insns(uint64_t n) { total_insns_ += n; }
+
+    // Helpers invoked by statically recompiled ARM7/Thumb C++20 basic blocks
+    bool eval_cond(uint32_t cond) const { return check_cond(cond); }
+    void update_nz(uint32_t res) { set_nz(res); }
+    uint32_t op_add(uint32_t a, uint32_t b, bool s) { return alu_add(a, b, s); }
+    uint32_t op_sub(uint32_t a, uint32_t b, bool s) { return alu_sub(a, b, s); }
+    void op_bx(uint32_t target) {
+        if (target & 1u) {
+            cpsr_ |= kFlagT;
+            r_[15] = target & ~1u;
+        } else {
+            cpsr_ &= ~kFlagT;
+            r_[15] = target & ~3u;
+        }
+    }
+    int step_no_irq();
+
+    // Optional statically recompiled ARM7TDMI module (Milestone 6)
+    using RecompBlockFn = int (*)(Arm7Cpu& cpu);
+    struct RecompEntry {
+        uint32_t      addr;
+        uint8_t       thumb;
+        RecompBlockFn fn;
+    };
+    struct RecompModule {
+        const char*        region_name;
+        uint32_t           int_crc32;
+        uint32_t           ext_crc32;
+        size_t             block_count;
+        size_t             insn_count;
+        const RecompEntry* entries;
+        size_t             entry_count;
+    };
+
+    void set_recomp_module(const RecompModule* mod) { recomp_mod_ = mod; }
+    const RecompModule* recomp_module() const { return recomp_mod_; }
+    uint64_t recomp_block_hits() const { return recomp_hits_; }
+    uint64_t recomp_fallback_steps() const { return recomp_misses_; }
 
     void save_state(class StateWriter& w) const;
     bool load_state(class StateReader& r);
@@ -119,6 +162,10 @@ private:
     bool fiq_line_ = false;
     bool irq_line_ = false;
     uint64_t total_insns_ = 0;
+
+    const RecompModule* recomp_mod_ = nullptr;
+    uint64_t recomp_hits_ = 0;
+    uint64_t recomp_misses_ = 0;
 };
 
 } // namespace ddp2::hw

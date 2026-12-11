@@ -1,6 +1,11 @@
-# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.0.0)
+# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.1.0)
 
-A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001), featuring an **M2 ShotTriggers–inspired** widescreen UI, **Cave Xbox 360–style** aspect-locked TATE zoom, **10-slot visual savestate browser**, **live calibrated gameplay gadgets**, and full **18-set** (3 versions × 6 regions) support.
+![DoDonPachi II: Bee Storm Tactical Banner](docs/images/bee_storm_banner.jpg)
+
+A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001), featuring a **Bee Storm Honeycomb Tactical UI**, **M2 ShotTriggers–inspired** widescreen gadgets, **real-time 2× HD pixel upscalers (`Scale2x` / `xBR-Lite HD` / `CRT Phosphor + Bloom`)**, **Stage/Boss Practice Presets**, **Deterministic Replays (`.ddp2rep`)**, an **In-Menu Controls Remapper**, an **illustrated "About This Game" encyclopedia**, and full **18-set** (3 versions × 6 regions) support.
+
+> ### 📖 [Read "About This Game" (History, Ships, Mechanics, ROM Version Differences & Hardware)](docs/ABOUT_THE_GAME.md)
+> *(Also available directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!)*
 
 > ### Legal Notice — Own Legal ROMs Required
 > **This repository and its GitHub Releases contain ZERO copyrighted ROM files, BIOS files, graphics, audio, or pre-recompiled game code.**
@@ -8,37 +13,36 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ---
 
-## Highlights (v1.0.0)
+## Highlights (v1.1.0 — Tactical Edition)
 
-- **All 18 Official Arcade Versions & Regions Supported**:
-  - Versions **ver. 102**, **ver. 101**, and **ver. 100** × **6 Regions** (**World**, **Japan**, **Hong Kong**, **Korea**, **Taiwan**, **China**), plus **PGM BIOS V2 / V1** selection.
-- **MC68000 → C++20 Static Recompiler (`ddp2_recomp`)**:
-  - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into sharded C++20 native code compiled into `ddp2_native.exe` (`100.000%` native parity verified against Musashi).
-- **Clean-Room Instant-Play PGM Runtime (`ddp2_shell`)**:
-  - Full IGS023 video (32×32 BG + rowscroll, reverse-priority Sprite DMA + zoom, 8×8 TX, xRGB555 palette, IRQ4/IRQ6), IGS027A ARM7TDMI (ARM + Thumb) protection MCU, Z80 + 32-voice ICS2115 WaveFront audio synth, V3021 RTC, and persistent battery-backed NVRAM (`.nv`).
-- **M2 ShotTriggers–Style Widescreen Side-Panel Gadgets** (Pre-Calibrated!):
-  - **Left Sidebar**: Live Total Score, All-Time Hi-Score, **Per-Stage Score vs Stage Personal Best** (persisted to `<set>_records.ini`), Stage 7 TLB (400M) unlock bar, **4-Level Shot Power Meter (`LV 1/4` → `MAX` + exact `+N` power-ups to MAX)**, Bomb Stock, Lives, Hit Chain, Energy Gauge, and Active Savestate Slot status.
-  - **Right Sidebar**: **Live Stage Boss & Midboss Vitality Meter (`0–100%` + destructible parts count + low-HP warning)**, 7-Stage Progress Ladder & Best Scores, Live 8-way Arcade Stick & Button Input Monitor, and 32-Voice ICS2115 Audio Polyphony Meter.
-- **Cave Xbox 360–Style Display Controls**:
-  - Authentic **`3:4` Arcade CRT** (default) or **`1:2` Raw Pixel** aspect ratio, **`75%–150%` Screen Size Zoom** (1% steps, aspect ratio always strictly locked), Fullscreen Desktop (`Alt+Enter`), TATE / Landscape (`F4`), CRT Scanlines (`OFF` / `25%` / `50%`), and Integer Scaling.
-- **Practice & Shmup QoL Suite**:
-  - **10-Slot Visual Savestate Browser** (`Esc` / `P` / `Guide` / `Back+Start`) with CRC32-verified full hardware states, frame counts, timestamps, and instant Quick-Save (`F1` / `L3`) & Quick-Load (`F9` / `R3`).
-  - **Standalone Arcade Operator Menu (`F2`)** for live hardware DIP switches (Free Play, BGM, Voice, Stop) and 1-click access to the PGM ROM Test Menu (Difficulty, Starting Lives, Extend).
-  - **Practice Slow-Motion** (`100%` / `50%` / `25%`) + Frame-Step (`F7`), **Live Hitbox / Sprite Overlay** (`H`), and **Frame-Accurate Autofire** (`OFF` / `30Hz` / `20Hz` / `15Hz` / `10Hz`) with dedicated Rapid-Fire button.
-- **Full Controller & Arcade Stick Support**:
-  - Hot-plug **Xbox / PlayStation / Switch / 8BitDo GameControllers**, **USB Arcade Sticks**, Keyboard, and Mouse — including full analog stick & D-Pad navigation in the Launcher, Pause Menu, and Operator Menu.
+- **Clean Tabbed Bee Storm Tactical UI (Decluttered Launcher & Pause Menu)**:
+  - Redesigned with a dark obsidian & amber-gold honeycomb theme, custom geometric Hex-Wasp emblems, and spacious tabs (`PLAY` / `SETTINGS` / `ABOUT THIS GAME` in the Launcher; `RESUME` / `SAVESTATES` / `PRACTICE` / `DISPLAY` / `CONTROLS` / `ABOUT GAME` in-game — instant `LB`/`RB` or `Q`/`E` switching!).
+- **Real-Time HD Visual Enhancers (`U` hotkey or Display Tab)**:
+  - Switch live between **Sharp Pixel (1×)**, **Scale2x (EPX 2×)**, **xBR-Lite HD (2× diagonal-aware upscaler)**, and **CRT Phosphor + Bloom (RGB aperture-grille + bullet halation)** — paired with Cave Xbox 360–style `75%–150%` aspect-locked Zoom and `3:4` Arcade CRT aspect ratio.
+- **Stage/Boss Practice Lab & Deterministic Replays (`.ddp2rep`)**:
+  - **10 Named Stage & Boss Practice Presets** (`Stage 1`–`Stage 7 Hibachi TLB`) — capture any moment, jump in 1 click, press `R` / `LB` for instant 1-frame Practice Restart, plus live Training Modifiers (**MAX Power LV 4**, **Refill Bombs/Energy**, **5 Lives**, **Invincible Drill Mode**).
+  - **Deterministic Replay Recorder & Player**: Record and play back CRC32-verified `.ddp2rep` runs frame-for-frame!
+- **In-Menu Controls Remapper**:
+  - Rebind all 14 actions across **Keyboard**, **Xbox/PS/Switch GameControllers**, and **Raw USB Arcade Sticks** right inside the Pause Menu (`CONTROLS` tab), persisted automatically in `ddp2_config.ini`.
+- **MC68000 & Optional ARM7TDMI → C++20 Static Recompiler (`ddp2_recomp`)**:
+  - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into native C++20 (`100.000%` Musashi parity), plus an optional `--arm7` static lifting pass for the **IGS027A ARM7TDMI** (ARM32 + Thumb16) protection MCU!
+- **Illustrated "About This Game" Encyclopedia**:
+  - 5 easy-to-read illustrated pages inside the app + [docs/ABOUT_THE_GAME.md](docs/ABOUT_THE_GAME.md) covering CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining & Stage 7 TLB, `v100`/`v101`/`v102` differences, and IGS PGM hardware.
+- **M2 ShotTriggers–Style Calibrated Widescreen Side-Panel Gadgets**:
+  - **Left Sidebar**: Total Score, Hi-Score, **Per-Stage Score vs Personal Best**, Stage 7 TLB (400M) tracker, **4-Level Shot Power Meter (`LV 1/4` → `MAX`)**, Bombs, Lives, Hit Chain, Energy Gauge, Active Savestate Slot.
+  - **Right Sidebar**: **Live Stage Boss & Midboss HP Meter (`0–100%` + destructible parts count)**, 7-Stage Progress Ladder, Live 8-way Arcade Stick & Button Monitor, 32-Voice ICS2115 Polyphony Meter.
 
 ---
 
 ## Option 1 — Quick Start Using the Prebuilt GitHub Release (Windows x64 / Linux x64)
 
-1. Download **`ddp2-recomp-v1.0.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
+1. Download **`ddp2-recomp-v1.1.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
 2. Copy your own **legally obtained** ROM ZIP files into the extracted folder (or into its `roms/` subfolder):
    - **`pgm.zip`** (IGS PGM System BIOS — required)
    - **`ddp2.zip`** (DoDonPachi II: Bee Storm World ver. 102 — parent set, required)
    - *(Optional)* Any of the other 17 regional/version clone ZIPs (`ddp2j.zip`, `ddp2101.zip`, `ddp2100.zip`, etc. — see table below).
 3. Double-click **`ddp2_shell.exe`**!
-   - The **Multi-Version & 6-Region Launcher** opens automatically, verifies your ROMs via CRC32, and highlights every ready set.
+   - The **Bee Storm Tactical Launcher** opens automatically, verifies your ROMs via CRC32, and highlights every ready set.
    - Select your version/region and press **Enter / A / Start** to play!
 
 > **Note:** The prebuilt release contains only clean-room executables (`ddp2_shell.exe`, `ddp2_recomp.exe`, `ddp2_viewer.exe`) and open-source SDL2/MinGW runtime DLLs — zero copyrighted game code. To compile your own 100% statically recompiled `ddp2_native.exe` from your legal ROMs, follow **Option 2** below.

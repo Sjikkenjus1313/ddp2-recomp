@@ -153,6 +153,9 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             out_cfg.side_gadgets = parse_bool(val, out_cfg.side_gadgets);
         } else if (key == "integer_scaling") {
             out_cfg.integer_scaling = parse_bool(val, out_cfg.integer_scaling);
+        } else if (key == "gfx_filter") {
+            const int gf = std::atoi(val.c_str());
+            if (gf >= 0 && gf <= 3) out_cfg.gfx_filter = static_cast<GraphicsFilter>(gf);
         } else if (key == "scanlines") {
             const int sm = std::atoi(val.c_str());
             if (sm >= 0 && sm <= 2) out_cfg.scanlines = static_cast<ScanlineMode>(sm);
@@ -176,6 +179,8 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             out_cfg.show_hud = parse_bool(val, out_cfg.show_hud);
         } else if (key == "prefer_native") {
             out_cfg.prefer_native = parse_bool(val, out_cfg.prefer_native);
+        } else {
+            out_cfg.input_remap.apply_ini_kv(key, val);
         }
     }
     return true;
@@ -196,6 +201,7 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "arcade_aspect = " << (cfg.arcade_aspect ? 1 : 0) << "\n";
     f << "side_gadgets = " << (cfg.side_gadgets ? 1 : 0) << "\n";
     f << "integer_scaling = " << (cfg.integer_scaling ? 1 : 0) << "\n";
+    f << "gfx_filter = " << static_cast<int>(cfg.gfx_filter) << "\n";
     f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
     f << "autofire = " << static_cast<int>(cfg.autofire_rate) << "\n";
     f << "hitbox_overlay = " << (cfg.hitbox_overlay ? 1 : 0) << "\n";
@@ -206,6 +212,9 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "audio = " << (cfg.enable_audio ? 1 : 0) << "\n";
     f << "hud = " << (cfg.show_hud ? 1 : 0) << "\n";
     f << "prefer_native = " << (cfg.prefer_native ? 1 : 0) << "\n";
+    for (const auto& line : cfg.input_remap.to_ini_lines()) {
+        f << line << "\n";
+    }
     return f.good();
 }
 

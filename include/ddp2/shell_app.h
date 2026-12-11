@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ddp2/hw/pgm_machine.h"
+#include "ddp2/input_remap.h"
 #include "ddp2/qol.h"
 #include "ddp2/rom_loader.h"
 
@@ -17,6 +18,7 @@ struct ShellConfig {
     bool arcade_aspect = true;        // true = 3:4 Arcade CRT (TATE) / 4:3, false = 1:2 / 2:1 raw pixel
     bool side_gadgets = true;         // M2 ShotTriggers-style widescreen sidebars in black margins
     bool integer_scaling = false;     // Snap viewport to exact integer multiple inside window
+    GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode scanlines = ScanlineMode::Off;
     AutofireRate autofire_rate = AutofireRate::Hz30;
     bool hitbox_overlay = false;      // Live sprite/bullet bounding box + core overlay (toggle H)
@@ -26,16 +28,19 @@ struct ShellConfig {
     bool freeplay = true;
     bool dip_music_on = true;
     bool dip_voice_on = true;
+    InputRemapConfig input_remap{};
     std::filesystem::path rom_dir;
     std::filesystem::path nvram_path;
     std::filesystem::path states_dir;
+    std::filesystem::path practice_dir;
+    std::filesystem::path replays_dir;
     std::filesystem::path config_ini_path;
     std::filesystem::path trace_out_path;
     std::filesystem::path miss_trace_out_path;
     const recomp::RecompModuleDescriptor* recomp_module = nullptr;
 };
 
-/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5).
+/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5, 6).
 class ShellApp {
 public:
     ShellApp(const LoadedRomSet& roms, const ShellConfig& config);
@@ -57,6 +62,7 @@ private:
     int  display_zoom_percent_ = 100;
     bool arcade_aspect_ = true;
     bool side_gadgets_ = true;
+    GraphicsFilter gfx_filter_ = GraphicsFilter::SharpPixel;
     ScanlineMode scanlines_ = ScanlineMode::Off;
     AutofireRate autofire_rate_ = AutofireRate::Hz30;
     PracticeSpeed practice_speed_ = PracticeSpeed::Full;
@@ -69,6 +75,7 @@ private:
     int  volume_percent_ = 100;
     int  scale_ = 2;
     int  state_slot_ = 0;
+    InputRemapConfig input_remap_{};
 };
 
 } // namespace ddp2

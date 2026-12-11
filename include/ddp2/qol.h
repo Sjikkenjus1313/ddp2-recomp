@@ -25,6 +25,14 @@ enum class PracticeSpeed : uint8_t {
     Quarter = 2, // 25% bullet-pattern study speed
 };
 
+/// Real-time video upscaling & CRT visual enhancement filter.
+enum class GraphicsFilter : uint8_t {
+    SharpPixel  = 0, // Crisp native nearest-neighbor pixels
+    Scale2x     = 1, // 2x EPX / AdvMAME edge-directed pixel smoothing
+    XbrLite2x   = 2, // 2x diagonal-aware HD pixel upscaler
+    CrtPhosphor = 3, // 2x RGB aperture-grille phosphor + bright-bullet bloom
+};
+
 inline const char* autofire_rate_name(AutofireRate r) {
     switch (r) {
         case AutofireRate::Off:  return "OFF";
@@ -63,6 +71,26 @@ inline const char* practice_speed_short(PracticeSpeed s) {
         case PracticeSpeed::Quarter: return "25%";
     }
     return "100%";
+}
+
+inline const char* graphics_filter_name(GraphicsFilter f) {
+    switch (f) {
+        case GraphicsFilter::SharpPixel:  return "Sharp Pixel (1x)";
+        case GraphicsFilter::Scale2x:     return "Scale2x (EPX 2x)";
+        case GraphicsFilter::XbrLite2x:   return "xBR-Lite HD (2x)";
+        case GraphicsFilter::CrtPhosphor: return "CRT Phosphor + Bloom";
+    }
+    return "Sharp Pixel (1x)";
+}
+
+inline const char* graphics_filter_short(GraphicsFilter f) {
+    switch (f) {
+        case GraphicsFilter::SharpPixel:  return "SHARP";
+        case GraphicsFilter::Scale2x:     return "SCALE2X";
+        case GraphicsFilter::XbrLite2x:   return "XBR-HD";
+        case GraphicsFilter::CrtPhosphor: return "CRT-RGB";
+    }
+    return "SHARP";
 }
 
 /// Deterministic per-frame autofire pulse generator (zero OS timer jitter).

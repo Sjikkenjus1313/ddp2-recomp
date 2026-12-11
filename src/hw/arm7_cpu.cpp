@@ -1019,6 +1019,15 @@ int Arm7Cpu::step_thumb() {
     return 1;
 }
 
+int Arm7Cpu::step_no_irq() {
+    if (!bus_) return 1;
+    total_insns_++;
+    if (cpsr_ & kFlagT) {
+        return step_thumb();
+    }
+    return step_arm();
+}
+
 int Arm7Cpu::step() {
     if (!bus_) return 1;
 
@@ -1034,17 +1043,46 @@ int Arm7Cpu::step() {
         return 3;
     }
 
-    total_insns_++;
-    if (cpsr_ & kFlagT) {
-        return step_thumb();
-    }
-    return step_arm();
+    return step_no_irq();
 }
 
 int Arm7Cpu::run(int cycles) {
     int spent = 0;
+    if (!recomp_mod_ || !recomp_mod_->entries || recomp_mod_->entry_count == 0) {
+        while (spent < cycles) {
+            spent += step();
+        }
+        return spent;
+    }
+
     while (spent < cycles) {
-        spent += step();
+        if ((fiq_line_ && !(cpsr_ & kFlagF)) || (irq_line_ && !(cpsr_ & kFlagI))) {
+            spent += step();
+            continue;
+        }
+        const uint32_t pc_now = r_[15];
+        const uint8_t is_thumb = (cpsr_ & kFlagT) ? 1u : 0u;
+        const uint64_t key = (static_cast<uint64_t>(pc_now) << 1) | is_thumb;
+
+        // Binary search sorted (addr, thumb) table
+        size_t lo = 0, hi = recomp_mod_->entry_count;
+        RecompBlockFn fn = nullptr;
+        while (lo < hi) {
+            const size_t mid = lo + (hi - lo) / 2u;
+            const auto& e = recomp_mod_->entries[mid];
+            const uint64_t ek = (static_cast<uint64_t>(e.addr) << 1) | (e.thumb ? 1u : 0u);
+            if (ek == key) { fn = e.fn; break; }
+            if (ek < key) lo = mid + 1u;
+            else hi = mid;
+        }
+
+        if (fn) {
+            recomp_hits_++;
+            spent += fn(*this);
+        } else {
+            recomp_misses_++;
+            spent += step_no_irq();
+        }
     }
     return spent;
 }
