@@ -1,7 +1,10 @@
 #include "ddp2/launcher_app.h"
 #include "ddp2/about_ui.h"
 #include "ddp2/app_icon_rgba.h"
+#include "ddp2/ddp2_gadgets.h"
+#include "ddp2/i18n.h"
 #include "ddp2/igs023_gfx.h"
+#include "ddp2/scoreboard.h"
 #include "ddp2/shell_app.h"
 #include "ddp2/ui_theme.h"
 
@@ -24,14 +27,9 @@ constexpr int kCanvasH = 540;
 
 constexpr int kTabPlay     = 0;
 constexpr int kTabSettings = 1;
-constexpr int kTabAbout    = 2;
-constexpr int kTabCount    = 3;
-
-const char* const kTabLabels[kTabCount] = {
-    "PLAY  (18 SETS)",
-    "SETTINGS",
-    "ABOUT THIS GAME"
-};
+constexpr int kTabRecords  = 2;
+constexpr int kTabAbout    = 3;
+constexpr int kTabCount    = 4;
 
 struct LauncherPad {
     SDL_GameController* gc = nullptr;
@@ -131,6 +129,28 @@ const char* version_highlight_short(GameVersion v) {
     return "";
 }
 
+std::string format_score_commas(uint64_t score) {
+    const std::string s = std::to_string(score);
+    std::string out;
+    out.reserve(s.size() + s.size() / 3);
+    const size_t n = s.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0 && ((n - i) % 3) == 0) out.push_back(',');
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+const char* localized_difficulty_label(GameDifficulty d, UiLanguage lang) {
+    switch (d) {
+        case GameDifficulty::Easy:     return tr(StrId::DiffEasy, lang);
+        case GameDifficulty::Normal:   return tr(StrId::DiffNormal, lang);
+        case GameDifficulty::Hard:     return tr(StrId::DiffHard, lang);
+        case GameDifficulty::VeryHard: return tr(StrId::DiffVeryHard, lang);
+    }
+    return difficulty_name(d);
+}
+
 } // namespace
 
 LauncherApp::LauncherApp(std::filesystem::path rom_dir,
@@ -214,8 +234,26 @@ LauncherSelection LauncherApp::run_once() {
 
     int active_tab = kTabPlay;
     int setting_idx = 0;
+    int setting_scroll = 0;
     int about_page = 0;
-    constexpr int kSettingCount = 12;
+    constexpr int kSettingCount = 18;
+    constexpr int kVisibleSettings = 12;
+
+    // Cached scoreboard & stage records for the currently selected ROM set
+    std::string loaded_records_set;
+    LocalScoreboard cached_scoreboard;
+    Ddp2StageRecords cached_stage_records{};
+
+    auto refresh_records_for_selected = [&]() {
+        if (selected_set < 0 || selected_set >= static_cast<int>(catalog.sets.size())) return;
+        const std::string set_name(catalog.sets[static_cast<size_t>(selected_set)].spec.mame_set_name);
+        if (set_name == loaded_records_set) return;
+        loaded_records_set = set_name;
+        cached_scoreboard = LocalScoreboard{};
+        cached_scoreboard.load(rom_dir_ / (set_name + "_scoreboard.ini"));
+        cached_stage_records = Ddp2StageRecords{};
+        load_stage_records(rom_dir_ / (set_name + "_records.ini"), cached_stage_records);
+    };
 
     std::string status_banner;
     uint32_t status_expire_ms = 0;
@@ -243,30 +281,56 @@ LauncherSelection LauncherApp::run_once() {
 
     auto adjust_setting = [&](int delta) {
         switch (setting_idx) {
-            case 0: config_.fullscreen = !config_.fullscreen; break;
-            case 1: config_.tate_mode = !config_.tate_mode; break;
-            case 2: config_.arcade_aspect = !config_.arcade_aspect; break;
-            case 3: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
+            case 0: {
+                int d = (static_cast<int>(config_.difficulty) + delta + 4) % 4;
+                config_.difficulty = static_cast<GameDifficulty>(d);
+                break;
+            }
+            case 1:
+                config_.starting_lives = std::clamp(config_.starting_lives + delta, 1, 5);
+                break;
+            case 2: {
+                int em = (static_cast<int>(config_.extend_mode) + delta + 6) % 6;
+                config_.extend_mode = static_cast<ExtendMode>(em);
+                break;
+            }
+            case 3:
+                config_.unlock_stage7_tlb = !config_.unlock_stage7_tlb;
+                break;
             case 4: {
-                int gf = (static_cast<int>(config_.gfx_filter) + delta + 4) % 4;
+                int lg = (static_cast<int>(config_.language) + delta + 6) % 6;
+                config_.language = static_cast<UiLanguage>(lg);
+                break;
+            }
+            case 5: config_.fullscreen = !config_.fullscreen; break;
+            case 6: config_.tate_mode = !config_.tate_mode; break;
+            case 7:
+                config_.tate_rotation = (config_.tate_rotation == TateRotation::Ccw270)
+                                            ? TateRotation::Cw90
+                                            : TateRotation::Ccw270;
+                break;
+            case 8: config_.arcade_aspect = !config_.arcade_aspect; break;
+            case 9: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
+            case 10: {
+                int gf = (static_cast<int>(config_.gfx_filter) + delta + 5) % 5;
                 config_.gfx_filter = static_cast<GraphicsFilter>(gf);
                 break;
             }
-            case 5: {
+            case 11: {
                 int sm = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
                 config_.scanlines = static_cast<ScanlineMode>(sm);
                 break;
             }
-            case 6: config_.side_gadgets = !config_.side_gadgets; break;
-            case 7: {
+            case 12: config_.side_gadgets = !config_.side_gadgets; break;
+            case 13: {
                 int af = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
                 config_.autofire_rate = static_cast<AutofireRate>(af);
                 break;
             }
-            case 8: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
-            case 9: config_.freeplay = !config_.freeplay; break;
-            case 10: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
-            case 11: config_.prefer_native = !config_.prefer_native; break;
+            case 14: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
+            case 15: config_.freeplay = !config_.freeplay; break;
+            case 16: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
+            case 17: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
         save_launcher_config(config_path_, config_);
@@ -301,6 +365,7 @@ LauncherSelection LauncherApp::run_once() {
                     case SDLK_e: case SDLK_TAB: tab_delta = +1; break;
                     case SDLK_F5:
                         catalog = rescan();
+                        loaded_records_set.clear();
                         set_status("ROM DIRECTORY RESCANNED");
                         break;
                     default: break;
@@ -319,6 +384,14 @@ LauncherSelection LauncherApp::run_once() {
                 else if (ev.jbutton.button == 1) cancel = true;
                 else if (ev.jbutton.button == 4) tab_delta = -1;
                 else if (ev.jbutton.button == 5) tab_delta = +1;
+            } else if (ev.type == SDL_MOUSEWHEEL) {
+                if (active_tab == kTabSettings) {
+                    if (ev.wheel.y > 0) nav_u = true;
+                    else if (ev.wheel.y < 0) nav_d = true;
+                } else if (active_tab == kTabAbout) {
+                    if (ev.wheel.y > 0) nav_l = true;
+                    else if (ev.wheel.y < 0) nav_r = true;
+                }
             } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 if (dst_rect.w > 0 && dst_rect.h > 0) {
                     const int cx = (ev.button.x - dst_rect.x) * kCanvasW / dst_rect.w;
@@ -340,16 +413,22 @@ LauncherSelection LauncherApp::run_once() {
                                     selected_set = idx;
                                 }
                             }
-                        } else if (cx >= 610 && cx <= 836 && cy >= 390 && cy <= 466) {
+                        } else if (cx >= 610 && cx <= 836 && cy >= 374 && cy <= 488) {
                             confirm = true; // Click PLAY button
                         }
                     } else if (active_tab == kTabSettings) {
-                        if (cy >= 124 && cy < 480) {
-                            const int idx = (cy - 124) / 29;
+                        if (cy >= 124 && cy < 124 + kVisibleSettings * 29) {
+                            const int vis_idx = (cy - 124) / 29;
+                            const int idx = setting_scroll + vis_idx;
                             if (idx >= 0 && idx < kSettingCount) {
                                 setting_idx = idx;
                                 adjust_setting((cx > kCanvasW / 2) ? +1 : -1);
                             }
+                        }
+                    } else if (active_tab == kTabRecords) {
+                        if (cy >= 114 && cy <= 148) {
+                            if (cx < kCanvasW / 2) nav_l = true;
+                            else nav_r = true;
                         }
                     } else if (active_tab == kTabAbout) {
                         if (cy >= 114 && cy <= 148) {
@@ -395,15 +474,34 @@ LauncherSelection LauncherApp::run_once() {
         } else if (active_tab == kTabSettings) {
             if (nav_u) setting_idx = (setting_idx + kSettingCount - 1) % kSettingCount;
             if (nav_d) setting_idx = (setting_idx + 1) % kSettingCount;
+            if (setting_idx < setting_scroll) setting_scroll = setting_idx;
+            if (setting_idx >= setting_scroll + kVisibleSettings) setting_scroll = setting_idx - kVisibleSettings + 1;
+            setting_scroll = std::clamp(setting_scroll, 0, std::max(0, kSettingCount - kVisibleSettings));
             if (nav_l) adjust_setting(-1);
             if (nav_r || confirm) adjust_setting(+1);
+        } else if (active_tab == kTabRecords) {
+            // Left/Right cycles through ROM sets to view each set's scoreboard & PBs
+            if (!catalog.sets.empty()) {
+                const int n = static_cast<int>(catalog.sets.size());
+                if (nav_l) selected_set = (selected_set + n - 1) % n;
+                if (nav_r) selected_set = (selected_set + 1) % n;
+            }
         } else if (active_tab == kTabAbout) {
             if (nav_l) about_page = (about_page + ui::kAboutPageCount - 1) % ui::kAboutPageCount;
             if (nav_r || confirm) about_page = (about_page + 1) % ui::kAboutPageCount;
         }
 
+        const GameRegion sel_region = (!catalog.sets.empty())
+                                          ? catalog.sets[static_cast<size_t>(selected_set)].spec.region
+                                          : config_.region;
+        const UiLanguage ui_lang = resolve_ui_language(config_.language, sel_region);
+
+        if (active_tab == kTabRecords) {
+            refresh_records_for_selected();
+        }
+
         // ====================================================================
-        // Render Bee Storm Tactical Launcher UI
+        // Render Bee Storm Tactical Launcher UI (v1.2)
         // ====================================================================
         ui::fill_honeycomb_bg(canvas.data(), kCanvasW, kCanvasH);
 
@@ -413,7 +511,7 @@ LauncherSelection LauncherApp::run_once() {
         ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 66, 12,
                              "DODONPACHI II : BEE STORM", ui::Theme::kAmberBright, 2);
         ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 66, 36,
-                             "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.1", ui::Theme::kTextMid, 1);
+                             "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.2", ui::Theme::kTextMid, 1);
 
         // Ready counter badge on top right
         char rbuf[48];
@@ -425,14 +523,20 @@ LauncherSelection LauncherApp::run_once() {
             std::snprintf(rbuf, sizeof(rbuf), "%d READY (PGM SHELL)",
                           catalog.ready_native_count + catalog.ready_shell_count);
         }
-        const int badge_x = kCanvasW - (static_cast<int>(std::strlen(rbuf)) * 6 + 26);
+        const int badge_x = kCanvasW - (measure_text_argb(rbuf, 1) + 28);
         ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, badge_x, 20, rbuf,
                        module_count_ > 0 ? 0xFF14281Eu : 0xFF102230u,
                        module_count_ > 0 ? ui::Theme::kEmerald : ui::Theme::kCyan, 1);
 
-        // Top 3-Tab Navigation Bar
+        // Top 4-Tab Localized Navigation Bar
+        const char* tab_labels[kTabCount] = {
+            tr(StrId::TabPlay, ui_lang),
+            tr(StrId::TabSettings, ui_lang),
+            tr(StrId::TabRecords, ui_lang),
+            tr(StrId::TabAbout, ui_lang)
+        };
         ui::draw_tab_bar(canvas.data(), kCanvasW, kCanvasH, 16, 66, kCanvasW - 32, 32,
-                         kTabLabels, kTabCount, active_tab);
+                         tab_labels, kTabCount, active_tab);
 
         if (active_tab == kTabPlay) {
             // 3x6 Version x Region Grid (Spacious, ultra-clear!)
@@ -484,10 +588,10 @@ LauncherSelection LauncherApp::run_once() {
                                        "NATIVE C++", 0xFF102A1Du, ui::Theme::kEmerald, 1);
                     } else if (e.status == SetAvailability::ReadyShell) {
                         ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
-                                       "READY", 0xFF102230u, ui::Theme::kCyan, 1);
+                                       tr(StrId::ValReady, ui_lang), 0xFF102230u, ui::Theme::kCyan, 1);
                     } else {
                         ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
-                                       "MISSING", 0xFF281216u, ui::Theme::kCrimson, 1);
+                                       tr(StrId::ValMissing, ui_lang), 0xFF281216u, ui::Theme::kCrimson, 1);
                     }
                 }
             }
@@ -498,23 +602,35 @@ LauncherSelection LauncherApp::run_once() {
             const int bot_h = 114;
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, bot_y, 576, bot_h,
                                    ui::Theme::kBgPanel, ui::Theme::kBorderAmber, ui::Theme::kAmber);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 12,
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 10,
                                  std::string(sel.spec.title), ui::Theme::kAmberBright, 1);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 28,
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 25,
                                  version_highlight_short(sel.spec.version), ui::Theme::kTextHi, 1);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 46,
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 41,
                                  "ENGINE: " + sel.detail,
                                  sel.status == SetAvailability::MissingRom ? ui::Theme::kCrimson : ui::Theme::kEmerald, 1);
 
-            char disp_buf[128];
-            std::snprintf(disp_buf, sizeof(disp_buf), "DISPLAY: %s | %s | Zoom %d%% | Filter: %s | Gadgets: %s",
+            char rules_buf[144];
+            std::snprintf(rules_buf, sizeof(rules_buf),
+                          "RULES: %s | LIVES x%d | EXTEND: %s | STG7 TLB: %s | LANG: %s",
+                          difficulty_short(config_.difficulty),
+                          config_.starting_lives,
+                          extend_mode_short(config_.extend_mode),
+                          config_.unlock_stage7_tlb ? "UNLOCK" : "ARCADE",
+                          ui_language_short(ui_lang));
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 59, rules_buf, ui::Theme::kCyan, 1);
+
+            char disp_buf[144];
+            std::snprintf(disp_buf, sizeof(disp_buf),
+                          "DISPLAY: %s | %s (%s) | Zoom %d%% | Filter: %s | Gadgets: %s",
                           config_.fullscreen ? "Fullscreen" : "Windowed",
                           config_.tate_mode ? "TATE" : "Land",
+                          tate_rotation_short(config_.tate_rotation),
                           config_.display_zoom_percent,
                           graphics_filter_short(config_.gfx_filter),
                           config_.side_gadgets ? "ON" : "OFF");
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 68, disp_buf, ui::Theme::kTextMid, 1);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 88,
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 76, disp_buf, ui::Theme::kTextMid, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 93,
                                  "ROM DIR: " + rom_dir_.string(), ui::Theme::kTextDim, 1);
 
             // Prominent LAUNCH button card
@@ -523,63 +639,206 @@ LauncherSelection LauncherApp::run_once() {
                                    can_play ? 0xFF2E220Eu : 0xFF1E1418u,
                                    can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson,
                                    can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 668, bot_y + 30,
-                                 can_play ? "LAUNCH" : "MISSING", can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson, 2);
+            const std::string btn_lbl = can_play ? tr(StrId::LauncherLaunchGame, ui_lang)
+                                                 : tr(StrId::ValMissing, ui_lang);
+            const int btn_scale = (measure_text_argb(btn_lbl, 2) <= 204) ? 2 : 1;
+            const int btn_w = measure_text_argb(btn_lbl, btn_scale);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH,
+                                 612 + (224 - btn_w) / 2, bot_y + (btn_scale == 2 ? 28 : 34),
+                                 btn_lbl, can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson, btn_scale);
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 640, bot_y + 66,
                                  can_play ? "[ENTER / A / START]" : "Add legal ROMs to roms/",
                                  ui::Theme::kTextHi, 1);
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 652, bot_y + 84,
                                  "[F5] Rescan ROM Folder", ui::Theme::kTextMid, 1);
         } else if (active_tab == kTabSettings) {
-            // Spacious, decluttered Settings Tab
+            // Spacious scrollable Settings Tab (18 Gameplay, Language, Display & Audio options)
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376,
                                    ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kAmber);
 
-            struct SettingRow { const char* label; std::string value; float slider; };
+            struct SettingRow { std::string label; std::string value; float slider; };
             std::vector<SettingRow> rows = {
-                { "Fullscreen Desktop Mode",  config_.fullscreen ? "ON" : "OFF", -1.0f },
-                { "Screen Orientation",       config_.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
-                { "Aspect Ratio",             config_.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel", -1.0f },
-                { "Screen Size Zoom (X360)",  std::to_string(config_.display_zoom_percent) + "%",
-                                              static_cast<float>(config_.display_zoom_percent - 75) / 75.0f },
-                { "HD Graphics Filter",       graphics_filter_name(config_.gfx_filter), -1.0f },
-                { "CRT Scanlines",            scanline_mode_name(config_.scanlines), -1.0f },
-                { "M2 Side-Panel Gadgets",    config_.side_gadgets ? "ON (Widescreen)" : "OFF", -1.0f },
-                { "Rapid-Fire Autofire Rate", autofire_rate_name(config_.autofire_rate), -1.0f },
-                { "Master Audio Volume",      std::to_string(config_.volume_percent) + "%",
-                                              static_cast<float>(config_.volume_percent) / 100.0f },
-                { "Hardware Free Play DIP",   config_.freeplay ? "ON (Free Play)" : "OFF (Coin)", -1.0f },
-                { "PGM System BIOS",          config_.bios == PgmBiosVersion::V2 ? "BIOS V2 (Default)" : "BIOS V1", -1.0f },
-                { "CPU Execution Engine",     config_.prefer_native ? "Native C++20 (When Linked)" : "Reference Shell", -1.0f },
+                { tr(StrId::LblDifficulty, ui_lang),
+                  localized_difficulty_label(config_.difficulty, ui_lang), -1.0f },
+                { tr(StrId::LblStartingLives, ui_lang),
+                  std::to_string(config_.starting_lives) + " SHIPS",
+                  static_cast<float>(config_.starting_lives - 1) / 4.0f },
+                { tr(StrId::LblExtendBonus, ui_lang),
+                  extend_mode_name(config_.extend_mode), -1.0f },
+                { tr(StrId::LblStage7Tlb, ui_lang),
+                  config_.unlock_stage7_tlb ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
+                { tr(StrId::LblLanguage, ui_lang),
+                  std::string(ui_language_name(config_.language)) +
+                      (config_.language == UiLanguage::Auto
+                           ? (" [" + std::string(ui_language_short(ui_lang)) + "]")
+                           : ""),
+                  -1.0f },
+                { tr(StrId::LblFullscreen, ui_lang),
+                  config_.fullscreen ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
+                { tr(StrId::LblOrientation, ui_lang),
+                  config_.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
+                { tr(StrId::LblTateRotation, ui_lang),
+                  tate_rotation_name(config_.tate_rotation), -1.0f },
+                { tr(StrId::LblArcadeAspect, ui_lang),
+                  config_.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel", -1.0f },
+                { tr(StrId::LblScreenZoom, ui_lang),
+                  std::to_string(config_.display_zoom_percent) + "%",
+                  static_cast<float>(config_.display_zoom_percent - 75) / 75.0f },
+                { tr(StrId::LblGraphicsFilter, ui_lang),
+                  graphics_filter_name(config_.gfx_filter), -1.0f },
+                { tr(StrId::LblCrtScanlines, ui_lang),
+                  scanline_mode_name(config_.scanlines), -1.0f },
+                { tr(StrId::LblM2Sidebars, ui_lang),
+                  config_.side_gadgets ? "ON (Widescreen)" : "OFF", -1.0f },
+                { "Rapid-Fire Autofire Rate",
+                  autofire_rate_name(config_.autofire_rate), -1.0f },
+                { tr(StrId::LblMasterVolume, ui_lang),
+                  std::to_string(config_.volume_percent) + "%",
+                  static_cast<float>(config_.volume_percent) / 100.0f },
+                { tr(StrId::LblFreePlay, ui_lang),
+                  config_.freeplay ? "ON (Free Play)" : "OFF (Coin)", -1.0f },
+                { "PGM System BIOS",
+                  config_.bios == PgmBiosVersion::V2 ? "BIOS V2 (Default)" : "BIOS V1", -1.0f },
+                { "CPU Execution Engine",
+                  config_.prefer_native ? "Native C++20 (When Linked)" : "Reference Shell", -1.0f },
             };
 
-            for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-                const int ry = 124 + i * 29;
+            const int end_i = std::min(kSettingCount, setting_scroll + kVisibleSettings);
+            for (int i = setting_scroll; i < end_i; ++i) {
+                const int vis = i - setting_scroll;
+                const int ry = 124 + vis * 29;
                 const bool is_sel = (i == setting_idx);
                 if (is_sel) {
-                    fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry, kCanvasW - 72, 25, ui::Theme::kBgSelected);
-                    draw_rect_outline_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry, kCanvasW - 72, 25, ui::Theme::kAmber);
+                    fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry, kCanvasW - 86, 25, ui::Theme::kBgSelected);
+                    draw_rect_outline_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry, kCanvasW - 86, 25, ui::Theme::kAmber);
                 }
-                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 52, ry + 8,
-                                     (is_sel ? "> " : "  ") + std::string(rows[static_cast<size_t>(i)].label),
+                const auto& row = rows[static_cast<size_t>(i)];
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 52, ry + 7,
+                                     (is_sel ? "> " : "  ") + row.label,
                                      is_sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
 
-                const int vx = 450;
-                if (rows[static_cast<size_t>(i)].slider >= 0.0f) {
-                    ui::draw_slider_bar(canvas.data(), kCanvasW, kCanvasH, vx, ry + 6, 200, 12,
-                                        rows[static_cast<size_t>(i)].slider,
+                const int vx = 444;
+                if (row.slider >= 0.0f) {
+                    ui::draw_slider_bar(canvas.data(), kCanvasW, kCanvasH, vx, ry + 6, 188, 12,
+                                        row.slider,
                                         is_sel ? ui::Theme::kAmberBright : ui::Theme::kCyan);
-                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, vx + 214, ry + 8,
-                                         rows[static_cast<size_t>(i)].value,
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, vx + 202, ry + 7,
+                                         row.value,
                                          is_sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
                 } else {
-                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, vx, ry + 8,
-                                         "< " + rows[static_cast<size_t>(i)].value + " >",
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, vx, ry + 7,
+                                         "< " + row.value + " >",
                                          is_sel ? ui::Theme::kAmberBright : ui::Theme::kCyan, 1);
                 }
             }
+
+            // Scrollbar track & thumb on right edge of Settings card
+            const int sb_x = kCanvasW - 42;
+            const int sb_y = 124;
+            const int sb_h = kVisibleSettings * 29 - 4;
+            fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, sb_x, sb_y, 8, sb_h, 0xFF141A26u);
+            const int thumb_h = std::max(28, sb_h * kVisibleSettings / kSettingCount);
+            const int max_scroll = std::max(1, kSettingCount - kVisibleSettings);
+            const int thumb_y = sb_y + (sb_h - thumb_h) * setting_scroll / max_scroll;
+            fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, sb_x + 1, thumb_y, 6, thumb_h, ui::Theme::kAmber);
+
+            char pg_buf[48];
+            std::snprintf(pg_buf, sizeof(pg_buf), "%d / %d", setting_idx + 1, kSettingCount);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, kCanvasW - 92, 474, pg_buf, ui::Theme::kTextDim, 1);
+        } else if (active_tab == kTabRecords) {
+            // Top-10 Local Scoreboard, 1CC Clear History & Stage Personal Bests
+            const auto& sel = catalog.sets[static_cast<size_t>(selected_set)];
+
+            // Header selector strip (switch ROM set with Left/Right)
+            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 36,
+                                   ui::Theme::kBgPanel, ui::Theme::kBorderAmber, ui::Theme::kAmber);
+            char hdr_buf[128];
+            std::snprintf(hdr_buf, sizeof(hdr_buf), "<  %s  [%s]  (%d / %zu)  >",
+                          sel.spec.title, sel.spec.mame_set_name,
+                          selected_set + 1, catalog.sets.size());
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 40, 125, hdr_buf, ui::Theme::kAmberBright, 1);
+
+            char stat_buf[64];
+            std::snprintf(stat_buf, sizeof(stat_buf), "RUNS:%d  1CC:%d  TLB:%d",
+                          cached_scoreboard.total_runs(),
+                          cached_scoreboard.total_1cc(),
+                          cached_scoreboard.total_tlb());
+            ui::draw_badge(canvas.data(), kCanvasW, kCanvasH,
+                           kCanvasW - measure_text_argb(stat_buf, 1) - 52, 121,
+                           stat_buf, 0xFF10242Eu, ui::Theme::kCyan, 1);
+
+            // Left Card: Top-10 Scoreboard & 1CC History
+            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 156, 520, 332,
+                                   ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kAmber);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, 168,
+                                 tr(StrId::LauncherRecordsHeader, ui_lang), ui::Theme::kAmberBright, 1);
+            fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 36, 186, 496, 1, ui::Theme::kBorderDim);
+
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 40, 194,
+                                 "#   SCORE            STG   DIFF   CLEAR  CHAIN  DATE",
+                                 ui::Theme::kTextMid, 1);
+
+            const auto& entries = cached_scoreboard.entries();
+            if (entries.empty()) {
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 48, 252,
+                                     tr(StrId::LauncherNoRunsYet, ui_lang), ui::Theme::kTextMid, 1);
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 48, 274,
+                                     "Complete a run to record your Score, Stage, Difficulty & 1CC badge!",
+                                     ui::Theme::kTextDim, 1);
+            } else {
+                for (size_t i = 0; i < entries.size() && i < 10; ++i) {
+                    const auto& e = entries[i];
+                    const int ry = 214 + static_cast<int>(i) * 26;
+                    if ((i % 2) == 0) {
+                        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 36, ry - 3, 496, 22, 0xFF111826u);
+                    }
+                    const std::string sc_str = format_score_commas(e.score);
+                    const char* clear_tag = e.cleared_tlb ? "TLB!" : (e.cleared_1cc ? "1CC" : "---");
+                    char line[128];
+                    std::snprintf(line, sizeof(line), "%2zu  %-15s  S%-2d   %-4s   %-4s   %4d   %s",
+                                  i + 1,
+                                  sc_str.c_str(),
+                                  e.stage_reached,
+                                  difficulty_short(e.difficulty),
+                                  clear_tag,
+                                  e.max_chain,
+                                  e.date_str.empty() ? "----" : e.date_str.c_str());
+                    const uint32_t col = (i == 0)
+                                             ? ui::Theme::kAmberBright
+                                             : (e.cleared_tlb ? ui::Theme::kEmerald
+                                                              : (e.cleared_1cc ? ui::Theme::kCyan : ui::Theme::kTextHi));
+                    ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 40, ry + 2, line, col, 1);
+                }
+            }
+
+            // Right Card: Per-Stage Personal Bests (S1..S7)
+            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 554, 156, 282, 332,
+                                   ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kCyan);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 168,
+                                 tr(StrId::GadStageLadder, ui_lang), ui::Theme::kCyan, 1);
+            fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 566, 186, 258, 1, ui::Theme::kBorderDim);
+
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 198,
+                                 tr(StrId::GadHiScore, ui_lang), ui::Theme::kTextMid, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 214,
+                                 format_score_commas(cached_stage_records.all_time_high_score),
+                                 ui::Theme::kAmberBright, 1);
+
+            for (int st = 1; st <= Ddp2StageRecords::kNumStages; ++st) {
+                const int sy = 240 + (st - 1) * 34;
+                fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 566, sy, 258, 28,
+                               (st % 2 == 1) ? 0xFF111826u : 0xFF0D121Eu);
+                char st_hdr[48];
+                std::snprintf(st_hdr, sizeof(st_hdr), "S%d  %s", st, ddp2_stage_name(st));
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 574, sy + 4, st_hdr,
+                                     (st == 7) ? ui::Theme::kCrimson : ui::Theme::kTextMid, 1);
+                const uint64_t pb = cached_stage_records.stage_best_score[static_cast<size_t>(st - 1)];
+                const std::string pb_str = (pb > 0) ? format_score_commas(pb) : "----------";
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 574, sy + 16, pb_str,
+                                     (pb > 0) ? ui::Theme::kEmerald : ui::Theme::kTextDim, 1);
+            }
         } else {
-            // Illustrated 5-page About This Game Encyclopedia!
+            // Illustrated 7-page About This Game Encyclopedia (includes Practice Guide & Secrets/OST)!
             ui::render_about_game_panel(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376, about_page);
         }
 
@@ -645,6 +904,7 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
 
         ShellConfig scfg;
         scfg.tate_mode = config_.tate_mode;
+        scfg.tate_rotation = config_.tate_rotation;
         scfg.scale = config_.scale;
         scfg.fullscreen = config_.fullscreen;
         scfg.display_zoom_percent = config_.display_zoom_percent;
@@ -661,6 +921,11 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.freeplay = config_.freeplay;
         scfg.dip_music_on = config_.dip_music_on;
         scfg.dip_voice_on = config_.dip_voice_on;
+        scfg.difficulty = config_.difficulty;
+        scfg.starting_lives = config_.starting_lives;
+        scfg.extend_mode = config_.extend_mode;
+        scfg.unlock_stage7_tlb = config_.unlock_stage7_tlb;
+        scfg.language = config_.language;
         scfg.input_remap = config_.input_remap;
         scfg.rom_dir = rom_dir_;
         scfg.nvram_path = rom_dir_ / (loaded.set_name + ".nv");
@@ -682,7 +947,7 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
 
         ShellApp app(loaded, scfg);
         const int exit_code = app.run();
-        // Reload config in case display zoom / filters / remaps / DIPs were changed in-game
+        // Reload config in case display zoom / filters / difficulty / language / remaps were changed in-game
         load_launcher_config(config_path_, config_);
         if (exit_code == kShellExitQuitToDesktop) {
             return 0;

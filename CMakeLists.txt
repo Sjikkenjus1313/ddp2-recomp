@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 1.1.0
+    VERSION 1.2.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )
@@ -23,6 +23,8 @@ option(DDP2_BUILD_VIEWER "Build SDL2 IGS023 tile/sprite viewer (Milestone 1)" ON
 option(DDP2_BUILD_SHELL  "Build SDL2 native IGS PGM hardware shell (Milestone 2)" ON)
 option(DDP2_BUILD_RECOMP "Build MC68000 -> C++20 static recompiler CLI (Milestone 3)" ON)
 set(DDP2_GENERATED_DIR "" CACHE PATH "Path to generated/ directory produced by ddp2_recomp (builds ddp2_native when set)")
+
+find_package(Threads REQUIRED)
 
 # Warning flags for project code
 add_library(ddp2_warnings INTERFACE)
@@ -72,7 +74,7 @@ target_include_directories(ddp2_recomp_lib PUBLIC
 )
 target_link_libraries(ddp2_recomp_lib PRIVATE ddp2_warnings)
 
-# Native IGS PGM Hardware & Tactical UI Library (Milestones 2..6)
+# Native IGS PGM Hardware & Tactical UI Library (Milestones 2..7)
 add_library(ddp2_hw STATIC
     src/hw/v3021_rtc.cpp
     src/hw/igs023_video.cpp
@@ -87,6 +89,9 @@ add_library(ddp2_hw STATIC
     src/shell/input_remap.cpp
     src/shell/gfx_filter.cpp
     src/shell/practice.cpp
+    src/shell/soundtrack.cpp
+    src/shell/scoreboard.cpp
+    src/shell/i18n.cpp
     src/shell/ui_theme.cpp
     src/shell/about_ui.cpp
     src/shell/pause_ui.cpp
@@ -100,6 +105,7 @@ target_include_directories(ddp2_hw PRIVATE
 target_link_libraries(ddp2_hw PUBLIC
     ddp2_core
     musashi
+    Threads::Threads
 )
 target_link_libraries(ddp2_hw PRIVATE ddp2_warnings)
 
@@ -272,4 +278,13 @@ if(DDP2_BUILD_TESTS)
         ddp2_warnings
     )
     add_test(NAME milestone6_tactical_tests COMMAND ddp2_tactical_tests)
+
+    add_executable(ddp2_v12_tests
+        tests/test_milestone7.cpp
+    )
+    target_link_libraries(ddp2_v12_tests PRIVATE
+        ddp2_hw
+        ddp2_warnings
+    )
+    add_test(NAME milestone7_v12_tests COMMAND ddp2_v12_tests)
 endif()

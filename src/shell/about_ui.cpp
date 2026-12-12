@@ -10,12 +10,13 @@ namespace ddp2::ui {
 
 const char* about_page_title(int page_idx) {
     switch (page_idx) {
-        case 0: return "1/6  HISTORY & DEVELOPERS";
-        case 1: return "2/6  SHIPS & COMBAT STYLES";
-        case 2: return "3/6  SCORING, CHAIN & STAGE 7 TLB";
-        case 3: return "4/6  ROM VERSIONS (100/101/102) & REGIONS";
-        case 4: return "5/6  IGS PGM HARDWARE & RECOMPILATION";
-        case 5: return "6/6  PRACTICE MODE, REPLAYS & PRO TIPS";
+        case 0: return "1/7  HISTORY & DEVELOPERS";
+        case 1: return "2/7  SHIPS & COMBAT STYLES";
+        case 2: return "3/7  SCORING, CHAIN & STAGE 7 TLB";
+        case 3: return "4/7  ROM VERSIONS (100/101/102) & REGIONS";
+        case 4: return "5/7  IGS PGM HARDWARE & RECOMPILATION";
+        case 5: return "6/7  PRACTICE MODE, REPLAYS & PRO TIPS";
+        case 6: return "7/7  SECRETS, HIDDEN 1UP, BEES & OST";
         default: return "ABOUT THIS GAME";
     }
 }
@@ -254,8 +255,8 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             draw_text_shadow(buf, w, h, x + 14, ty, l, Theme::kTextMid, 1);
             ty += 14;
         }
-    } else {
-        // PAGE 6: PRACTICE / TRAINING MODE, REPLAYS & INPUT LAG METER
+    } else if (page_idx == 5) {
+        // PAGE 6: PRACTICE / TRAINING MODE & REPLAYS
         const int half_w = (rw - 12) / 2;
 
         // Left Card: Easy 3-Step Practice Mode Guide
@@ -328,6 +329,74 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             draw_text_shadow(buf, w, h, rx + 14, ly, l, Theme::kTextMid, 1);
             ly += 15;
         }
+    } else {
+        // PAGE 7: SECRETS, HIDDEN 1UP, BEES & OFFICIAL SOUNDTRACK
+        const int half_w = (rw - 12) / 2;
+
+        // Left Card: Hidden Secrets & Unlockables
+        draw_tactical_card(buf, w, h, x, cy, half_w, ch, Theme::kBgCard, Theme::kBorderAmber, Theme::kAmberBright);
+        int ty = cy + 14;
+        draw_text_shadow(buf, w, h, x + 14, ty, "HIDDEN SECRETS & UNLOCKABLES", Theme::kAmberBright, 1);
+        ty += 22;
+
+        const char* sec_lines[] = {
+            "STAGE 4 HIDDEN 1UP (ONLY EXTEND IN GAME):",
+            "  Bee Storm has NO arcade score extends by default!",
+            "  In Stage 4, destroy EVERY fence post in the first",
+            "  series of fences (posts only, walls optional),",
+            "  then destroy the hidden spider behind the wall",
+            "  to drop the game's sole hidden 1UP item!",
+            "",
+            "HIDDEN GOLDEN BEE ICONS:",
+            "  Sweep your focused Laser over hidden spots in",
+            "  every stage to uncover Golden Bees for huge chain",
+            "  and end-of-stage bonus multipliers.",
+            "",
+            "JAPAN vs WORLD REGION SECRET (STAGES 4 & 5):",
+            "  Japan ROMs spawn Orange Hex Turrets (no item drop,",
+            "  ideal for grazing). World/Korea turn them Green!",
+            "",
+            "STAGE 7 HIBACHI TLB (400M OR MENU UNLOCK):",
+            "  Score 400M+ by Stage 6 clear - OR toggle",
+            "  'Stage 7 Hibachi Unlock' in Pause -> GAMEPLAY!",
+        };
+        for (const char* l : sec_lines) {
+            const uint32_t col = (l[0] != ' ' && l[0] != '\0') ? Theme::kAmberBright : Theme::kTextMid;
+            draw_text_shadow(buf, w, h, x + 14, ty, l, col, 1);
+            ty += 14;
+        }
+
+        // Right Card: Official SCDC-00126 Soundtrack Credits & Track Highlights
+        const int rx = x + half_w + 12;
+        draw_tactical_card(buf, w, h, rx, cy, half_w, ch, 0xFF101520u, Theme::kCyan, Theme::kCyan);
+        int ry = cy + 14;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "OFFICIAL SOUNDTRACK (SCDC-00126)", Theme::kCyan, 1);
+        ry += 18;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "Composers: Eddie You & Andrew Persons Lin (IGS)", Theme::kAmber, 1);
+        ry += 18;
+
+        const char* ost_lines[] = {
+            "01  Opening Demo                 11  Imprisonment (St5)",
+            "02  Mode Select                  12  PANIC (Armed Bee)",
+            "03  Airship Select               13  End (Stage 6)",
+            "04  Awakening ~ NIGHTMARE (St1)  14  DEEP BLUE (Matrix)",
+            "05  Move Out (Stage 2)           15  Conspiracy (Fake)",
+            "06  DEEP FEAR (Patrol Bee)       16  Truth (Stage 7)",
+            "07  Flight (Stage 3)             17  UNKNOWN (Hibachi)",
+            "08  DRAGNET (Hex Comb)           18  Truth (True End)",
+            "09  Invasion (Stage 4)           19  Staff Roll",
+            "10  SNARE (Crazy Bee)            20  Name Entry",
+        };
+        for (const char* l : ost_lines) {
+            draw_text_shadow(buf, w, h, rx + 14, ry, l, Theme::kTextMid, 1);
+            ry += 15;
+        }
+        ry += 10;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "LIVE 'NOW PLAYING' GADGET:", Theme::kEmerald, 1);
+        ry += 16;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "Displayed live on the Right M2 Sidebar during play,", Theme::kTextDim, 1);
+        ry += 14;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "plus a 20-track Sound Test in Pause -> GAMEPLAY!", Theme::kTextDim, 1);
     }
 }
 

@@ -165,7 +165,7 @@ void draw_badge(uint32_t* buf, int w, int h, int x, int y,
                 const std::string& text, uint32_t bg_col, uint32_t fg_col, int scale) {
     const int pad_x = 5 * scale;
     const int pad_y = 3 * scale;
-    const int tw = static_cast<int>(text.size()) * 6 * scale;
+    const int tw = measure_text_argb(text, scale);
     const int th = 7 * scale;
     fill_rect_argb(buf, w, h, x, y, tw + pad_x * 2, th + pad_y * 2, bg_col);
     draw_rect_outline_argb(buf, w, h, x, y, tw + pad_x * 2, th + pad_y * 2, fg_col);
@@ -205,7 +205,7 @@ void draw_tab_bar(uint32_t* buf, int w, int h, int x, int y, int total_w, int ta
         }
 
         const std::string lbl = labels[i];
-        const int text_w = static_cast<int>(lbl.size()) * 6;
+        const int text_w = measure_text_argb(lbl, 1);
         const int lx = tx + std::max(4, (tw - text_w) / 2);
         const int ly = y + (tab_h - 7) / 2;
         draw_text_shadow(buf, w, h, lx, ly, lbl, active ? Theme::kAmberBright : Theme::kTextMid, 1);

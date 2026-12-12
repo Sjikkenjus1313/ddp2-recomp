@@ -1,4 +1,5 @@
 #include "ddp2/igs023_gfx.h"
+#include "ddp2/cjk_glyphs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -583,35 +584,112 @@ void draw_rect_outline_argb(uint32_t* fb, int fb_w, int fb_h,
     fill_rect_argb(fb, fb_w, fb_h, x + w - 1, y, 1, h, color);
 }
 
+namespace {
+
+uint32_t decode_utf8_next(const std::string& s, size_t& i) {
+    const uint8_t b0 = static_cast<uint8_t>(s[i++]);
+    if (b0 < 0x80u) return b0;
+    if ((b0 & 0xE0u) == 0xC0u && i < s.size()) {
+        const uint8_t b1 = static_cast<uint8_t>(s[i++]);
+        return ((static_cast<uint32_t>(b0 & 0x1Fu)) << 6) | (b1 & 0x3Fu);
+    }
+    if ((b0 & 0xF0u) == 0xE0u && i + 1u < s.size()) {
+        const uint8_t b1 = static_cast<uint8_t>(s[i++]);
+        const uint8_t b2 = static_cast<uint8_t>(s[i++]);
+        return ((static_cast<uint32_t>(b0 & 0x0Fu)) << 12)
+             | ((static_cast<uint32_t>(b1 & 0x3Fu)) << 6)
+             |  (static_cast<uint32_t>(b2 & 0x3Fu));
+    }
+    if ((b0 & 0xF8u) == 0xF0u && i + 2u < s.size()) {
+        const uint8_t b1 = static_cast<uint8_t>(s[i++]);
+        const uint8_t b2 = static_cast<uint8_t>(s[i++]);
+        const uint8_t b3 = static_cast<uint8_t>(s[i++]);
+        return ((static_cast<uint32_t>(b0 & 0x07u)) << 18)
+             | ((static_cast<uint32_t>(b1 & 0x3Fu)) << 12)
+             | ((static_cast<uint32_t>(b2 & 0x3Fu)) << 6)
+             |  (static_cast<uint32_t>(b3 & 0x3Fu));
+    }
+    return static_cast<uint32_t>('?');
+}
+
+} // namespace
+
+int measure_text_argb(const std::string& text, int scale) {
+    if (scale < 1) scale = 1;
+    int max_w = 0;
+    int cur_w = 0;
+    size_t i = 0;
+    while (i < text.size()) {
+        const uint32_t cp = decode_utf8_next(text, i);
+        if (cp == '\n') {
+            if (cur_w > max_w) max_w = cur_w;
+            cur_w = 0;
+        } else if (cp < 0x80u) {
+            cur_w += 6 * scale;
+        } else {
+            cur_w += 13 * scale;
+        }
+    }
+    return (cur_w > max_w) ? cur_w : max_w;
+}
+
 void draw_text_argb(uint32_t* fb, int fb_w, int fb_h,
                     int x, int y, const std::string& text,
                     uint32_t fg_argb, uint32_t bg_argb, int scale) {
     if (scale < 1) scale = 1;
     int cx = x;
-    for (char ch : text) {
-        if (ch == '\n') {
+    size_t i = 0;
+    while (i < text.size()) {
+        const uint32_t cp = decode_utf8_next(text, i);
+        if (cp == '\n') {
             cx = x;
-            y += 9 * scale;
+            y += 12 * scale;
             continue;
         }
-        const int idx = (ch >= 32 && ch <= 126) ? (ch - 32) : ('?' - 32);
-        const uint8_t* glyph = kFont5x7[idx];
+        if (cp < 0x80u) {
+            const int idx = (cp >= 32u && cp <= 126u) ? static_cast<int>(cp - 32u) : ('?' - 32);
+            const uint8_t* glyph = kFont5x7[idx];
 
-        if (bg_argb != 0) {
-            fill_rect_argb(fb, fb_w, fb_h, cx, y, 6 * scale, 8 * scale, bg_argb);
-        }
+            if (bg_argb != 0) {
+                fill_rect_argb(fb, fb_w, fb_h, cx, y, 6 * scale, 8 * scale, bg_argb);
+            }
 
-        for (int col = 0; col < 5; ++col) {
-            const uint8_t bits = glyph[col];
-            for (int row = 0; row < 7; ++row) {
-                if (bits & (1u << row)) {
-                    fill_rect_argb(fb, fb_w, fb_h,
-                                   cx + col * scale, y + row * scale,
-                                   scale, scale, fg_argb);
+            for (int col = 0; col < 5; ++col) {
+                const uint8_t bits = glyph[col];
+                for (int row = 0; row < 7; ++row) {
+                    if (bits & (1u << row)) {
+                        fill_rect_argb(fb, fb_w, fb_h,
+                                       cx + col * scale, y + row * scale,
+                                       scale, scale, fg_argb);
+                    }
                 }
             }
+            cx += 6 * scale;
+        } else {
+            const CjkGlyph12* cg = find_cjk_glyph(cp);
+            if (bg_argb != 0) {
+                fill_rect_argb(fb, fb_w, fb_h, cx, y - 2 * scale, 13 * scale, 12 * scale, bg_argb);
+            }
+            if (cg) {
+                // Vertically align 12px CJK glyph neatly against the 7px ASCII baseline
+                const int cy = y - 2 * scale;
+                for (int row = 0; row < 12; ++row) {
+                    const uint16_t bits = cg->rows[row];
+                    if (bits == 0u) continue;
+                    for (int col = 0; col < 12; ++col) {
+                        if (bits & (1u << (11 - col))) {
+                            fill_rect_argb(fb, fb_w, fb_h,
+                                           cx + col * scale, cy + row * scale,
+                                           scale, scale, fg_argb);
+                        }
+                    }
+                }
+            } else {
+                // Unknown codepoint fallback: compact box
+                draw_rect_outline_argb(fb, fb_w, fb_h, cx + scale, y, 8 * scale, 7 * scale, fg_argb);
+            }
+            cx += 13 * scale;
         }
-        cx += 6 * scale;
     }
 }
 

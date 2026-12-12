@@ -12,6 +12,7 @@ namespace ddp2 {
 
 struct ShellConfig {
     bool tate_mode = true;            // Default vertical (270 deg CCW) for DoDonPachi II
+    TateRotation tate_rotation = TateRotation::Ccw270;
     int  scale = 2;                   // 2x -> 448x896 TATE or 896x448 Landscape
     bool fullscreen = false;          // Start directly in Fullscreen Desktop mode
     int  display_zoom_percent = 100;  // Cave X360-style screen size (75..150%, aspect locked)
@@ -21,6 +22,11 @@ struct ShellConfig {
     GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode scanlines = ScanlineMode::Off;
     AutofireRate autofire_rate = AutofireRate::Hz30;
+    GameDifficulty difficulty = GameDifficulty::Normal;
+    int  starting_lives = 3;          // 1..5 starting ships
+    ExtendMode extend_mode = ExtendMode::Off;
+    bool unlock_stage7_tlb = false;   // Guarantee Stage 7 Hibachi TLB after Stage 6
+    UiLanguage language = UiLanguage::Auto;
     bool hitbox_overlay = false;      // Live sprite/bullet bounding box + core overlay (toggle H)
     bool enable_audio = true;
     int  volume_percent = 100;        // Master audio volume 0..100%
@@ -45,7 +51,7 @@ inline constexpr int kShellExitReturnToLauncher = 0;
 inline constexpr int kShellExitError            = 1;
 inline constexpr int kShellExitQuitToDesktop    = 2;
 
-/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5, 6).
+/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5, 6, 7).
 class ShellApp {
 public:
     ShellApp(const LoadedRomSet& roms, const ShellConfig& config);
@@ -62,6 +68,7 @@ private:
     hw::PgmMachine machine_;
 
     bool tate_mode_ = true;
+    TateRotation tate_rotation_ = TateRotation::Ccw270;
     bool integer_scaling_ = false;
     bool fullscreen_ = false;
     int  display_zoom_percent_ = 100;
@@ -70,6 +77,11 @@ private:
     GraphicsFilter gfx_filter_ = GraphicsFilter::SharpPixel;
     ScanlineMode scanlines_ = ScanlineMode::Off;
     AutofireRate autofire_rate_ = AutofireRate::Hz30;
+    GameDifficulty difficulty_ = GameDifficulty::Normal;
+    int  starting_lives_ = 3;
+    ExtendMode extend_mode_ = ExtendMode::Off;
+    bool unlock_stage7_tlb_ = false;
+    UiLanguage language_ = UiLanguage::Auto;
     PracticeSpeed practice_speed_ = PracticeSpeed::Full;
     bool hitbox_overlay_ = false;
     bool show_hud_ = true;

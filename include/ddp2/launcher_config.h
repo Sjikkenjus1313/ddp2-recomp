@@ -19,6 +19,7 @@ struct LauncherConfig {
     GameRegion     region  = GameRegion::World;
     PgmBiosVersion bios    = PgmBiosVersion::V2;
     bool           tate_mode = true;
+    TateRotation   tate_rotation = TateRotation::Ccw270;
     int            scale = 2;
     bool           fullscreen = false;
     int            display_zoom_percent = 100; // Cave X360-style screen size (75..150%, aspect locked)
@@ -28,6 +29,11 @@ struct LauncherConfig {
     GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode   scanlines = ScanlineMode::Off;
     AutofireRate   autofire_rate = AutofireRate::Hz30;
+    GameDifficulty difficulty = GameDifficulty::Normal;
+    int            starting_lives = 3;         // 1..5 starting ships
+    ExtendMode     extend_mode = ExtendMode::Off;
+    bool           unlock_stage7_tlb = false;  // Guarantee Stage 7 Hibachi TLB after Stage 6
+    UiLanguage     language = UiLanguage::Auto;
     bool           hitbox_overlay = false;
     bool           freeplay = true;
     bool           dip_music_on = true;

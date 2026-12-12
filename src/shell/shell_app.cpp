@@ -3,11 +3,14 @@
 #include "ddp2/app_icon_rgba.h"
 #include "ddp2/ddp2_gadgets.h"
 #include "ddp2/gfx_filter.h"
+#include "ddp2/i18n.h"
 #include "ddp2/igs023_gfx.h"
 #include "ddp2/launcher_config.h"
 #include "ddp2/pause_ui.h"
 #include "ddp2/practice.h"
 #include "ddp2/replay.h"
+#include "ddp2/scoreboard.h"
+#include "ddp2/soundtrack.h"
 
 #include <SDL.h>
 
@@ -107,6 +110,18 @@ void rotate_270_ccw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
         uint32_t* row = dst_224x448 + static_cast<size_t>(oy) * H;
         for (int ox = 0; ox < H; ++ox) {
             row[ox] = src_448x224[static_cast<size_t>(ox) * W + sx];
+        }
+    }
+}
+
+void rotate_90_cw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
+    constexpr int W = hw::Igs023Video::kWidth;  // 448
+    constexpr int H = hw::Igs023Video::kHeight; // 224
+    for (int oy = 0; oy < W; ++oy) {
+        const int sx = oy;
+        uint32_t* row = dst_224x448 + static_cast<size_t>(oy) * H;
+        for (int ox = 0; ox < H; ++ox) {
+            row[ox] = src_448x224[static_cast<size_t>(H - 1 - ox) * W + sx];
         }
     }
 }
@@ -226,6 +241,15 @@ void draw_scanlines_overlay(SDL_Renderer* renderer, const SDL_Rect& dst_rect,
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
 
+// Miniature glowing fighter icon for the M2 Left Sidebar LIVES display (11x9)
+void draw_mini_ship_icon(uint32_t* buf, int w, int h, int x, int y, uint32_t body_col, uint32_t wing_col) {
+    fill_rect_argb(buf, w, h, x + 5, y + 0, 1, 2, 0xFFFFFFFFu); // Nose tip
+    fill_rect_argb(buf, w, h, x + 4, y + 2, 3, 5, body_col);    // Fuselage
+    fill_rect_argb(buf, w, h, x + 2, y + 4, 7, 2, wing_col);    // Mid wings
+    fill_rect_argb(buf, w, h, x + 0, y + 6, 11, 2, wing_col);   // Swept wingtips
+    fill_rect_argb(buf, w, h, x + 4, y + 7, 3, 2, kColRed);     // Thruster glow
+}
+
 // ============================================================================
 // M2 ShotTriggers-Style Left Sidebar (240x480)
 // ============================================================================
@@ -233,7 +257,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                               const Ddp2LiveTelemetry& tel, const Ddp2StageRecords& rec,
                               int active_slot, const StateSlotMeta& active_slot_meta,
                               PracticeSpeed spd, AutofireRate af, bool hitbox, ScanlineMode crt,
-                              bool integer_scale) {
+                              bool integer_scale, GameDifficulty diff, UiLanguage lang) {
     std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
     draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
 
@@ -242,79 +266,73 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
     fill_rect_argb(buf, kSideW, kSideH, 1, 43, kSideW - 2, 2, kColAccent);
     draw_text_argb(buf, kSideW, kSideH, 10, 7, "DODONPACHI II", kColTitle, 0, 2);
     char sub[64];
-    std::snprintf(sub, sizeof(sub), "BEE STORM  V%u %s",
-                  game_version_number(roms.version), region_to_short_code(roms.region));
+    std::snprintf(sub, sizeof(sub), "V%u %s  %s",
+                  game_version_number(roms.version), region_to_short_code(roms.region),
+                  difficulty_short(diff));
     draw_text_argb(buf, kSideW, kSideH, 10, 28, sub, kColCyan, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 178, 28, tel.is_native ? "NATIVE" : "SHELL",
+    draw_text_argb(buf, kSideW, kSideH, 182, 28, tel.is_native ? "NATIVE" : "SHELL",
                    tel.is_native ? kColGreen : kColAccent, 0, 1);
 
-    // Card 1: Score & Stage Personal Best Tracker (y: 52..202)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 148, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 148, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 52, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 56, "SCORE & STAGE PB", kColAccent, 0, 1);
+    // Card 1: Score & Stage Personal Best Tracker (y: 50..196)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 50, kSideW - 16, 146, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 50, kSideW - 16, 146, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 50, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 54, tr(StrId::GadScorePb, lang), kColAccent, 0, 1);
 
     if (tel.ram_calibrated && tel.in_game) {
-        draw_text_argb(buf, kSideW, kSideH, 14, 74, "TOTAL SCORE", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 71, tr(StrId::GadTotalScore, lang), kColTextDim, 0, 1);
         const std::string sc = format_commas(tel.score);
-        draw_text_argb(buf, kSideW, kSideH, 14, 85, sc.c_str(), kColTitle, 0, 2);
+        draw_text_argb(buf, kSideW, kSideH, 14, 82, sc.c_str(), kColTitle, 0, 2);
 
-        draw_text_argb(buf, kSideW, kSideH, 14, 105, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 101, tr(StrId::GadHiScore, lang), kColTextDim, 0, 1);
         const std::string hi = format_commas(tel.hiscore);
-        draw_text_argb(buf, kSideW, kSideH, 14, 115, hi.c_str(), kColGreen, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 111, hi.c_str(), kColGreen, 0, 1);
 
         const size_t sidx = static_cast<size_t>(std::clamp(tel.stage, 1, 7) - 1);
         const uint64_t pb = rec.stage_best_score[sidx];
         char st_lbl[48];
         std::snprintf(st_lbl, sizeof(st_lbl), "STAGE %d  NOW / BEST", tel.stage);
-        draw_text_argb(buf, kSideW, kSideH, 14, 130, st_lbl, kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 125, st_lbl, kColCyan, 0, 1);
         const std::string sline = format_commas(rec.current_stage_score) + " / " + format_commas(pb);
-        draw_text_argb(buf, kSideW, kSideH, 14, 141, sline.c_str(), kColText, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 136, sline.c_str(), kColText, 0, 1);
 
-        // Delta vs Stage PB
         if (pb > 0) {
             const bool ahead = (rec.current_stage_score >= pb);
-            const uint64_t diff = ahead ? (rec.current_stage_score - pb) : (pb - rec.current_stage_score);
-            const std::string dstr = (ahead ? "NEW PB! +" : "TO PB -") + format_commas(diff);
-            draw_text_argb(buf, kSideW, kSideH, 14, 154, dstr.c_str(), ahead ? kColGreen : kColAccent, 0, 1);
+            const uint64_t diff_pts = ahead ? (rec.current_stage_score - pb) : (pb - rec.current_stage_score);
+            const std::string dstr = (ahead ? "NEW PB! +" : "TO PB -") + format_commas(diff_pts);
+            draw_text_argb(buf, kSideW, kSideH, 14, 149, dstr.c_str(), ahead ? kColGreen : kColAccent, 0, 1);
         }
 
         // TLB 400,000,000 Unlock Meter (Stage 7 Hibachi!)
-        draw_text_argb(buf, kSideW, kSideH, 14, 170, "STAGE 7 TLB (400M)", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 165, "STAGE 7 TLB (400M)", kColTextDim, 0, 1);
         const int bar_w = kSideW - 30;
         const int fill_w = static_cast<int>(std::min<uint64_t>(tel.score, 400000000ull) *
                                             static_cast<uint64_t>(bar_w) / 400000000ull);
-        fill_rect_argb(buf, kSideW, kSideH, 14, 182, bar_w, 10, 0xFF1A2233u);
-        fill_rect_argb(buf, kSideW, kSideH, 14, 182, fill_w, 10, (tel.score >= 400000000ull) ? kColGreen : kColAccent);
-        draw_outline_argb(buf, kSideW, kSideH, 14, 182, bar_w, 10, kColBorder);
+        fill_rect_argb(buf, kSideW, kSideH, 14, 177, bar_w, 10, 0xFF1A2233u);
+        fill_rect_argb(buf, kSideW, kSideH, 14, 177, fill_w, 10, (tel.score >= 400000000ull) ? kColGreen : kColAccent);
+        draw_outline_argb(buf, kSideW, kSideH, 14, 177, bar_w, 10, kColBorder);
     } else if (tel.ram_calibrated) {
-        draw_text_argb(buf, kSideW, kSideH, 14, 76, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 74, tr(StrId::GadHiScore, lang), kColTextDim, 0, 1);
         const std::string hi = format_commas(rec.all_time_high_score);
-        draw_text_argb(buf, kSideW, kSideH, 14, 88, hi.c_str(), kColGreen, 0, 2);
+        draw_text_argb(buf, kSideW, kSideH, 14, 86, hi.c_str(), kColGreen, 0, 2);
 
-        draw_text_argb(buf, kSideW, kSideH, 14, 114, "LIVE TELEMETRY: ARMED", kColCyan, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 128, "TITLE / ATTRACT STANDBY", kColText, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 144, "Insert Coin & Press Start", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 158, "to begin Stage PB & Score", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 172, "live tracking!", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 112, "LIVE TELEMETRY: ARMED", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 126, "TITLE / ATTRACT STANDBY", kColText, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 142, "Insert Coin & Press Start", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 156, "to begin Stage PB & Score", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 170, "live tracking!", kColTextDim, 0, 1);
     } else {
-        draw_text_argb(buf, kSideW, kSideH, 14, 76, "ALL-TIME HI-SCORE", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 74, tr(StrId::GadHiScore, lang), kColTextDim, 0, 1);
         const std::string hi = format_commas(rec.all_time_high_score);
-        draw_text_argb(buf, kSideW, kSideH, 14, 88, hi.c_str(), kColGreen, 0, 1);
-
-        draw_text_argb(buf, kSideW, kSideH, 14, 108, "LIVE RAM TELEMETRY:", kColAccent, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 120, "READY FOR RAM MAP", kColText, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 134, "Save 2 states & run:", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 146, "--diff-states A B", kColCyan, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 160, "or drop ddp2_rammap.ini", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 172, "into your ROM folder!", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 86, hi.c_str(), kColGreen, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 108, "READY FOR RAM MAP", kColText, 0, 1);
     }
 
-    // Card 2: Ship Power Level (4-Level System) & Armament (y: 208..330)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 122, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 122, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 208, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 212, "SHOT POWER (4 LEVELS)", kColAccent, 0, 1);
+    // Card 2: Ship Status, Prominent LIVES (with Ship Icons), Shot Power & Armament (y: 202..338)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 202, kSideW - 16, 136, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 202, kSideW - 16, 136, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 202, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 206, tr(StrId::GadShotPower, lang), kColAccent, 0, 1);
 
     const bool live_ship = tel.ram_calibrated && tel.in_game;
     const int plv = live_ship ? tel.power_level : 1;
@@ -323,64 +341,79 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         const int bx = 14 + i * 54;
         const bool lit = live_ship && (i < plv);
         const uint32_t col = (i == 3) ? kColRed : ((i == 2) ? kColAccent : kColGreen);
-        fill_rect_argb(buf, kSideW, kSideH, bx, 232, 48, 20, lit ? col : 0xFF1A2233u);
-        draw_outline_argb(buf, kSideW, kSideH, bx, 232, 48, 20, lit ? 0xFFFFFFFFu : kColBorder);
+        fill_rect_argb(buf, kSideW, kSideH, bx, 224, 48, 18, lit ? col : 0xFF1A2233u);
+        draw_outline_argb(buf, kSideW, kSideH, bx, 224, 48, 18, lit ? 0xFFFFFFFFu : kColBorder);
         const char* plbl = (i == 3) ? "MAX" : (i == 2 ? "LV3" : (i == 1 ? "LV2" : "LV1"));
-        draw_text_argb(buf, kSideW, kSideH, bx + 14, 238, plbl, lit ? 0xFF0A0E17u : kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, bx + 14, 229, plbl, lit ? 0xFF0A0E17u : kColTextDim, 0, 1);
     }
+
     if (live_ship) {
         char ptxt[48];
         if (pneed <= 0) {
-            std::snprintf(ptxt, sizeof(ptxt), "MAX POWER REACHED (LV 4/4)");
+            std::snprintf(ptxt, sizeof(ptxt), "MAX POWER (LV 4/4)  %d HIT", tel.chain_hits);
         } else {
-            std::snprintf(ptxt, sizeof(ptxt), "LV %d/4  (+%d P-UP TO MAX)", plv, pneed);
+            std::snprintf(ptxt, sizeof(ptxt), "LV %d/4 (+%d TO MAX) %d HIT", plv, pneed, tel.chain_hits);
         }
-        draw_text_argb(buf, kSideW, kSideH, 14, 258, ptxt, (pneed <= 0) ? kColRed : kColTitle, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 248, ptxt, (pneed <= 0) ? kColRed : kColTitle, 0, 1);
 
-        // Bomb Stock (0..5) + Lives
-        draw_text_argb(buf, kSideW, kSideH, 14, 276, "BOMBS:", kColTextDim, 0, 1);
-        for (int b = 0; b < 5; ++b) {
-            fill_rect_argb(buf, kSideW, kSideH, 58 + b * 22, 275, 18, 10, (b < tel.bombs) ? kColCyan : 0xFF1A2233u);
-            draw_outline_argb(buf, kSideW, kSideH, 58 + b * 22, 275, 18, 10, kColBorder);
+        // Prominent LIVES Left Row with miniature fighter icons (Active Ship + Reserve Ships!)
+        const int total_ships = tel.lives + 1; // HUD reserve lives + current active ship
+        fill_rect_argb(buf, kSideW, kSideH, 14, 262, kSideW - 28, 22, 0xFF151E30u);
+        draw_outline_argb(buf, kSideW, kSideH, 14, 262, kSideW - 28, 22,
+                          (total_ships <= 1) ? kColRed : kColAccent);
+        draw_text_argb(buf, kSideW, kSideH, 20, 269, tr(StrId::GadLives, lang), kColTitle, 0, 1);
+        const int icons_shown = std::min(total_ships, 6);
+        for (int s = 0; s < icons_shown; ++s) {
+            draw_mini_ship_icon(buf, kSideW, kSideH, 74 + s * 17, 268,
+                                (total_ships <= 1) ? kColRed : kColTitle,
+                                (total_ships <= 1) ? 0xFFFF8888u : kColCyan);
         }
-        char ltxt[48];
-        std::snprintf(ltxt, sizeof(ltxt), "LIVES: %d    CHAIN: %d HIT", tel.lives, tel.chain_hits);
-        draw_text_argb(buf, kSideW, kSideH, 14, 294, ltxt, kColText, 0, 1);
+        char scnt[24];
+        std::snprintf(scnt, sizeof(scnt), "x%d", total_ships);
+        draw_text_argb(buf, kSideW, kSideH, 198, 269, scnt,
+                       (total_ships <= 1) ? kColRed : kColGreen, 0, 1);
+
+        // Bomb Stock (0..5)
+        draw_text_argb(buf, kSideW, kSideH, 14, 293, tr(StrId::GadBombs, lang), kColTextDim, 0, 1);
+        for (int b = 0; b < 5; ++b) {
+            fill_rect_argb(buf, kSideW, kSideH, 68 + b * 24, 292, 20, 10, (b < tel.bombs) ? kColCyan : 0xFF1A2233u);
+            draw_outline_argb(buf, kSideW, kSideH, 68 + b * 24, 292, 20, 10, kColBorder);
+        }
 
         // Energy / Bomb Charge bar
-        draw_text_argb(buf, kSideW, kSideH, 14, 310, "ENRG:", kColTextDim, 0, 1);
-        fill_rect_argb(buf, kSideW, kSideH, 50, 310, 168, 9, 0xFF1A2233u);
-        fill_rect_argb(buf, kSideW, kSideH, 50, 310, (168 * tel.energy_pct) / 100, 9,
+        draw_text_argb(buf, kSideW, kSideH, 14, 314, tr(StrId::GadEnergy, lang), kColTextDim, 0, 1);
+        fill_rect_argb(buf, kSideW, kSideH, 68, 314, 150, 10, 0xFF1A2233u);
+        fill_rect_argb(buf, kSideW, kSideH, 68, 314, (150 * tel.energy_pct) / 100, 10,
                        (tel.energy_pct >= 100) ? kColAccent : kColGreen);
-        draw_outline_argb(buf, kSideW, kSideH, 50, 310, 168, 9, kColBorder);
+        draw_outline_argb(buf, kSideW, kSideH, 68, 314, 150, 10, kColBorder);
     } else {
-        draw_text_argb(buf, kSideW, kSideH, 14, 260, "DDP2 POWER: 4 LEVELS", kColText, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 274, "Start LV1 -> +3 'P' = MAX", kColCyan, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 290, "Max Bombs: 5 (Bomb Type)", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 304, "Grazing refills Energy!", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 254, "DDP2 POWER: 4 LEVELS", kColText, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 270, "Start LV1 -> +3 'P' = MAX", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 288, "Lives, Bombs & Energy", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 304, "display live during play!", kColTextDim, 0, 1);
     }
 
-    // Card 3: Active Savestate Slot & QoL Controls (y: 338..472)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 338, kSideW - 16, 134, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 338, kSideW - 16, 134, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 338, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 342, "SAVESTATE & PRACTICE", kColAccent, 0, 1);
+    // Card 3: Active Savestate Slot & QoL Controls (y: 344..472)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 344, kSideW - 16, 128, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 344, kSideW - 16, 128, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 344, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 348, tr(StrId::GadSavestatePractice, lang), kColAccent, 0, 1);
 
     char slot_hdr[48];
     std::snprintf(slot_hdr, sizeof(slot_hdr), "ACTIVE SLOT: %d", active_slot);
-    fill_rect_argb(buf, kSideW, kSideH, 14, 360, kSideW - 28, 34, kColRowSel);
-    draw_outline_argb(buf, kSideW, kSideH, 14, 360, kSideW - 28, 34, kColAccent);
-    draw_text_argb(buf, kSideW, kSideH, 20, 366, slot_hdr, kColTitle, 0, 1);
+    fill_rect_argb(buf, kSideW, kSideH, 14, 366, kSideW - 28, 32, kColRowSel);
+    draw_outline_argb(buf, kSideW, kSideH, 14, 366, kSideW - 28, 32, kColAccent);
+    draw_text_argb(buf, kSideW, kSideH, 20, 371, slot_hdr, kColTitle, 0, 1);
     if (active_slot_meta.exists) {
-        draw_text_argb(buf, kSideW, kSideH, 148, 366, "[SAVED]", kColGreen, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 148, 371, "[SAVED]", kColGreen, 0, 1);
         char sdet[48];
         std::snprintf(sdet, sizeof(sdet), "F:%llu  %s",
                       static_cast<unsigned long long>(active_slot_meta.frame_count),
                       active_slot_meta.timestamp_str.c_str());
-        draw_text_argb(buf, kSideW, kSideH, 20, 380, sdet, kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 20, 384, sdet, kColCyan, 0, 1);
     } else {
-        draw_text_argb(buf, kSideW, kSideH, 148, 366, "[EMPTY]", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 20, 380, "Press F1/L3 or ESC Menu", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 148, 371, "[EMPTY]", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 20, 384, "Press F1/L3 or ESC Menu", kColTextDim, 0, 1);
     }
 
     char q1[64], q2[64];
@@ -390,10 +423,10 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                   hitbox ? "ON" : "OFF",
                   (crt == ScanlineMode::Off) ? "OFF" : (crt == ScanlineMode::Subtle ? "25%" : "50%"),
                   integer_scale ? "ON" : "FIT");
-    draw_text_argb(buf, kSideW, kSideH, 14, 404, q1, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 418, q2, kColCyan, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 438, "ESC/P: Pause & Slot Menu", kColTitle, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 452, "F1/L3 Save  F9/R3 Load", kColTextDim, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 406, q1, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 420, q2, kColCyan, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 439, "ESC/P: Tactical Pause Menu", kColTitle, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 453, "F1/L3 Save  F9/R3 Load", kColTextDim, 0, 1);
 }
 
 // ============================================================================
@@ -401,21 +434,21 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
 // ============================================================================
 void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                                const Ddp2StageRecords& rec, const hw::PgmInputState& in,
-                               bool rapid_active, int volume_percent, bool muted) {
+                               bool rapid_active, int volume_percent, bool muted,
+                               int now_playing_track, UiLanguage lang) {
     std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
     draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
 
-    // Card 1: Boss / Midboss Vitality Meter (y: 8..116)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 108, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 108, tel.boss_active ? kColRed : kColBorder);
+    // Card 1: Boss / Midboss Vitality Meter (y: 8..112)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 104, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 104, tel.boss_active ? kColRed : kColBorder);
     fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 16, kColPanelAlt);
     const char* boss_hdr = tel.boss_active
         ? (tel.boss_is_stage_boss ? "STAGE BOSS VITALITY" : "MIDBOSS VITALITY")
-        : "BOSS / MIDBOSS VITALITY";
+        : tr(StrId::GadBossVitality, lang);
     draw_text_argb(buf, kSideW, kSideH, 14, 12, boss_hdr,
                    tel.boss_active ? kColRed : kColAccent, 0, 1);
 
-    // 20-segment high-visibility boss HP bar
     constexpr int kSegs = 20;
     const int lit_segs = tel.boss_active ? ((tel.boss_hp_pct * kSegs + 99) / 100) : 0;
     for (int i = 0; i < kSegs; ++i) {
@@ -423,15 +456,15 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         const bool lit = (i < lit_segs);
         const uint32_t col = (tel.boss_hp_pct <= 25) ? kColRed
                            : (tel.boss_hp_pct <= 60) ? kColAccent : kColGreen;
-        fill_rect_argb(buf, kSideW, kSideH, sx, 34, 8, 28, lit ? col : 0xFF1A2233u);
+        fill_rect_argb(buf, kSideW, kSideH, sx, 32, 8, 26, lit ? col : 0xFF1A2233u);
     }
-    draw_outline_argb(buf, kSideW, kSideH, 12, 32, 204, 32, kColBorder);
+    draw_outline_argb(buf, kSideW, kSideH, 12, 30, 204, 30, kColBorder);
 
     if (tel.boss_active) {
         char btxt[64];
         std::snprintf(btxt, sizeof(btxt), "VITALITY: %3d%% (%d/%d)",
                       tel.boss_hp_pct, tel.boss_hp, tel.boss_max_hp);
-        draw_text_argb(buf, kSideW, kSideH, 14, 72, btxt,
+        draw_text_argb(buf, kSideW, kSideH, 14, 68, btxt,
                        (tel.boss_hp_pct <= 25) ? kColRed : kColTitle, 0, 1);
         char stxt[64];
         if (tel.boss_hp_pct <= 20) {
@@ -441,25 +474,23 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         } else {
             std::snprintf(stxt, sizeof(stxt), "ENGAGING TARGET...");
         }
-        draw_text_argb(buf, kSideW, kSideH, 14, 88, stxt,
+        draw_text_argb(buf, kSideW, kSideH, 14, 84, stxt,
                        (tel.boss_hp_pct <= 20) ? kColRed : kColGreen, 0, 1);
     } else if (tel.ram_calibrated) {
-        draw_text_argb(buf, kSideW, kSideH, 14, 74, "STANDBY - NO BOSS ACTIVE", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 90, "Auto-locks on Mid/End Boss", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 70, "STANDBY - NO BOSS ACTIVE", kColTextDim, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 86, "Auto-locks on Mid/End Boss", kColCyan, 0, 1);
     } else {
-        draw_text_argb(buf, kSideW, kSideH, 14, 72, "BOSS HP METER STANDBY", kColTitle, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 88, "Awaiting v102 RAM offset", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 100, "(ddp2_rammap.ini)", kColCyan, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 70, "BOSS HP METER STANDBY", kColTitle, 0, 1);
     }
 
-    // Card 2: 7-Stage Progress & Per-Stage Personal Bests (y: 124..312)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 124, kSideW - 16, 188, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 124, kSideW - 16, 188, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 124, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 128, "STAGE LADDER & BESTS", kColAccent, 0, 1);
+    // Card 2: 7-Stage Progress & Per-Stage Personal Bests (y: 118..302)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 184, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 184, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 122, tr(StrId::GadStageLadder, lang), kColAccent, 0, 1);
 
     for (int st = 1; st <= 7; ++st) {
-        const int ry = 144 + (st - 1) * 23;
+        const int ry = 138 + (st - 1) * 23;
         const bool active = tel.ram_calibrated && tel.in_game && (st == tel.stage);
         if (active) {
             fill_rect_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColRowSel);
@@ -493,14 +524,14 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         draw_text_argb(buf, kSideW, kSideH, 180, ry + 6, pbl, pb > 0 ? kColGreen : kColTextDim, 0, 1);
     }
 
-    // Card 3: M2 Live Arcade Input Monitor (y: 320..472)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 152, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 152, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 320, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 324, "M2 ARCADE INPUT MONITOR", kColAccent, 0, 1);
+    // Card 3: Live Arcade Input Monitor + Live "Now Playing" Soundtrack Ticker (y: 308..472)
+    fill_rect_argb(buf, kSideW, kSideH, 8, 308, kSideW - 16, 164, kColPanel);
+    draw_outline_argb(buf, kSideW, kSideH, 8, 308, kSideW - 16, 164, kColBorder);
+    fill_rect_argb(buf, kSideW, kSideH, 8, 308, kSideW - 16, 16, kColPanelAlt);
+    draw_text_argb(buf, kSideW, kSideH, 14, 312, tr(StrId::GadInputMonitor, lang), kColAccent, 0, 1);
 
-    // 8-Way Arcade Stick Gate (left side of card, centered vertically)
-    const int gx = 20, gy = 356;
+    // 8-Way Arcade Stick Gate
+    const int gx = 20, gy = 332;
     fill_rect_argb(buf, kSideW, kSideH, gx, gy, 54, 54, 0xFF0E1420u);
     draw_outline_argb(buf, kSideW, kSideH, gx, gy, 54, 54, kColBorder);
     const uint32_t d_off = 0xFF232E42u;
@@ -508,31 +539,41 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     fill_rect_argb(buf, kSideW, kSideH, gx + 20, gy + 36, 14, 14, in.p1_down  ? kColAccent : d_off);
     fill_rect_argb(buf, kSideW, kSideH, gx + 4,  gy + 20, 14, 14, in.p1_left  ? kColAccent : d_off);
     fill_rect_argb(buf, kSideW, kSideH, gx + 36, gy + 20, 14, 14, in.p1_right ? kColAccent : d_off);
-    // Ball-top shifted in live input direction
     const int dx = (in.p1_right ? 8 : 0) - (in.p1_left ? 8 : 0);
     const int dy = (in.p1_down  ? 8 : 0) - (in.p1_up   ? 8 : 0);
     fill_rect_argb(buf, kSideW, kSideH, gx + 21 + dx, gy + 21 + dy, 12, 12, kColRed);
     draw_outline_argb(buf, kSideW, kSideH, gx + 21 + dx, gy + 21 + dy, 12, 12, 0xFFFFFFFFu);
 
-    // 4 Arcade Buttons (right side of card)
     auto draw_big_btn = [&](int bx, int by, const char* lbl, bool active, uint32_t col) {
         fill_rect_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? col : 0xFF1A2233u);
         draw_outline_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? 0xFFFFFFFFu : kColBorder);
         draw_text_argb(buf, kSideW, kSideH, bx + 6, by + 7, lbl, active ? 0xFF0A0E17u : kColTextDim, 0, 1);
     };
-    draw_big_btn(88,  356, "A: SHOT", in.p1_b1, kColRed);
-    draw_big_btn(156, 356, "B: BOMB", in.p1_b2, kColGreen);
-    draw_big_btn(88,  386, "C: ENRG", in.p1_b3, kColCyan);
-    draw_big_btn(156, 386, "R: AUTO", rapid_active, kColTitle);
+    draw_big_btn(88,  332, "A: SHOT", in.p1_b1, kColRed);
+    draw_big_btn(156, 332, "B: BOMB", in.p1_b2, kColGreen);
+    draw_big_btn(88,  362, "C: ENRG", in.p1_b3, kColCyan);
+    draw_big_btn(156, 362, "R: AUTO", rapid_active, kColTitle);
 
-    // Clean compact FPS / Volume & Shortcut Footer (no audio voice polyphony clutter)
+    // Live "NOW PLAYING" Official Soundtrack Ticker (SCDC-00126)
+    const auto& trk = soundtrack_catalog()[static_cast<size_t>(std::clamp(now_playing_track, 0, kSoundtrackCount - 1))];
+    fill_rect_argb(buf, kSideW, kSideH, 14, 394, kSideW - 28, 36, 0xFF131B2Cu);
+    draw_outline_argb(buf, kSideW, kSideH, 14, 394, kSideW - 28, 36, kColAccent);
+    char np_hdr[48];
+    std::snprintf(np_hdr, sizeof(np_hdr), "%s #%02d", tr(StrId::GadNowPlaying, lang), trk.track_num);
+    draw_text_argb(buf, kSideW, kSideH, 20, 399, np_hdr, kColAccent, 0, 1);
+    std::string np_title = soundtrack_display_title(now_playing_track, lang);
+    if (lang != UiLanguage::Japanese && np_title.size() > 32u) {
+        np_title = np_title.substr(0, 31) + ".";
+    }
+    draw_text_argb(buf, kSideW, kSideH, 20, 414, np_title, kColCyan, 0, 1);
+
+    // Clean compact FPS / Volume & Shortcut Footer
     char ftxt[64];
     std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f     VOL:%s",
                   tel.fps,
                   muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
-    draw_text_argb(buf, kSideW, kSideH, 14, 430, ftxt, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 446, "ESC: Menu   U: HD Filter", kColTextDim, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 458, "Alt+Enter: Fullscreen", kColTextDim, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 439, ftxt, kColText, 0, 1);
+    draw_text_argb(buf, kSideW, kSideH, 14, 454, "ESC:Menu  U:HD  Alt+Ent:Full", kColTextDim, 0, 1);
 }
 
 constexpr int kOpActionCount = 10;
@@ -859,6 +900,7 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
     : roms_(roms),
       config_(config),
       tate_mode_(config.tate_mode),
+      tate_rotation_(config.tate_rotation),
       integer_scaling_(config.integer_scaling),
       fullscreen_(config.fullscreen),
       display_zoom_percent_(std::clamp(config.display_zoom_percent, 75, 150)),
@@ -867,6 +909,11 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       gfx_filter_(config.gfx_filter),
       scanlines_(config.scanlines),
       autofire_rate_(config.autofire_rate),
+      difficulty_(config.difficulty),
+      starting_lives_(std::clamp(config.starting_lives, 1, 5)),
+      extend_mode_(config.extend_mode),
+      unlock_stage7_tlb_(config.unlock_stage7_tlb),
+      language_(config.language),
       hitbox_overlay_(config.hitbox_overlay),
       show_hud_(config.show_hud),
       muted_(!config.enable_audio),
@@ -897,6 +944,7 @@ void ShellApp::save_live_config() const {
     LauncherConfig lc{};
     load_launcher_config(config_.config_ini_path, lc);
     lc.tate_mode = tate_mode_;
+    lc.tate_rotation = tate_rotation_;
     lc.scale = scale_;
     lc.fullscreen = fullscreen_;
     lc.display_zoom_percent = std::clamp(display_zoom_percent_, 75, 150);
@@ -906,6 +954,11 @@ void ShellApp::save_live_config() const {
     lc.gfx_filter = gfx_filter_;
     lc.scanlines = scanlines_;
     lc.autofire_rate = autofire_rate_;
+    lc.difficulty = difficulty_;
+    lc.starting_lives = std::clamp(starting_lives_, 1, 5);
+    lc.extend_mode = extend_mode_;
+    lc.unlock_stage7_tlb = unlock_stage7_tlb_;
+    lc.language = language_;
     lc.hitbox_overlay = hitbox_overlay_;
     lc.enable_audio = !muted_;
     lc.volume_percent = volume_percent_;
@@ -1013,6 +1066,7 @@ int ShellApp::run() {
         return 1;
     }
 
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     SDL_Texture* tex_land = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         hw::Igs023Video::kWidth, hw::Igs023Video::kHeight
@@ -1029,6 +1083,17 @@ int ShellApp::run() {
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         hw::Igs023Video::kHeight * 2, hw::Igs023Video::kWidth * 2
     );
+    // Sharp Bilinear uses GPU linear filtering on top of a crisp 2x pixel-doubled texture
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
+    SDL_Texture* tex_land_2x_lin = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+        hw::Igs023Video::kWidth * 2, hw::Igs023Video::kHeight * 2
+    );
+    SDL_Texture* tex_tate_2x_lin = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+        hw::Igs023Video::kHeight * 2, hw::Igs023Video::kWidth * 2
+    );
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     SDL_Texture* tex_left_side = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kSideW, kSideH
     );
@@ -1061,7 +1126,7 @@ int ShellApp::run() {
         }
     }
 
-    // Initialize M2 Telemetry & Stage PB Tracker + Savestate, Practice Preset & Replay Caches
+    // Initialize M2 Telemetry, Stage PB Tracker, Gameplay Rules Engine, Scoreboard & Caches
     const std::filesystem::path data_dir = !config_.rom_dir.empty()
         ? config_.rom_dir
         : (!config_.nvram_path.empty() ? config_.nvram_path.parent_path() : std::filesystem::path("."));
@@ -1069,10 +1134,16 @@ int ShellApp::run() {
         ? config_.practice_dir : (data_dir / "practice");
     const std::filesystem::path replays_dir = !config_.replays_dir.empty()
         ? config_.replays_dir : (data_dir / "replays");
+    const std::filesystem::path scoreboard_path = data_dir / (roms_.set_name + "_scoreboard.ini");
 
     Ddp2TelemetryTracker tracker;
     tracker.init(load_ddp2_ram_map(data_dir, roms_.version),
                  data_dir / (roms_.set_name + "_records.ini"));
+    Ddp2GameplayRulesEngine rules_engine;
+    rules_engine.reset();
+    LocalScoreboard scoreboard;
+    scoreboard.load(scoreboard_path);
+    int jukebox_track = 3; // Default to Track 04: Awakening ~ NIGHTMARE
 
     std::array<StateSlotMeta, 10> slot_metas{};
     auto refresh_all_slots = [&]() {
@@ -1287,7 +1358,8 @@ int ShellApp::run() {
             case ui::kPauseTabPractice: return (practice_pane == 0)
                                                  ? kPracticePresetCount
                                                  : (6 + std::min<int>(5, static_cast<int>(saved_replays.size())));
-            case ui::kPauseTabDisplay:  return 10;
+            case ui::kPauseTabGame:     return 7; // Diff, Lives, Extend, TLB, Lang, OST Track, Play Track
+            case ui::kPauseTabDisplay:  return 11;
             case ui::kPauseTabControls: return 16; // Autofire + 14 actions + Reset Defaults
             default:                    return 1;
         }
@@ -1313,6 +1385,7 @@ int ShellApp::run() {
                 case 5:
                     replay_player.stop();
                     machine_.reset();
+                    rules_engine.reset();
                     audio_ring.clear();
                     autofire_gen.reset();
                     close_all_menus();
@@ -1390,6 +1463,42 @@ int ShellApp::run() {
                     }
                 }
             }
+        } else if (pause_tab == ui::kPauseTabGame) {
+            switch (pause_cursor) {
+                case 0:
+                    difficulty_ = static_cast<GameDifficulty>((static_cast<int>(difficulty_) + delta + 4) % 4);
+                    show_toast(std::string("DIFFICULTY: ") + difficulty_name(difficulty_), kColAccent);
+                    break;
+                case 1:
+                    starting_lives_ = ((starting_lives_ - 1 + delta + 5) % 5) + 1;
+                    show_toast("STARTING LIVES: " + std::to_string(starting_lives_) + " SHIPS", kColCyan);
+                    break;
+                case 2:
+                    extend_mode_ = static_cast<ExtendMode>((static_cast<int>(extend_mode_) + delta + 6) % 6);
+                    show_toast(std::string("BONUS EXTEND: ") + extend_mode_name(extend_mode_), kColGreen);
+                    break;
+                case 3:
+                    unlock_stage7_tlb_ = !unlock_stage7_tlb_;
+                    show_toast(unlock_stage7_tlb_ ? "STAGE 7 HIBACHI UNLOCK: ON" : "STAGE 7 HIBACHI UNLOCK: OFF",
+                               unlock_stage7_tlb_ ? kColAccent : kColTitle);
+                    break;
+                case 4:
+                    language_ = static_cast<UiLanguage>((static_cast<int>(language_) + delta + 6) % 6);
+                    show_toast(std::string("LANGUAGE: ") + ui_language_name(language_), kColCyan);
+                    break;
+                case 5:
+                    jukebox_track = (jukebox_track + delta + kSoundtrackCount) % kSoundtrackCount;
+                    break;
+                case 6: {
+                    const auto& trk = soundtrack_catalog()[static_cast<size_t>(jukebox_track)];
+                    machine_.sound().m68k_latch_write(0, trk.pgm_cmd_hint);
+                    machine_.sound().run_z80_cycles(512);
+                    show_toast("JUKEBOX TRIGGER: TRK " + std::to_string(trk.track_num) + " - " + trk.title_en, kColCyan);
+                    break;
+                }
+                default: break;
+            }
+            save_live_config();
         } else if (pause_tab == ui::kPauseTabDisplay) {
             switch (pause_cursor) {
                 case 0: toggle_fullscreen(); break;
@@ -1402,34 +1511,38 @@ int ShellApp::run() {
                     show_toast(tate_mode_ ? "DISPLAY: TATE" : "DISPLAY: LANDSCAPE");
                     break;
                 case 2:
+                    tate_rotation_ = (tate_rotation_ == TateRotation::Ccw270) ? TateRotation::Cw90 : TateRotation::Ccw270;
+                    show_toast(std::string("TATE ROTATION: ") + tate_rotation_name(tate_rotation_), kColCyan);
+                    break;
+                case 3:
                     arcade_aspect_ = !arcade_aspect_;
                     show_toast(arcade_aspect_ ? "ASPECT: 3:4 ARCADE CRT" : "ASPECT: 1:2 RAW PIXEL");
                     break;
-                case 3:
+                case 4:
                     display_zoom_percent_ = std::clamp(display_zoom_percent_ + delta, 75, 150);
                     show_toast("SCREEN SIZE: " + std::to_string(display_zoom_percent_) + "%");
                     break;
-                case 4:
-                    gfx_filter_ = static_cast<GraphicsFilter>((static_cast<int>(gfx_filter_) + delta + 4) % 4);
+                case 5:
+                    gfx_filter_ = static_cast<GraphicsFilter>((static_cast<int>(gfx_filter_) + delta + 5) % 5);
                     show_toast(std::string("FILTER: ") + graphics_filter_name(gfx_filter_), kColCyan);
                     break;
-                case 5:
+                case 6:
                     scanlines_ = static_cast<ScanlineMode>((static_cast<int>(scanlines_) + delta + 3) % 3);
                     show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
                     break;
-                case 6:
+                case 7:
                     integer_scaling_ = !integer_scaling_;
                     show_toast(integer_scaling_ ? "INTEGER SCALING: ON" : "INTEGER SCALING: OFF");
                     break;
-                case 7:
+                case 8:
                     side_gadgets_ = !side_gadgets_;
                     show_toast(side_gadgets_ ? "M2 SIDE GADGETS: ON" : "M2 SIDE GADGETS: OFF");
                     break;
-                case 8:
+                case 9:
                     hitbox_overlay_ = !hitbox_overlay_;
                     show_toast(hitbox_overlay_ ? "HITBOX OVERLAY: ON" : "HITBOX OVERLAY: OFF");
                     break;
-                case 9: {
+                case 10: {
                     int v = muted_ ? 0 : volume_percent_;
                     v += delta * 10;
                     if (v < 0) v = 100;
@@ -1539,6 +1652,7 @@ int ShellApp::run() {
             pause_cursor = (pause_cursor + dy + n) % n;
         } else if (dx != 0) {
             if (pause_tab == ui::kPauseTabDisplay ||
+                (pause_tab == ui::kPauseTabGame && pause_cursor != 6) ||
                 (pause_tab == ui::kPauseTabResume && pause_cursor == 3) ||
                 (pause_tab == ui::kPauseTabControls && pause_cursor == 0)) {
                 execute_pause_confirm(dx);
@@ -1893,10 +2007,18 @@ int ShellApp::run() {
                                 const int idx = (my - 118) / 45;
                                 if (idx >= 0 && idx < 8) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
+                        } else if (pause_tab == ui::kPauseTabGame) {
+                            if (mx >= 30 && mx < 474 && my >= 140 && my < 448) {
+                                const int idx = (my - 140) / 44;
+                                if (idx >= 0 && idx < 7) {
+                                    pause_cursor = idx;
+                                    execute_pause_confirm((mx < 320 && idx != 6) ? -1 : +1);
+                                }
+                            }
                         } else if (pause_tab == ui::kPauseTabDisplay) {
-                            if (mx >= 32 && mx < ui::kPauseCanvasW - 32 && my >= 118 && my < 488) {
-                                const int idx = (my - 118) / 37;
-                                if (idx >= 0 && idx < 10) {
+                            if (mx >= 32 && mx < ui::kPauseCanvasW - 32 && my >= 114 && my < 488) {
+                                const int idx = (my - 114) / 34;
+                                if (idx >= 0 && idx < 11) {
                                     pause_cursor = idx;
                                     execute_pause_confirm((mx < ui::kPauseCanvasW / 2) ? -1 : +1);
                                 }
@@ -1968,6 +2090,7 @@ int ShellApp::run() {
                         case SDLK_F3:
                             replay_player.stop();
                             machine_.reset();
+                            rules_engine.reset();
                             audio_ring.clear();
                             autofire_gen.reset();
                             show_toast("MACHINE RESET", kColAccent);
@@ -1978,7 +2101,9 @@ int ShellApp::run() {
                                 compute_window_dims(win_w, win_h);
                                 SDL_SetWindowSize(window, win_w, win_h);
                             }
-                            show_toast(tate_mode_ ? "DISPLAY: TATE (270 CCW)" : "DISPLAY: LANDSCAPE");
+                            show_toast(tate_mode_
+                                ? (std::string("DISPLAY: TATE (") + tate_rotation_name(tate_rotation_) + ")")
+                                : "DISPLAY: LANDSCAPE");
                             break;
                         case SDLK_F6:
                             muted_ = !muted_;
@@ -2012,7 +2137,7 @@ int ShellApp::run() {
                             show_toast(std::string("SCANLINES: ") + scanline_mode_name(scanlines_));
                             break;
                         case SDLK_u:
-                            gfx_filter_ = static_cast<GraphicsFilter>((static_cast<uint8_t>(gfx_filter_) + 1u) % 4u);
+                            gfx_filter_ = static_cast<GraphicsFilter>((static_cast<uint8_t>(gfx_filter_) + 1u) % 5u);
                             save_live_config();
                             show_toast(std::string("HD FILTER: ") + graphics_filter_name(gfx_filter_), kColCyan);
                             break;
@@ -2115,6 +2240,35 @@ int ShellApp::run() {
         }
 
         tracker.update(machine_, measured_fps, is_native);
+        if (!paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
+            const GameplayRuleConfig rcfg{ difficulty_, starting_lives_, extend_mode_, unlock_stage7_tlb_ };
+            const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
+            if (rev.extend_awarded) {
+                show_toast("1UP! BONUS EXTEND AWARDED! (" + std::to_string(rev.new_lives) + " SHIPS)", kColGreen);
+            }
+            if (rev.tlb_unlocked_bonus) {
+                show_toast("STAGE 7 HIBACHI TLB QUALIFIED!", kColAccent);
+            }
+            if (rev.run_finished) {
+                ScoreboardEntry se{};
+                se.score = rev.finished_score;
+                se.stage_reached = rev.finished_stage;
+                se.cleared_1cc = rev.finished_1cc;
+                se.cleared_tlb = rev.finished_tlb;
+                se.difficulty = difficulty_;
+                se.starting_lives = starting_lives_;
+                se.extend_mode = extend_mode_;
+                se.max_chain = rev.finished_max_chain;
+                const int rank = scoreboard.record_run(se);
+                scoreboard.save(scoreboard_path);
+                if (rank > 0) {
+                    show_toast("NEW TOP-10 SCORE (#" + std::to_string(rank) + ") SAVED!", kColGreen);
+                }
+            }
+        }
+        const UiLanguage resolved_lang = resolve_ui_language(language_, roms_.region);
+        const int now_playing_track = resolve_now_playing_track(tracker.telemetry(),
+                                                                machine_.sound().active_voices() > 0);
 
         // Compute centered, strictly aspect-locked playfield viewport with Cave X360-style Zoom
         const int dw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
@@ -2153,9 +2307,13 @@ int ShellApp::run() {
         const int right_margin = std::max(0, cur_w - (dst_rect.x + dst_rect.w));
         const bool show_sidebars = side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
 
-        // Prepare game framebuffer texture
+        // Prepare game framebuffer texture (supports 270 CCW & 90 CW TATE rotation)
         if (tate_mode_) {
-            rotate_270_ccw(machine_.video().framebuffer_argb(), display_buf.data());
+            if (tate_rotation_ == TateRotation::Cw90) {
+                rotate_90_cw(machine_.video().framebuffer_argb(), display_buf.data());
+            } else {
+                rotate_270_ccw(machine_.video().framebuffer_argb(), display_buf.data());
+            }
         } else {
             std::memcpy(display_buf.data(), machine_.video().framebuffer_argb(),
                         display_buf.size() * sizeof(uint32_t));
@@ -2217,7 +2375,7 @@ int ShellApp::run() {
 
         // Timed Toast Notification Banner
         if (!toast_msg.empty() && SDL_GetTicks() < toast_until_ms) {
-            const int tw = std::min(dw - 8, static_cast<int>(toast_msg.size()) * 6 + 12);
+            const int tw = std::min(dw - 8, measure_text_argb(toast_msg, 1) + 12);
             const int tx = (dw - tw) / 2;
             const int ty = (show_hud_ && !show_sidebars) ? 26 : 6;
             fill_rect_argb(display_buf.data(), dw, dh, tx, ty, tw, 15, 0xE8101828u);
@@ -2225,11 +2383,15 @@ int ShellApp::run() {
             draw_text_argb(display_buf.data(), dw, dh, tx + 6, ty + 4, toast_msg.c_str(), toast_color, 0, 1);
         }
 
-        // Upload native 1x OR real-time 2x HD-filtered texture (Scale2x / xBR-Lite HD / CRT Phosphor)
+        // Upload native 1x, Sharp Bilinear (GPU linear on 2x pixel-double), OR multithreaded 2x HD filter
         SDL_Texture* active_tex = nullptr;
         if (gfx_filter_ == GraphicsFilter::SharpPixel) {
             active_tex = tate_mode_ ? tex_tate : tex_land;
             SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
+        } else if (gfx_filter_ == GraphicsFilter::SharpBilinear) {
+            apply_graphics_filter_2x(gfx_filter_, display_buf.data(), dw, dh, filtered_buf.data());
+            active_tex = tate_mode_ ? tex_tate_2x_lin : tex_land_2x_lin;
+            SDL_UpdateTexture(active_tex, nullptr, filtered_buf.data(), (dw * 2) * static_cast<int>(sizeof(uint32_t)));
         } else {
             apply_graphics_filter_2x(gfx_filter_, display_buf.data(), dw, dh, filtered_buf.data());
             active_tex = tate_mode_ ? tex_tate_2x : tex_land_2x;
@@ -2252,11 +2414,13 @@ int ShellApp::run() {
                                          tracker.telemetry(), tracker.records(),
                                          state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
                                          practice_speed_, autofire_rate_, hitbox_overlay_,
-                                         scanlines_, integer_scaling_);
+                                         scanlines_, integer_scaling_,
+                                         difficulty_, resolved_lang);
                 render_right_gadget_panel(right_side_buf.data(),
                                           tracker.telemetry(), tracker.records(),
                                           machine_.inputs(), rapid_fire_held,
-                                          volume_percent_, muted_);
+                                          volume_percent_, muted_,
+                                          now_playing_track, resolved_lang);
 
                 SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
                 SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
@@ -2283,7 +2447,7 @@ int ShellApp::run() {
             SDL_RenderCopy(renderer, tex_right_side, nullptr, &r_rect);
         }
 
-        // Draw In-Game 6-Tab Bee Storm Pause Menu OR Standalone Arcade Operator Menu Modal
+        // Draw In-Game 7-Tab Bee Storm Pause Menu OR Standalone Arcade Operator Menu Modal
         if (pause_menu_open_ || operator_menu_open_) {
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 178);
@@ -2305,6 +2469,8 @@ int ShellApp::run() {
                 pv.practice_tool_cursor = practice_tool_cursor;
                 pv.active_practice_preset = active_practice_preset;
                 pv.about_page = about_page;
+                pv.jukebox_track = jukebox_track;
+                pv.now_playing_track = now_playing_track;
                 pv.remapping_active = remapping_active;
                 pv.remapping_action = remapping_action;
                 pv.roms = &roms_;
@@ -2318,8 +2484,16 @@ int ShellApp::run() {
                         slot_metas[static_cast<size_t>(s)].timestamp_str
                     };
                 }
+                pv.difficulty = difficulty_;
+                pv.starting_lives = starting_lives_;
+                pv.extend_mode = extend_mode_;
+                pv.unlock_stage7_tlb = unlock_stage7_tlb_;
+                pv.language_pref = language_;
+                pv.resolved_lang = resolved_lang;
+                pv.scoreboard = &scoreboard;
                 pv.fullscreen = fullscreen_;
                 pv.tate_mode = tate_mode_;
+                pv.tate_rotation = tate_rotation_;
                 pv.arcade_aspect = arcade_aspect_;
                 pv.display_zoom_percent = display_zoom_percent_;
                 pv.gfx_filter = gfx_filter_;
@@ -2353,9 +2527,15 @@ int ShellApp::run() {
         SDL_RenderPresent(renderer);
 
         // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing
+        // (with optional Hard 1.06x / Very Hard 1.12x tempo scaling when not paused or in slow-mo)
+        const double diff_tempo = (!paused_ && practice_speed_ == PracticeSpeed::Full &&
+                                   !replay_player.is_playing() && !replay_recorder.is_recording())
+                                ? Ddp2GameplayRulesEngine::tempo_multiplier(difficulty_)
+                                : 1.0;
         const double speed_mul = paused_ ? 1.0
                                : (practice_speed_ == PracticeSpeed::Half)    ? 2.0
-                               : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0 : 1.0;
+                               : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0
+                               : (1.0 / diff_tempo);
         const uint64_t frame_ticks = static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
         next_frame_tick += frame_ticks;
 
@@ -2405,6 +2585,8 @@ int ShellApp::run() {
     SDL_DestroyTexture(tex_pause);
     SDL_DestroyTexture(tex_right_side);
     SDL_DestroyTexture(tex_left_side);
+    SDL_DestroyTexture(tex_tate_2x_lin);
+    SDL_DestroyTexture(tex_land_2x_lin);
     SDL_DestroyTexture(tex_tate_2x);
     SDL_DestroyTexture(tex_land_2x);
     SDL_DestroyTexture(tex_tate);

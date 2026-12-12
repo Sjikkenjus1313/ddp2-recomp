@@ -140,6 +140,9 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             else if (l == "v2" || l == "2") out_cfg.bios = PgmBiosVersion::V2;
         } else if (key == "tate") {
             out_cfg.tate_mode = parse_bool(val, out_cfg.tate_mode);
+        } else if (key == "tate_rotation") {
+            const int tr = std::atoi(val.c_str());
+            if (tr >= 0 && tr <= 1) out_cfg.tate_rotation = static_cast<TateRotation>(tr);
         } else if (key == "scale") {
             const int sc = std::atoi(val.c_str());
             if (sc >= 1 && sc <= 4) out_cfg.scale = sc;
@@ -155,13 +158,26 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             out_cfg.integer_scaling = parse_bool(val, out_cfg.integer_scaling);
         } else if (key == "gfx_filter") {
             const int gf = std::atoi(val.c_str());
-            if (gf >= 0 && gf <= 3) out_cfg.gfx_filter = static_cast<GraphicsFilter>(gf);
+            if (gf >= 0 && gf <= 4) out_cfg.gfx_filter = static_cast<GraphicsFilter>(gf);
         } else if (key == "scanlines") {
             const int sm = std::atoi(val.c_str());
             if (sm >= 0 && sm <= 2) out_cfg.scanlines = static_cast<ScanlineMode>(sm);
         } else if (key == "autofire") {
             const int af = std::atoi(val.c_str());
             if (af >= 0 && af <= 4) out_cfg.autofire_rate = static_cast<AutofireRate>(af);
+        } else if (key == "difficulty") {
+            const int df = std::atoi(val.c_str());
+            if (df >= 0 && df <= 3) out_cfg.difficulty = static_cast<GameDifficulty>(df);
+        } else if (key == "starting_lives") {
+            out_cfg.starting_lives = std::clamp(std::atoi(val.c_str()), 1, 5);
+        } else if (key == "extend_mode") {
+            const int em = std::atoi(val.c_str());
+            if (em >= 0 && em <= 5) out_cfg.extend_mode = static_cast<ExtendMode>(em);
+        } else if (key == "unlock_stage7_tlb") {
+            out_cfg.unlock_stage7_tlb = parse_bool(val, out_cfg.unlock_stage7_tlb);
+        } else if (key == "language") {
+            const int lg = std::atoi(val.c_str());
+            if (lg >= 0 && lg <= 5) out_cfg.language = static_cast<UiLanguage>(lg);
         } else if (key == "hitbox_overlay") {
             out_cfg.hitbox_overlay = parse_bool(val, out_cfg.hitbox_overlay);
         } else if (key == "volume") {
@@ -195,6 +211,7 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "region = " << to_lower(region_to_short_code(cfg.region)) << "\n";
     f << "bios = " << (cfg.bios == PgmBiosVersion::V1 ? "v1" : "v2") << "\n";
     f << "tate = " << (cfg.tate_mode ? 1 : 0) << "\n";
+    f << "tate_rotation = " << static_cast<int>(cfg.tate_rotation) << "\n";
     f << "scale = " << std::clamp(cfg.scale, 1, 4) << "\n";
     f << "fullscreen = " << (cfg.fullscreen ? 1 : 0) << "\n";
     f << "display_zoom = " << std::clamp(cfg.display_zoom_percent, 75, 150) << "\n";
@@ -204,6 +221,11 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "gfx_filter = " << static_cast<int>(cfg.gfx_filter) << "\n";
     f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
     f << "autofire = " << static_cast<int>(cfg.autofire_rate) << "\n";
+    f << "difficulty = " << static_cast<int>(cfg.difficulty) << "\n";
+    f << "starting_lives = " << std::clamp(cfg.starting_lives, 1, 5) << "\n";
+    f << "extend_mode = " << static_cast<int>(cfg.extend_mode) << "\n";
+    f << "unlock_stage7_tlb = " << (cfg.unlock_stage7_tlb ? 1 : 0) << "\n";
+    f << "language = " << static_cast<int>(cfg.language) << "\n";
     f << "hitbox_overlay = " << (cfg.hitbox_overlay ? 1 : 0) << "\n";
     f << "volume = " << std::clamp(cfg.volume_percent, 0, 100) << "\n";
     f << "freeplay = " << (cfg.freeplay ? 1 : 0) << "\n";

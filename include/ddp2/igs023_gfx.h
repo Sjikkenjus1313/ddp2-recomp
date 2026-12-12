@@ -92,10 +92,13 @@ std::vector<Palette32> create_builtin_palettes();
 std::vector<Palette32> scan_rom_palettes(const std::vector<uint8_t>& maincpu_rom,
                                          size_t max_palettes = 128);
 
-/// Minimal 5x7 crisp bitmap font renderer (zero SDL_ttf dependency) for ARGB8888 framebuffers.
+/// Crisp UTF-8 bitmap font renderer (5x7 ASCII + embedded 12x12 CJK/Kana/Hangul atlas, zero SDL_ttf).
 void draw_text_argb(uint32_t* fb, int fb_w, int fb_h,
                     int x, int y, const std::string& text,
                     uint32_t fg_argb, uint32_t bg_argb = 0, int scale = 1);
+
+/// Compute the pixel width of a single-line UTF-8 string rendered by `draw_text_argb`.
+int measure_text_argb(const std::string& text, int scale = 1);
 
 /// Fill an axis-aligned rectangle in an ARGB8888 framebuffer.
 void fill_rect_argb(uint32_t* fb, int fb_w, int fb_h,

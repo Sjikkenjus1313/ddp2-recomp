@@ -184,7 +184,7 @@ Ddp2RamMap default_ddp2_ram_map(GameVersion /*ver*/) {
     map.score_bcd             = true;
     map.stage_start_score_off = 0x15A7Eu; // 0x815A7E (u32 BE BCD: native score snapshot at stage start)
     map.hiscore_off           = 0u;       // Tracked persistently in <set>_records.ini
-    map.stage_off             = 0x15A71u; // 0x815A70 low byte (1..7, already 1-based)
+    map.stage_off             = 0u;       // Auto-tracked via verified 0x815A7E stage-start score transitions (overridable via ddp2_rammap.ini)
     map.stage_base            = 0;
     map.power_off             = 0x1260Bu; // 0x81260A low byte (0..3 -> Shot Power Lv 1..4)
     map.lives_off             = 0x15A72u; // 0x815A72 (u8 reserve ships shown on HUD)
@@ -293,6 +293,10 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     observed_boss_peak_hp_ = 0;
     prev_boss_is_stage_ = false;
     records_dirty_ = false;
+    prev_in_game_ = false;
+    has_stage_start_baseline_ = false;
+    tracked_stage_ = 1;
+    last_native_stage_start_ = 0;
     if (!records_path_.empty()) {
         load_stage_records(records_path_, rec_);
     }
@@ -331,6 +335,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
     tel_.in_game = in_game;
 
     if (!in_game) {
+        prev_in_game_ = false;
         tel_.boss_active = false;
         tel_.boss_is_stage_boss = false;
         tel_.boss_parts_alive = 0;
@@ -354,11 +359,6 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.hiscore = std::max(hi, rec_.all_time_high_score);
     } else {
         tel_.hiscore = std::max(tel_.score, rec_.all_time_high_score);
-    }
-
-    if (map_.stage_off) {
-        const int raw_st = static_cast<int>(ram_u8(ram, map_.stage_off)) + map_.stage_base;
-        tel_.stage = std::clamp(raw_st, 1, Ddp2StageRecords::kNumStages);
     }
 
     if (map_.power_off) {
@@ -485,28 +485,64 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         prev_boss_is_stage_ = false;
     }
 
-    // ---- Track per-stage score delta & Personal Bests ----
-    bool used_native_stage_start = false;
+    // ---- Track Stage Progression, Per-Stage Score Delta & Personal Bests ----
+    uint64_t native_ss = 0;
+    bool has_native_ss = false;
     if (map_.stage_start_score_off) {
         const uint32_t raw_ss = ram_be32(ram, map_.stage_start_score_off);
         if (!map_.score_bcd || is_valid_bcd32(raw_ss)) {
             const uint64_t ss = map_.score_bcd ? decode_bcd32(raw_ss) : static_cast<uint64_t>(raw_ss);
             if (ss <= tel_.score) {
-                rec_.active_stage = tel_.stage;
-                rec_.stage_start_score = ss;
-                used_native_stage_start = true;
+                native_ss = ss;
+                has_native_ss = true;
             }
         }
     }
 
-    if (!used_native_stage_start) {
+    if (map_.stage_off != 0u) {
+        // Explicit RAM stage byte configured (e.g., via ddp2_rammap.ini or unit test)
+        const int raw_st = static_cast<int>(ram_u8(ram, map_.stage_off)) + map_.stage_base;
+        tel_.stage = std::clamp(raw_st, 1, Ddp2StageRecords::kNumStages);
+    } else if (has_native_ss) {
+        // Calibrated DDP2 transition detector: 0x815A7E snapshots total score at every new stage!
+        if (!prev_in_game_ || !has_stage_start_baseline_) {
+            tracked_stage_ = (native_ss == 0ull) ? 1 : 2;
+            last_native_stage_start_ = native_ss;
+            has_stage_start_baseline_ = true;
+        } else if (native_ss > last_native_stage_start_) {
+            // Game just advanced to the next stage! Commit finished stage's final PB first.
+            const uint64_t finished_stage_score =
+                std::max(rec_.current_stage_score, native_ss - last_native_stage_start_);
+            const size_t prev_idx = static_cast<size_t>(std::clamp(tracked_stage_, 1, 7) - 1);
+            if (finished_stage_score > rec_.stage_best_score[prev_idx]) {
+                rec_.stage_best_score[prev_idx] = finished_stage_score;
+                records_dirty_ = true;
+            }
+            tracked_stage_ = std::min(Ddp2StageRecords::kNumStages, tracked_stage_ + 1);
+            last_native_stage_start_ = native_ss;
+        } else if (native_ss == 0ull && last_native_stage_start_ > 0ull && tel_.score < rec_.prev_total_score) {
+            // New run started from Stage 1 or savestate rewound back to Stage 1
+            tracked_stage_ = 1;
+            last_native_stage_start_ = 0ull;
+        } else if (native_ss < last_native_stage_start_) {
+            // Savestate loaded from an earlier stage
+            tracked_stage_ = (native_ss == 0ull) ? 1 : std::max(1, tracked_stage_ - 1);
+            last_native_stage_start_ = native_ss;
+        }
+        tel_.stage = tracked_stage_;
+    } else {
+        tel_.stage = tracked_stage_;
+    }
+
+    if (has_native_ss) {
+        rec_.active_stage = tel_.stage;
+        rec_.stage_start_score = native_ss;
+    } else {
         if (tel_.score < rec_.prev_total_score) {
-            // New run started or savestate rewound
             rec_.active_stage = tel_.stage;
             rec_.stage_start_score = tel_.score;
             rec_.current_stage_score = 0;
         } else if (tel_.stage != rec_.active_stage) {
-            // Stage transition! Commit previous stage PB if beaten
             const size_t prev_idx = static_cast<size_t>(std::clamp(rec_.active_stage, 1, 7) - 1);
             if (rec_.current_stage_score > rec_.stage_best_score[prev_idx]) {
                 rec_.stage_best_score[prev_idx] = rec_.current_stage_score;
@@ -518,6 +554,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         }
     }
 
+    prev_in_game_ = true;
     rec_.prev_total_score = tel_.score;
     rec_.current_total_score = tel_.score;
     rec_.current_stage_score = (tel_.score >= rec_.stage_start_score) ? (tel_.score - rec_.stage_start_score) : 0;
@@ -539,6 +576,189 @@ void Ddp2TelemetryTracker::flush_records() {
         save_stage_records(records_path_, rec_);
         records_dirty_ = false;
     }
+}
+
+// ============================================================================
+// In-Game Difficulty, Starting Lives, Score Extend & Stage 7 TLB Rules Engine
+// ============================================================================
+
+void Ddp2GameplayRulesEngine::reset() {
+    prev_in_game_ = false;
+    used_continue_ = false;
+    tlb_boost_applied_ = false;
+    peak_run_score_ = 0;
+    prev_score_ = 0;
+    peak_stage_ = 1;
+    peak_chain_ = 0;
+    extends_awarded_ = 0;
+    prev_energy_raw_ = 0;
+    last_ent_hp_.fill(0);
+    ent_scaled_.fill(false);
+}
+
+double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty diff) {
+    switch (diff) {
+        case GameDifficulty::Easy:     return 1.00;
+        case GameDifficulty::Normal:   return 1.00;
+        case GameDifficulty::Hard:     return 1.06;
+        case GameDifficulty::VeryHard: return 1.12;
+    }
+    return 1.00;
+}
+
+uint64_t Ddp2GameplayRulesEngine::next_extend_threshold(ExtendMode mode, int extends_awarded) {
+    switch (mode) {
+        case ExtendMode::Off:      return 0ull;
+        case ExtendMode::At10M:    return (extends_awarded == 0) ? 10000000ull  : 0ull;
+        case ExtendMode::At20M:    return (extends_awarded == 0) ? 20000000ull  : 0ull;
+        case ExtendMode::At50M:    return (extends_awarded == 0) ? 50000000ull  : 0ull;
+        case ExtendMode::At100M:   return (extends_awarded == 0) ? 100000000ull : 0ull;
+        case ExtendMode::Every50M: return static_cast<uint64_t>(extends_awarded + 1) * 50000000ull;
+    }
+    return 0ull;
+}
+
+GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
+                                                const Ddp2LiveTelemetry& tel,
+                                                const Ddp2RamMap& map,
+                                                const GameplayRuleConfig& cfg) {
+    GameplayRuleEvent ev{};
+    if (!map.calibrated) return ev;
+
+    const auto& ram = machine.main_ram();
+
+    // Detect Run End (in_game -> title/game-over) so LocalScoreboard logs the run automatically
+    if (prev_in_game_ && !tel.in_game) {
+        if (peak_run_score_ > 0) {
+            ev.run_finished = true;
+            ev.finished_score = peak_run_score_;
+            ev.finished_stage = peak_stage_;
+            ev.finished_1cc = (!used_continue_ && peak_stage_ >= 6);
+            ev.finished_tlb = (peak_stage_ >= 7);
+            ev.finished_max_chain = peak_chain_;
+        }
+        prev_in_game_ = false;
+        return ev;
+    }
+
+    if (!tel.in_game) {
+        prev_in_game_ = false;
+        return ev;
+    }
+
+    // Detect New Run Start
+    const bool new_run = (!prev_in_game_) || (tel.score < prev_score_ && tel.score < 50000ull && tel.stage == 1);
+    if (new_run) {
+        used_continue_ = false;
+        tlb_boost_applied_ = false;
+        peak_run_score_ = tel.score;
+        peak_stage_ = tel.stage;
+        peak_chain_ = tel.chain_hits;
+        extends_awarded_ = 0;
+        prev_energy_raw_ = map.energy_off ? ram_be32(ram, map.energy_off) : 0u;
+        last_ent_hp_.fill(0);
+        ent_scaled_.fill(false);
+
+        // Apply Starting Lives (1..5 -> reserve ships 0..4) only when starting a fresh run
+        if (map.lives_off != 0u && tel.score < 50000ull && cfg.starting_lives != 3) {
+            const uint8_t target_reserve = static_cast<uint8_t>(std::clamp(cfg.starting_lives - 1, 0, 8));
+            machine.bus_write8(0x800000u + map.lives_off, target_reserve);
+        }
+
+        // Easy Mode Novice perk: start fresh run at Power LV 2
+        if (cfg.difficulty == GameDifficulty::Easy && map.power_off != 0u && tel.score < 50000ull) {
+            if (ram_u8(ram, map.power_off) < 1u) {
+                machine.bus_write8(0x800000u + map.power_off, 1u);
+            }
+        }
+    } else if (tel.score < prev_score_ && tel.stage >= 2) {
+        // Score reset mid-stage (Continue used)
+        used_continue_ = true;
+    }
+
+    prev_in_game_ = true;
+    prev_score_ = tel.score;
+    if (tel.score > peak_run_score_) peak_run_score_ = tel.score;
+    if (tel.stage > peak_stage_) peak_stage_ = tel.stage;
+    if (tel.chain_hits > peak_chain_) peak_chain_ = tel.chain_hits;
+
+    // Score-based Bonus Life (Extend) award
+    if (map.lives_off != 0u && cfg.extend_mode != ExtendMode::Off) {
+        const uint64_t thresh = next_extend_threshold(cfg.extend_mode, extends_awarded_);
+        if (thresh > 0ull && tel.score >= thresh) {
+            const uint8_t cur_lives = ram_u8(ram, map.lives_off);
+            const uint8_t next_lives = static_cast<uint8_t>(std::min<int>(9, static_cast<int>(cur_lives) + 1));
+            machine.bus_write8(0x800000u + map.lives_off, next_lives);
+            ++extends_awarded_;
+            ev.extend_awarded = true;
+            ev.new_lives = static_cast<int>(next_lives) + 1;
+        }
+    }
+
+    // 4-Level Difficulty live entity spawn HP scaling (strictly one-time per entity spawn)
+    if (cfg.difficulty != GameDifficulty::Normal && map.entity_table_off != 0u && map.entity_stride >= 0xD0u) {
+        const uint32_t max_ents = std::min<uint32_t>(map.entity_count, 16u);
+        for (uint32_t i = 0; i < max_ents; ++i) {
+            const uint32_t ent_off = map.entity_table_off + i * map.entity_stride;
+            if (ent_off + map.entity_hp_field + 4u > 0x20000u) break;
+            const uint16_t flags = ram_be16(ram, ent_off);
+            const int32_t hp = ram_s32(ram, ent_off + map.entity_hp_field);
+            if (flags == 0u || hp <= 0 || hp > 10000000) {
+                ent_scaled_[i] = false;
+                last_ent_hp_[i] = 0;
+                continue;
+            }
+            // Detect fresh spawn (was inactive, or HP jumped upward on phase/respawn)
+            if (!ent_scaled_[i] || hp > last_ent_hp_[i] + 500) {
+                int32_t scaled_hp = hp;
+                if (cfg.difficulty == GameDifficulty::Easy && hp >= 200) {
+                    scaled_hp = std::max<int32_t>(1, (hp * 3) / 4); // -25% HP
+                } else if (cfg.difficulty == GameDifficulty::Hard && hp >= 500) {
+                    scaled_hp = (hp * 5) / 4; // +25% HP
+                } else if (cfg.difficulty == GameDifficulty::VeryHard && hp >= 300) {
+                    scaled_hp = (hp * 3) / 2; // +50% HP
+                }
+                if (scaled_hp != hp) {
+                    machine.bus_write32(0x800000u + ent_off + map.entity_hp_field,
+                                        static_cast<uint32_t>(scaled_hp));
+                }
+                ent_scaled_[i] = true;
+                last_ent_hp_[i] = scaled_hp;
+            } else {
+                last_ent_hp_[i] = hp;
+            }
+        }
+    }
+
+    // Easy Mode gentle +25% Energy gauge graze boost
+    if (cfg.difficulty == GameDifficulty::Easy && map.energy_off != 0u && map.energy_32bit) {
+        const uint32_t cur_e = ram_be32(ram, map.energy_off);
+        if (cur_e > prev_energy_raw_ && cur_e < map.energy_max) {
+            const uint32_t delta = cur_e - prev_energy_raw_;
+            const uint32_t boosted = std::min<uint32_t>(map.energy_max, cur_e + (delta / 4u));
+            if (boosted != cur_e) {
+                machine.bus_write32(0x800000u + map.energy_off, boosted);
+                prev_energy_raw_ = boosted;
+            } else {
+                prev_energy_raw_ = cur_e;
+            }
+        } else {
+            prev_energy_raw_ = cur_e;
+        }
+    }
+
+    // Instant Stage 7 Hibachi TLB Unlock Assist:
+    // When enabled and fighting Stage 6 Boss with score < 400M, grant the 400M TLB qualification
+    // score in BCD so clearing Stage 6 guarantees entry to Stage 7 (The Truth / Hibachi).
+    if (cfg.unlock_stage7_tlb && !tlb_boost_applied_ &&
+        tel.stage == 6 && tel.boss_active && tel.boss_is_stage_boss &&
+        tel.score < 400000000ull && map.score_off != 0u && map.score_bcd) {
+        machine.bus_write32(0x800000u + map.score_off, 0x40000000u); // 400,000,000 BCD
+        tlb_boost_applied_ = true;
+        ev.tlb_unlocked_bonus = true;
+    }
+
+    return ev;
 }
 
 int run_savestate_ram_diff(const std::filesystem::path& state_a,

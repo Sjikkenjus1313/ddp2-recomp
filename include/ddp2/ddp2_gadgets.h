@@ -135,6 +135,63 @@ private:
     int                   observed_boss_peak_hp_ = 0;
     bool                  prev_boss_is_stage_ = false;
     bool                  records_dirty_ = false;
+    bool                  prev_in_game_ = false;
+    bool                  has_stage_start_baseline_ = false;
+    int                   tracked_stage_ = 1;
+    uint64_t              last_native_stage_start_ = 0;
+};
+
+struct GameplayRuleConfig {
+    GameDifficulty difficulty = GameDifficulty::Normal;
+    int            starting_lives = 3; // 1..5
+    ExtendMode     extend_mode = ExtendMode::Off;
+    bool           unlock_stage7_tlb = false;
+};
+
+struct GameplayRuleEvent {
+    bool extend_awarded = false;
+    int  new_lives = 0;
+    bool tlb_unlocked_bonus = false;
+    bool run_finished = false;
+    uint64_t finished_score = 0;
+    int  finished_stage = 1;
+    bool finished_1cc = false;
+    bool finished_tlb = false;
+    int  finished_max_chain = 0;
+};
+
+/// Real-time in-game Difficulty, Starting Lives, Score Extend & Stage 7 TLB Unlock engine.
+/// On Normal + 3 lives + Extend Off + TLB Off, zero bytes are modified (100% arcade pure).
+class Ddp2GameplayRulesEngine {
+public:
+    void reset();
+
+    /// Tick once per emulated frame right after telemetry update.
+    /// Applies starting lives on new run, score-based 1UP extends, difficulty HP scaling,
+    /// Stage 7 TLB unlock assist, and detects finished runs for LocalScoreboard logging.
+    GameplayRuleEvent tick(hw::PgmMachine& machine,
+                           const Ddp2LiveTelemetry& tel,
+                           const Ddp2RamMap& map,
+                           const GameplayRuleConfig& cfg);
+
+    /// Arcade tempo multiplier for Hard (1.06x) / Very Hard (1.12x); 1.0 for Easy/Normal.
+    static double tempo_multiplier(GameDifficulty diff);
+
+    /// Next score threshold for an extend given `extends_awarded` (0 if none remaining).
+    static uint64_t next_extend_threshold(ExtendMode mode, int extends_awarded);
+
+private:
+    bool     prev_in_game_ = false;
+    bool     used_continue_ = false;
+    bool     tlb_boost_applied_ = false;
+    uint64_t peak_run_score_ = 0;
+    uint64_t prev_score_ = 0;
+    int      peak_stage_ = 1;
+    int      peak_chain_ = 0;
+    int      extends_awarded_ = 0;
+    uint32_t prev_energy_raw_ = 0;
+    std::array<int32_t, 16> last_ent_hp_{};
+    std::array<bool, 16>    ent_scaled_{};
 };
 
 /// CLI helper: compare 68000 Main RAM across two `.ddp2state` files and print candidate addresses.

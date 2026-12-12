@@ -135,4 +135,40 @@ Because `ddp2-recomp` does not ship copyrighted savestates, the 10 **Stage & Bos
 
 The right side of the **`PRACTICE`** tab also gives you 1-click **Training Tools** (**MAX Shot Power LV 4**, **Refill 5 Bombs & Full Energy**, **5 Lives**, **Invincible Drill Mode**, **Slow-Mo 50%/25%**) and **Deterministic Replay Recording & Playback (`.ddp2rep`)**.
 
-> **Tip:** You can also browse an interactive **6-page illustrated version** of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!
+---
+
+## 7. Hidden Secrets, Unlockables & Official Soundtrack (*SCDC-00126*)
+
+### Hidden Arcade Secrets
+- **Stage 4 Hidden 1UP (The Only Extend in the Arcade ROM)**: *Bee Storm* does not award score-based 1UP extends by default in the arcade ROM! In **Stage 4**, destroy **every fence post** in the first series of fences (only the posts are required—destroying the connecting walls is optional), then destroy the hidden spider enemy tucked behind the wall to make the game's sole **1UP** icon appear! *(In `ddp2-recomp` v1.2, you can also optionally enable Score-Based Bonus Extends — `10M`, `20M`, `50M`, `100M`, or `Every 50M` — directly in Settings or Pause → Gameplay!)*
+- **Hidden Golden Bee Medals**: Sweep your focused **Laser** over hidden destructible ground structures across every stage to uncover Golden Bees for bonus points and end-of-stage rewards.
+- **Japan vs. World/Korea Region Secret (Stages 4 & 5)**: On Japanese ROMs (`ddp2j`), the hexagonal turrets in Stages 4 and 5 spawn **Orange** (dropping no power items, making them ideal for prolonged Energy grazing); on World/Korea/Asia revisions they turn **Green**.
+- **Stage 7 — *The Truth* (Hibachi TLB)**: Normally requires **400,000,000 points** by the end of Stage 6. In `ddp2-recomp` v1.2, you can also toggle **Stage 7 Hibachi TLB Unlock** directly in **Settings / Pause → Gameplay** to practice or fight Hibachi anytime!
+
+### Official 20-Track Soundtrack — *BEE STORM / DODONPACHI SOUND TRAX (SCDC-00126)*
+Displayed live in the Right M2 Sidebar (**NOW PLAYING**) and browsable inside **Pause → `GAMEPLAY` → Soundtrack Jukebox**:
+
+| # | Official English Title | Japanese Title | Scene | Duration |
+|---:|---|---|---|---|
+| 01 | **Opening Demo** | オープニング デモ | Attract / Intro | 0:39 |
+| 02 | **Mode Select** | モードセレクト | Combat / Internet Rank | 0:22 |
+| 03 | **Airship Select** | 自機セレクト | Type-A / B / C Select | 0:53 |
+| 04 | **Awakening ~ NIGHTMARE** | 覚醒 (ステージ1) ~ 夢魔 | Stage 1 / BOSS BEE | 1:12 |
+| 05 | **Move Out** | 出撃 (ステージ2) | Stage 2: Attack | 2:06 |
+| 06 | **DEEP FEAR** | 戦慄 (DEEP-FEAR) | Stage 2 Boss: PATROL BEE | 2:40 |
+| 07 | **Flight** | 飛翔 (ステージ3) | Stage 3: Soar | 2:10 |
+| 08 | **DRAGNET** | 天羅 (DRAGNET) | Stage 3 Boss: HEX COMB | 1:34 |
+| 09 | **Invasion** | 侵襲 (ステージ4) | Stage 4: Invasion | 2:30 |
+| 10 | **SNARE** | 地網 (SNARE) | Stage 4 Boss: CRAZY BEE | 2:26 |
+| 11 | **Imprisonment** | 禁錮 (ステージ5) | Stage 5: Imprisonment | 2:41 |
+| 12 | **PANIC** | 驚愕 (PANIC) | Stage 5 Boss: ARMED BEE | 3:41 |
+| 13 | **End** | 終結 (ステージ6) | Stage 6: The End | 2:35 |
+| 14 | **DEEP BLUE** | 深藍 (DEEP-BLUE) | Stage 6 Boss: MATRIX BEE | 1:54 |
+| 15 | **Conspiracy (Fake Ending)** | 陰謀 (偽エンディング) | Stage 6 Normal Clear | 0:14 |
+| 16 | **Truth (Stage 7)** | 真相 (ステージ7) | Stage 7: The Truth | 0:37 |
+| 17 | **UNKNOWN (Secret Bee)** | 陰霾 (UNKNOWN) | Stage 7 TLB: SECRET BEE | 2:10 |
+| 18 | **Truth (True Ending)** | 真相 (真エンディング) | True Ending (TLB Clear) | 0:23 |
+| 19 | **Staff Roll** | スタッフロール | Credits | 1:19 |
+| 20 | **Name Entry** | ネームエントリー | High Score Entry | 0:38 |
+
+> **Tip:** You can also browse an interactive **7-page illustrated version** of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!

@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "ddp2/scoreboard.h"
+
 namespace ddp2::ui {
 
 inline constexpr int kPauseCanvasW = 880;
@@ -21,10 +23,11 @@ enum PauseTab : int {
     kPauseTabResume     = 0,
     kPauseTabStates     = 1,
     kPauseTabPractice   = 2,
-    kPauseTabDisplay    = 3,
-    kPauseTabControls   = 4,
-    kPauseTabAbout      = 5,
-    kPauseTabCount      = 6,
+    kPauseTabGame       = 3,
+    kPauseTabDisplay    = 4,
+    kPauseTabControls   = 5,
+    kPauseTabAbout      = 6,
+    kPauseTabCount      = 7,
 };
 
 struct SavestateSlotMeta {
@@ -42,6 +45,8 @@ struct PauseMenuView {
     int  practice_tool_cursor = 0;
     int  active_practice_preset = -1;
     int  about_page = 0;
+    int  jukebox_track = 0; // 0..19 (Official SCDC-00126 tracklist)
+    int  now_playing_track = 0;
 
     // Live capture state for Controls Remapper
     bool remapping_active = false;
@@ -54,8 +59,18 @@ struct PauseMenuView {
     int  active_slot = 0;
     std::array<SavestateSlotMeta, 10> slots{};
 
+    // Gameplay rules & localization (v1.2)
+    GameDifficulty difficulty = GameDifficulty::Normal;
+    int            starting_lives = 3;
+    ExtendMode     extend_mode = ExtendMode::Off;
+    bool           unlock_stage7_tlb = false;
+    UiLanguage     language_pref = UiLanguage::Auto;
+    UiLanguage     resolved_lang = UiLanguage::English;
+    const LocalScoreboard* scoreboard = nullptr;
+
     bool fullscreen = false;
     bool tate_mode = true;
+    TateRotation tate_rotation = TateRotation::Ccw270;
     bool arcade_aspect = true;
     int  display_zoom_percent = 100;
     GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;

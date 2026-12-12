@@ -1,6 +1,8 @@
 #include "ddp2/pause_ui.h"
 #include "ddp2/about_ui.h"
+#include "ddp2/i18n.h"
 #include "ddp2/igs023_gfx.h"
+#include "ddp2/soundtrack.h"
 #include "ddp2/ui_theme.h"
 
 #include <algorithm>
@@ -10,15 +12,6 @@
 namespace ddp2::ui {
 
 namespace {
-
-const char* const kPauseTabLabels[kPauseTabCount] = {
-    "RESUME",
-    "SAVESTATES",
-    "PRACTICE",
-    "DISPLAY",
-    "CONTROLS",
-    "ABOUT GAME"
-};
 
 std::string fmt_score(uint64_t sc) {
     char buf[32];
@@ -44,11 +37,22 @@ void draw_row_bg(uint32_t* buf, int w, int h, int x, int y, int rw, int rh, bool
     }
 }
 
+const char* localized_diff(GameDifficulty d, UiLanguage lang) {
+    switch (d) {
+        case GameDifficulty::Easy:     return tr(StrId::DiffEasy, lang);
+        case GameDifficulty::Normal:   return tr(StrId::DiffNormal, lang);
+        case GameDifficulty::Hard:     return tr(StrId::DiffHard, lang);
+        case GameDifficulty::VeryHard: return tr(StrId::DiffVeryHard, lang);
+    }
+    return tr(StrId::DiffNormal, lang);
+}
+
 } // namespace
 
 void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
     constexpr int W = kPauseCanvasW;
     constexpr int H = kPauseCanvasH;
+    const UiLanguage L = v.resolved_lang;
 
     fill_honeycomb_bg(buf, W, H, 0xFF0E131Fu, 0xFF070A10u);
 
@@ -57,15 +61,16 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
     draw_wasp_emblem(buf, W, H, 32, 28, 17);
     draw_text_shadow(buf, W, H, 60, 11, "PAUSED - BEE STORM TACTICAL MENU", Theme::kAmberBright, 2);
     if (v.roms) {
-        char sub[128];
-        std::snprintf(sub, sizeof(sub), "%s  |  %s  |  %s",
+        char sub[160];
+        std::snprintf(sub, sizeof(sub), "%s  |  %s  |  %s  |  %s",
                       v.roms->title.c_str(),
                       v.native_mode ? "NATIVE C++20" : "PGM SHELL",
+                      difficulty_short(v.difficulty),
                       graphics_filter_short(v.gfx_filter));
         draw_text_shadow(buf, W, H, 60, 34, sub, Theme::kTextMid, 1);
     }
 
-    // Live REC / PLAY status pill on top right
+    // Live REC / PLAY / DIFF status pill on top right
     if (v.replay_recording) {
         char rbuf[48];
         std::snprintf(rbuf, sizeof(rbuf), "REC %u F", v.replay_rec_frames);
@@ -76,10 +81,23 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         draw_badge(buf, W, H, W - 140, 16, pbuf, 0xFF102834u, Theme::kCyan, 1);
     } else if (v.practice_mods.invincible_drill) {
         draw_badge(buf, W, H, W - 146, 16, "PRACTICE DRILL", 0xFF2C220Cu, Theme::kAmberBright, 1);
+    } else {
+        draw_badge(buf, W, H, W - 110, 16, difficulty_short(v.difficulty),
+                   (v.difficulty == GameDifficulty::VeryHard) ? 0xFF3A1018u : 0xFF242010u,
+                   (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson : Theme::kAmberBright, 1);
     }
 
-    // Top 6-Tab Navigation Strip
-    draw_tab_bar(buf, W, H, 18, 60, W - 36, 32, kPauseTabLabels, kPauseTabCount, v.active_tab);
+    // Top 7-Tab Localized Navigation Strip
+    const char* tab_labels[kPauseTabCount] = {
+        tr(StrId::PauseTabResume, L),
+        tr(StrId::PauseTabStates, L),
+        tr(StrId::PauseTabPractice, L),
+        tr(StrId::PauseTabGame, L),
+        tr(StrId::PauseTabDisplay, L),
+        tr(StrId::PauseTabControls, L),
+        tr(StrId::PauseTabAbout, L),
+    };
+    draw_tab_bar(buf, W, H, 18, 60, W - 36, 32, tab_labels, kPauseTabCount, v.active_tab);
 
     const int body_x = 18;
     const int body_y = 104;
@@ -91,20 +109,19 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         const int left_w = 480;
         draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
 
-        char qs_lbl[64], ql_lbl[64], sp_lbl[64];
-        std::snprintf(qs_lbl, sizeof(qs_lbl), "Quick-Save to Slot %d  [F1 / L3]", v.active_slot);
-        std::snprintf(ql_lbl, sizeof(ql_lbl), "Quick-Load Slot %d     [F9 / R3]", v.active_slot);
-        std::snprintf(sp_lbl, sizeof(sp_lbl), "Practice Speed:  < %s >", practice_speed_short(v.practice_speed));
+        std::string qs_lbl = std::string(tr(StrId::ActQuickSave, L)) + " (" + std::to_string(v.active_slot) + ") [F1]";
+        std::string ql_lbl = std::string(tr(StrId::ActQuickLoad, L)) + " (" + std::to_string(v.active_slot) + ") [F9]";
+        std::string sp_lbl = std::string("Practice Speed:  < ") + practice_speed_short(v.practice_speed) + " >";
 
-        const char* labels[8] = {
-            "Resume Game",
+        const std::string labels[8] = {
+            tr(StrId::ActResumeGame, L),
             qs_lbl,
             ql_lbl,
             sp_lbl,
-            "Arcade Operator Menu (DIPs & ROM Test)  [F2]",
-            "Reset Arcade Machine  [F3]",
-            "Return to Launcher",
-            "Quit to Desktop"
+            tr(StrId::ActOperatorMenu, L),
+            tr(StrId::ActSoftReset, L),
+            tr(StrId::ActReturnLauncher, L),
+            tr(StrId::ActQuitDesktop, L)
         };
 
         for (int i = 0; i < 8; ++i) {
@@ -115,7 +132,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                               : (i == 7 ? Theme::kCrimson
                                : (i == 6 ? Theme::kAmber : Theme::kTextHi));
             draw_text_shadow(buf, W, H, body_x + 30, ry + 14,
-                             (sel ? "> " : "  ") + std::string(labels[i]), fg, 1);
+                             (sel ? "> " : "  ") + labels[i], fg, 1);
         }
 
         // Right: Live Run Telemetry Briefing Card
@@ -127,35 +144,36 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         int ty = body_y + 38;
         auto kv = [&](const char* k, const std::string& val, uint32_t col) {
             draw_text_shadow(buf, W, H, rx + 16, ty, k, Theme::kTextDim, 1);
-            draw_text_shadow(buf, W, H, rx + 136, ty, val, col, 1);
+            draw_text_shadow(buf, W, H, rx + 132, ty, val, col, 1);
             ty += 21;
         };
 
         kv("STATUS",       v.telemetry.in_game ? "IN COMBAT" : "ATTRACT / MENU",
                            v.telemetry.in_game ? Theme::kEmerald : Theme::kTextMid);
         kv("STAGE",        v.telemetry.stage > 0
-                               ? ("STAGE " + std::to_string(v.telemetry.stage))
+                               ? ("STAGE " + std::to_string(v.telemetry.stage) + " - " + ddp2_stage_name(v.telemetry.stage)).substr(0, 22)
                                : "---", Theme::kAmberBright);
         kv("SCORE",        fmt_score(v.telemetry.score), Theme::kTextHi);
-        kv("SHOT POWER",   v.telemetry.power_level >= 4
-                               ? "LV 4 / 4 (MAX)"
-                               : ("LV " + std::to_string(v.telemetry.power_level) + " / 4"),
+        kv("DIFFICULTY",   std::string(difficulty_short(v.difficulty)) + " / " + std::to_string(v.starting_lives) + "P / EXT:" + extend_mode_short(v.extend_mode),
                            Theme::kAmber);
-        kv("LIVES / BOMBS", std::to_string(v.telemetry.lives) + " / " + std::to_string(v.telemetry.bombs),
+        kv("LIVES / BOMBS", std::to_string(v.telemetry.lives + 1) + " SHIPS  /  " + std::to_string(v.telemetry.bombs) + " BOMBS",
                            Theme::kCyan);
         kv("ACTIVE SLOT",  "SLOT " + std::to_string(v.active_slot) +
                            (v.slots[static_cast<size_t>(v.active_slot)].exists ? " [SAVED]" : " [EMPTY]"),
                            v.slots[static_cast<size_t>(v.active_slot)].exists ? Theme::kEmerald : Theme::kTextDim);
         kv("UPSCALER",     graphics_filter_name(v.gfx_filter), Theme::kCyan);
-        kv("ZOOM / ASPECT", std::to_string(v.display_zoom_percent) + "%  " + (v.arcade_aspect ? "3:4 CRT" : "1:2 RAW"),
-                           Theme::kTextHi);
+
+        const auto& ost = soundtrack_catalog()[static_cast<size_t>(std::clamp(v.now_playing_track, 0, kSoundtrackCount - 1))];
+        char np[64];
+        std::snprintf(np, sizeof(np), "TRK %02d: %.18s", ost.track_num, ost.title_en);
+        kv("NOW PLAYING",  np, Theme::kEmerald);
 
         draw_tactical_card(buf, W, H, rx + 14, body_y + body_h - 104, rw - 28, 88, 0xFF101622u, Theme::kBorderDim, 0);
         draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 94, "QUICK TIPS", Theme::kAmber, 1);
-        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 76, "- LB/RB or Q/E switches tabs", Theme::kTextMid, 1);
-        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 60, "- ABOUT GAME p.6 explains", Theme::kTextMid, 1);
-        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 46, "  Practice Mode & Replays!", Theme::kTextMid, 1);
-        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 30, "- CONTROLS tab remaps keys/pad", Theme::kTextMid, 1);
+        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 76, "- GAMEPLAY tab: Difficulty, Lives,", Theme::kTextMid, 1);
+        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 62, "  Extends, Language & OST Jukebox!", Theme::kTextMid, 1);
+        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 46, "- ABOUT p.6/p.7: Practice & Secrets", Theme::kTextMid, 1);
+        draw_text_shadow(buf, W, H, rx + 24, body_y + body_h - 30, "- LB/RB or Q/E switches tabs fast", Theme::kTextMid, 1);
     } else if (v.active_tab == kPauseTabStates) {
         // 2x5 Visual Savestate Slot Browser
         draw_tactical_card(buf, W, H, body_x, body_y, body_w, body_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
@@ -187,14 +205,14 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                 draw_badge(buf, W, H, sx + 110, sy + 10, "ACTIVE", 0xFF33260Eu, Theme::kAmberBright, 1);
             }
             if (meta.exists) {
-                draw_badge(buf, W, H, sx + col_w - 72, sy + 10, "SAVED", 0xFF102A1Du, Theme::kEmerald, 1);
+                draw_badge(buf, W, H, sx + col_w - 78, sy + 10, tr(StrId::ValSaved, L), 0xFF102A1Du, Theme::kEmerald, 1);
                 char info[96];
                 std::snprintf(info, sizeof(info), "%s   |   %llu KB",
                               meta.timestamp.c_str(),
                               static_cast<unsigned long long>((meta.size_bytes + 1023u) / 1024u));
                 draw_text_shadow(buf, W, H, sx + 14, sy + 38, info, Theme::kTextMid, 1);
             } else {
-                draw_badge(buf, W, H, sx + col_w - 72, sy + 10, "EMPTY", 0xFF1C202Cu, Theme::kTextDim, 1);
+                draw_badge(buf, W, H, sx + col_w - 78, sy + 10, tr(StrId::ValEmpty, L), 0xFF1C202Cu, Theme::kTextDim, 1);
                 draw_text_shadow(buf, W, H, sx + 14, sy + 38, "Press [S / X] to save current game state", Theme::kTextDim, 1);
             }
         }
@@ -204,7 +222,6 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         const int right_x = body_x + left_w + 12;
         const int right_w = body_w - left_w - 12;
 
-        // Left: Stage/Boss Presets
         draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel,
                            v.practice_pane == 0 ? Theme::kAmber : Theme::kBorderDim, Theme::kAmber);
         draw_text_shadow(buf, W, H, body_x + 12, body_y + 8,
@@ -225,23 +242,21 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                              sel ? Theme::kAmberBright : Theme::kTextHi, 1);
             if (ps.captured) {
                 const bool pinned = (v.active_practice_preset == i);
-                draw_badge(buf, W, H, body_x + left_w - (pinned ? 82 : 76), ry + 6,
-                           pinned ? "PINNED" : "SAVED",
+                draw_badge(buf, W, H, body_x + left_w - (pinned ? 86 : 80), ry + 6,
+                           pinned ? tr(StrId::ValPinned, L) : tr(StrId::ValSaved, L),
                            pinned ? 0xFF34240Cu : 0xFF102A1Du,
                            pinned ? Theme::kAmberBright : Theme::kEmerald, 1);
             } else {
-                draw_text_shadow(buf, W, H, body_x + left_w - 66, ry + 11, "EMPTY", Theme::kTextDim, 1);
+                draw_text_shadow(buf, W, H, body_x + left_w - 72, ry + 11, tr(StrId::ValEmpty, L), Theme::kTextDim, 1);
             }
         }
 
-        // Right: Live Training Room + Replay Recorder/Player
         draw_tactical_card(buf, W, H, right_x, body_y, right_w, body_h, Theme::kBgPanel,
                            v.practice_pane == 1 ? Theme::kCyan : Theme::kBorderDim, Theme::kCyan);
         draw_text_shadow(buf, W, H, right_x + 12, body_y + 10,
                          "TRAINING TOOLS & REPLAYS (.ddp2rep)",
                          v.practice_pane == 1 ? Theme::kCyan : Theme::kTextMid, 1);
 
-        // Tools (indices 0..5) + up to 5 recent replays (indices 6..10)
         std::string rec_lbl = v.replay_recording
             ? ("STOP & SAVE REPLAY  (" + std::to_string(v.replay_rec_frames) + " frames)")
             : "Start Recording Deterministic Replay";
@@ -270,7 +285,6 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                              (sel ? "> " : "  ") + tool_labels[i], col, 1);
         }
 
-        // Saved Replays List
         const int rep_hdr_y = body_y + 230;
         draw_text_shadow(buf, W, H, right_x + 12, rep_hdr_y, "SAVED REPLAYS (SELECT & PRESS ENTER/A TO WATCH):", Theme::kAmber, 1);
         if (v.replays.empty()) {
@@ -291,57 +305,146 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                                  sel ? Theme::kAmberBright : Theme::kCyan, 1);
             }
         }
+    } else if (v.active_tab == kPauseTabGame) {
+        // NEW v1.2 GAMEPLAY, DIFFICULTY, EXTENDS, LANGUAGE, JUKEBOX & SCOREBOARD TAB
+        const int left_w = 468;
+        const int right_x = body_x + left_w + 12;
+        const int right_w = body_w - left_w - 12;
+
+        // Left Card: 7 Gameplay & Localization Controls
+        draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel, Theme::kBorderAmber, Theme::kAmber);
+        draw_text_shadow(buf, W, H, body_x + 14, body_y + 12, tr(StrId::LauncherSettingsGameplay, L), Theme::kAmberBright, 1);
+
+        const auto& jtk = soundtrack_catalog()[static_cast<size_t>(std::clamp(v.jukebox_track, 0, kSoundtrackCount - 1))];
+        char jb_val[64];
+        std::snprintf(jb_val, sizeof(jb_val), "TRK %02d: %.18s", jtk.track_num, jtk.title_en);
+
+        struct GameRow { const char* lbl; std::string val; uint32_t col; };
+        const GameRow rows[7] = {
+            { tr(StrId::LblDifficulty, L),    localized_diff(v.difficulty, L),
+              (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson
+              : (v.difficulty == GameDifficulty::Hard) ? Theme::kAmberBright : Theme::kEmerald },
+            { tr(StrId::LblStartingLives, L), std::to_string(v.starting_lives) + " SHIPS", Theme::kCyan },
+            { tr(StrId::LblExtendBonus, L),   extend_mode_name(v.extend_mode), Theme::kEmerald },
+            { tr(StrId::LblStage7Tlb, L),     v.unlock_stage7_tlb ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L),
+              v.unlock_stage7_tlb ? Theme::kAmberBright : Theme::kTextDim },
+            { tr(StrId::LblLanguage, L),      ui_language_name(v.language_pref), Theme::kCyan },
+            { tr(StrId::LblSoundtrack, L),    jb_val, Theme::kAmber },
+            { tr(StrId::LblJukeboxPlay, L),   "SEND Z80 CMD [ENTER/A]", Theme::kEmerald },
+        };
+
+        for (int i = 0; i < 7; ++i) {
+            const int ry = body_y + 36 + i * 44;
+            const bool sel = (v.cursor == i);
+            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 38, sel);
+            draw_text_shadow(buf, W, H, body_x + 22, ry + 14,
+                             (sel ? "> " : "  ") + std::string(rows[i].lbl),
+                             sel ? Theme::kAmberBright : Theme::kTextHi, 1);
+            draw_text_shadow(buf, W, H, body_x + 216, ry + 14,
+                             (i == 6 ? "" : "< ") + rows[i].val + (i == 6 ? "" : " >"),
+                             sel ? Theme::kAmberBright : rows[i].col, 1);
+        }
+
+        // Bottom note inside left card
+        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 32,
+                         "Difficulty & Starting Lives apply cleanly on new runs;", Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 18,
+                         "Extends & Stage 7 TLB Unlock apply live mid-run!", Theme::kCyan, 1);
+
+        // Right Top Card: Soundtrack Info (SCDC-00126)
+        const int top_h = 136;
+        draw_tactical_card(buf, W, H, right_x, body_y, right_w, top_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kCyan);
+        draw_text_shadow(buf, W, H, right_x + 14, body_y + 10, "SOUNDTRACK JUKEBOX (SCDC-00126)", Theme::kCyan, 1);
+        char trk_hdr[96];
+        std::snprintf(trk_hdr, sizeof(trk_hdr), "TRK %02d / 20  (%s)", jtk.track_num, jtk.duration);
+        draw_text_shadow(buf, W, H, right_x + 14, body_y + 30, trk_hdr, Theme::kAmberBright, 1);
+        draw_text_shadow(buf, W, H, right_x + 14, body_y + 48, jtk.title_en, Theme::kTextHi, 1);
+        draw_text_shadow(buf, W, H, right_x + 14, body_y + 68, jtk.title_jp, Theme::kAmber, 1);
+        draw_text_shadow(buf, W, H, right_x + 14, body_y + 92, std::string("Scene: ") + jtk.scene, Theme::kTextMid, 1);
+        draw_text_shadow(buf, W, H, right_x + 14, body_y + 110, "Music: Eddie You & Andrew Persons Lin", Theme::kTextDim, 1);
+
+        // Right Bottom Card: Local Top-5 Scoreboard Summary
+        const int sb_y = body_y + top_h + 12;
+        const int sb_h = body_h - top_h - 12;
+        draw_tactical_card(buf, W, H, right_x, sb_y, right_w, sb_h, Theme::kBgPanel, Theme::kBorderAmber, Theme::kAmber);
+        draw_text_shadow(buf, W, H, right_x + 14, sb_y + 10, tr(StrId::LauncherRecordsHeader, L), Theme::kAmberBright, 1);
+
+        if (!v.scoreboard || v.scoreboard->entries().empty()) {
+            draw_text_shadow(buf, W, H, right_x + 14, sb_y + 42, "No finished runs recorded yet.", Theme::kTextDim, 1);
+            draw_text_shadow(buf, W, H, right_x + 14, sb_y + 62, "Complete a run (or Game Over) to", Theme::kTextMid, 1);
+            draw_text_shadow(buf, W, H, right_x + 14, sb_y + 78, "log your Score, Stage & 1CC badge!", Theme::kTextMid, 1);
+        } else {
+            char stat[64];
+            std::snprintf(stat, sizeof(stat), "RUNS: %d   1CC: %d   TLB: %d",
+                          v.scoreboard->total_runs(), v.scoreboard->total_1cc(), v.scoreboard->total_tlb());
+            draw_text_shadow(buf, W, H, right_x + 14, sb_y + 28, stat, Theme::kCyan, 1);
+            const int show_n = std::min<int>(5, static_cast<int>(v.scoreboard->entries().size()));
+            for (int i = 0; i < show_n; ++i) {
+                const auto& e = v.scoreboard->entries()[static_cast<size_t>(i)];
+                const int ey = sb_y + 50 + i * 34;
+                fill_rect_argb(buf, W, H, right_x + 10, ey, right_w - 20, 29, (i == 0) ? 0xFF231D10u : Theme::kBgCard);
+                draw_rect_outline_argb(buf, W, H, right_x + 10, ey, right_w - 20, 29, (i == 0) ? Theme::kAmber : Theme::kBorderDim);
+                char line[96];
+                std::snprintf(line, sizeof(line), "#%d  %-11s S%d %s",
+                              i + 1, fmt_score(e.score).c_str(), e.stage_reached, difficulty_short(e.difficulty));
+                draw_text_shadow(buf, W, H, right_x + 16, ey + 5, line, (i == 0) ? Theme::kAmberBright : Theme::kTextHi, 1);
+                std::string tags = e.date_str;
+                if (e.cleared_1cc) tags += " [1CC]";
+                if (e.cleared_tlb) tags += " [TLB]";
+                draw_text_shadow(buf, W, H, right_x + 16, ey + 17, tags, e.cleared_1cc ? Theme::kEmerald : Theme::kTextDim, 1);
+            }
+        }
     } else if (v.active_tab == kPauseTabDisplay) {
-        // Clean 10-row Display & Audio Settings Tab
+        // Clean 11-row Display & Audio Settings Tab (includes TATE Rotation 270 CCW / 90 CW)
         draw_tactical_card(buf, W, H, body_x, body_y, body_w, body_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
 
         struct DispRow { const char* label; std::string val; float slider; };
         std::vector<DispRow> rows = {
-            { "Fullscreen Desktop Mode  [Alt+Enter]", v.fullscreen ? "ON" : "OFF", -1.0f },
-            { "Screen Orientation  [F4]",             v.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
-            { "Aspect Ratio",                         v.arcade_aspect ? "3:4 Arcade CRT (Authentic)" : "1:2 Raw Pixel", -1.0f },
-            { "Screen Size Zoom (Cave X360 Style)",   std::to_string(v.display_zoom_percent) + "%",
-                                                      static_cast<float>(v.display_zoom_percent - 75) / 75.0f },
-            { "HD Graphics Filter / Upscaler",        graphics_filter_name(v.gfx_filter), -1.0f },
-            { "CRT Scanlines",                        scanline_mode_name(v.scanlines), -1.0f },
-            { "Integer Pixel Scaling",                v.integer_scaling ? "ON" : "OFF", -1.0f },
-            { "M2 Side-Panel Gadgets",                v.side_gadgets ? "ON (Widescreen Sidebars)" : "OFF", -1.0f },
-            { "Live Hitbox / Sprite Overlay  [H]",    v.hitbox_overlay ? "ON" : "OFF", -1.0f },
-            { "Master Audio Volume  [- / =]",         v.muted ? "MUTED" : (std::to_string(v.volume_percent) + "%"),
-                                                      v.muted ? 0.0f : static_cast<float>(v.volume_percent) / 100.0f },
+            { tr(StrId::LblFullscreen, L),      v.fullscreen ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L), -1.0f },
+            { tr(StrId::LblOrientation, L),     v.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
+            { tr(StrId::LblTateRotation, L),    tate_rotation_name(v.tate_rotation), -1.0f },
+            { tr(StrId::LblArcadeAspect, L),    v.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel", -1.0f },
+            { tr(StrId::LblScreenZoom, L),      std::to_string(v.display_zoom_percent) + "%",
+                                                static_cast<float>(v.display_zoom_percent - 75) / 75.0f },
+            { tr(StrId::LblGraphicsFilter, L),  graphics_filter_name(v.gfx_filter), -1.0f },
+            { tr(StrId::LblCrtScanlines, L),    scanline_mode_name(v.scanlines), -1.0f },
+            { tr(StrId::LblIntegerScale, L),    v.integer_scaling ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L), -1.0f },
+            { tr(StrId::LblM2Sidebars, L),      v.side_gadgets ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L), -1.0f },
+            { tr(StrId::LblHitboxOverlay, L),   v.hitbox_overlay ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L), -1.0f },
+            { tr(StrId::LblMasterVolume, L),    v.muted ? "MUTED" : (std::to_string(v.volume_percent) + "%"),
+                                                v.muted ? 0.0f : static_cast<float>(v.volume_percent) / 100.0f },
         };
 
         for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-            const int ry = body_y + 14 + i * 37;
+            const int ry = body_y + 10 + i * 34;
             const bool sel = (v.cursor == i);
-            draw_row_bg(buf, W, H, body_x + 14, ry, body_w - 28, 32, sel);
-            draw_text_shadow(buf, W, H, body_x + 30, ry + 12,
+            draw_row_bg(buf, W, H, body_x + 14, ry, body_w - 28, 30, sel);
+            draw_text_shadow(buf, W, H, body_x + 30, ry + 11,
                              (sel ? "> " : "  ") + std::string(rows[static_cast<size_t>(i)].label),
                              sel ? Theme::kAmberBright : Theme::kTextHi, 1);
 
-            const int vx = body_x + 440;
+            const int vx = body_x + 430;
             if (rows[static_cast<size_t>(i)].slider >= 0.0f) {
-                draw_slider_bar(buf, W, H, vx, ry + 9, 230, 14,
+                draw_slider_bar(buf, W, H, vx, ry + 8, 230, 14,
                                 rows[static_cast<size_t>(i)].slider,
                                 sel ? Theme::kAmberBright : Theme::kCyan);
-                draw_text_shadow(buf, W, H, vx + 244, ry + 12,
+                draw_text_shadow(buf, W, H, vx + 244, ry + 11,
                                  rows[static_cast<size_t>(i)].val,
                                  sel ? Theme::kAmberBright : Theme::kTextHi, 1);
             } else {
-                draw_text_shadow(buf, W, H, vx, ry + 12,
+                draw_text_shadow(buf, W, H, vx, ry + 11,
                                  "< " + rows[static_cast<size_t>(i)].val + " >",
                                  sel ? Theme::kAmberBright : Theme::kCyan, 1);
             }
         }
     } else if (v.active_tab == kPauseTabControls) {
-        // Full In-Menu Button Remapper (Autofire + 14 Actions + Reset Defaults = 16 rows, paginated smoothly)
+        // Full In-Menu Button Remapper (Autofire + 14 Actions + Reset Defaults = 16 rows)
         draw_tactical_card(buf, W, H, body_x, body_y, body_w, body_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
 
         draw_text_shadow(buf, W, H, body_x + 16, body_y + 10,
                          "IN-MENU CONTROLS REMAPPER  -  [ENTER/A] Rebind Key or Controller Button   [DEL/Y] Clear",
                          Theme::kAmberBright, 1);
 
-        // Table Header
         const int hdr_y = body_y + 28;
         fill_rect_argb(buf, W, H, body_x + 14, hdr_y, body_w - 28, 20, 0xFF141B2Au);
         draw_text_shadow(buf, W, H, body_x + 26,  hdr_y + 6, "ACTION",         Theme::kTextDim, 1);
@@ -349,7 +452,6 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         draw_text_shadow(buf, W, H, body_x + 510, hdr_y + 6, "GAMEPAD",        Theme::kTextDim, 1);
         draw_text_shadow(buf, W, H, body_x + 670, hdr_y + 6, "ARCADE STICK",   Theme::kTextDim, 1);
 
-        // Total rows = 16 (row 0 = Autofire Rate, rows 1..14 = 14 BindableActions, row 15 = Reset Defaults)
         constexpr int kTotalCtrlRows = 16;
         constexpr int kVisibleRows = 12;
         int scroll = 0;
@@ -389,7 +491,6 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             }
         }
 
-        // Modal capture overlay when listening for a key / controller button press!
         if (v.remapping_active) {
             const int mw = 540, mh = 124;
             const int mx = (W - mw) / 2, my = (H - mh) / 2;
@@ -400,17 +501,18 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             draw_text_shadow(buf, W, H, mx + 26, my + 84, "Press [ESC] to cancel without changing.", Theme::kTextMid, 1);
         }
     } else {
-        // Tab 5: Illustrated 5-page About This Game Encyclopedia!
+        // ABOUT THIS GAME (7 Illustrated Encyclopedia Pages)
         render_about_game_panel(buf, W, H, body_x, body_y, body_w, body_h, v.about_page);
     }
 
-    // Bottom status / controls footer
-    fill_rect_argb(buf, W, H, 0, H - 32, W, 29, 0xFF0C101Au);
+    // Bottom Status / Navigation Footer Bar
+    fill_rect_argb(buf, W, H, 0, H - 32, W, 29, 0xFF0A0D15u);
+    fill_rect_argb(buf, W, H, 0, H - 33, W, 1, Theme::kBorderDim);
     if (!v.status_banner.empty()) {
-        draw_text_shadow(buf, W, H, 20, H - 22, v.status_banner, Theme::kAmberBright, 1);
+        draw_text_shadow(buf, W, H, 20, H - 22, v.status_banner, Theme::kEmerald, 1);
     } else {
         draw_text_shadow(buf, W, H, 20, H - 22,
-                         "LB/RB or Q/E: Tabs   UP/DN: Select   LEFT/RIGHT: Adjust   ENTER/A: Confirm   ESC/B: Resume",
+                         "UP/DN: Select   LEFT/RIGHT: Adjust   Q/E or LB/RB: Switch Tab   ENTER/A: Confirm   ESC/B: Resume",
                          Theme::kTextMid, 1);
     }
 }

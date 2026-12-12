@@ -1,10 +1,10 @@
-# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.1.0)
+# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.2.0)
 
 ![DoDonPachi II: Bee Storm Tactical Banner](docs/images/bee_storm_banner.jpg)
 
-A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001), featuring a **Bee Storm Honeycomb Tactical UI**, **M2 ShotTriggers–inspired** widescreen gadgets, **real-time 2× HD pixel upscalers (`Scale2x` / `xBR-Lite HD` / `CRT Phosphor + Bloom`)**, **Stage/Boss Practice Presets**, **Deterministic Replays (`.ddp2rep`)**, an **In-Menu Controls Remapper**, an **illustrated "About This Game" encyclopedia**, and full **18-set** (3 versions × 6 regions) support.
+A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001), featuring a **Multi-Language Bee Storm Tactical UI** (English / 日本語 / 한국어 / 繁體中文 / 简体中文), **M2 ShotTriggers–inspired** widescreen gadgets with **Live Soundtrack "Now Playing"** & **Lives Left**, **In-Menu Difficulty / Starting Lives / Score-Based Bonus Extends / Stage 7 Hibachi TLB Unlock**, **Local Top-10 Scoreboard & 1CC History**, **Multithreaded HD Pixel Filters** (including ultra-lightweight **Sharp Bilinear**), **Stage/Boss Practice Presets**, **Deterministic Replays (`.ddp2rep`)**, an **In-Menu Controls Remapper**, an **illustrated 7-page "About This Game" encyclopedia**, and full **18-set** (3 versions × 6 regions) support.
 
-> ### 📖 [Read "About This Game" (History, Ships, Mechanics, ROM Version Differences & Hardware)](docs/ABOUT_THE_GAME.md)
+> ### 📖 [Read "About This Game" (History, Ships, Mechanics, ROM Versions, Secrets & Official OST)](docs/ABOUT_THE_GAME.md)
 > *(Also available directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!)*
 
 > ### Legal Notice — Own Legal ROMs Required
@@ -13,31 +13,31 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ---
 
-## Highlights (v1.1.0 — Tactical Edition)
+## Highlights (v1.2.0 — Complete Edition)
 
-- **Clean Tabbed Bee Storm Tactical UI (Decluttered Launcher & Pause Menu)**:
-  - Redesigned with a dark obsidian & amber-gold honeycomb theme, custom geometric Hex-Wasp emblems, and spacious tabs (`PLAY` / `SETTINGS` / `ABOUT THIS GAME` in the Launcher; `RESUME` / `SAVESTATES` / `PRACTICE` / `DISPLAY` / `CONTROLS` / `ABOUT GAME` in-game — instant `LB`/`RB` or `Q`/`E` switching!).
-- **Real-Time HD Visual Enhancers (`U` hotkey or Display Tab)**:
-  - Switch live between **Sharp Pixel (1×)**, **Scale2x (EPX 2×)**, **xBR-Lite HD (2× diagonal-aware upscaler)**, and **CRT Phosphor + Bloom (RGB aperture-grille + bullet halation)** — paired with Cave Xbox 360–style `75%–150%` aspect-locked Zoom and `3:4` Arcade CRT aspect ratio.
-- **Stage/Boss Practice Lab & Deterministic Replays (`.ddp2rep`)**:
-  - **10 Named Stage & Boss Practice Presets** (`Stage 1`–`Stage 7 Hibachi TLB`) — capture any moment, jump in 1 click, press `R` / `LB` for instant 1-frame Practice Restart, plus live Training Modifiers (**MAX Power LV 4**, **Refill Bombs/Energy**, **5 Lives**, **Invincible Drill Mode**).
-  - **Deterministic Replay Recorder & Player**: Record and play back CRC32-verified `.ddp2rep` runs frame-for-frame!
-- **In-Menu Controls Remapper**:
-  - Rebind all 14 actions across **Keyboard**, **Xbox/PS/Switch GameControllers**, and **Raw USB Arcade Sticks** right inside the Pause Menu (`CONTROLS` tab), persisted automatically in `ddp2_config.ini`.
+- **In-Menu Difficulty, Starting Lives, Bonus Extends & Stage 7 TLB Unlock**:
+  - Adjust **4 Difficulty Levels** (`EASY` / `NORMAL` / `HARD` / `VERY HARD`), **Starting Lives (`1–5`)**, **Score-Based Bonus Life Extends** (`OFF`, `10M`, `20M`, `50M`, `100M`, `Every 50M`), and **Stage 7 Hibachi TLB Unlock** right inside **Settings** or **Pause → `GAMEPLAY`** — no raw arcade operator screen required! (`Normal` + `3 Lives` + `Extend Off` + `TLB Off` stays 100% arcade pure.)
+- **Multi-Language Menus for All 6 Supported Regions (Zero External Fonts)**:
+  - Native crisp embedded **12×12 bitmap glyph atlas** supporting **English**, **Japanese (`日本語`)**, **Korean (`한국어`)**, **Traditional Chinese (`繁體中文`)**, and **Simplified Chinese (`简体中文`)**, with **`Auto`** mode automatically matching your selected ROM region (`World` / `Japan` / `Korea` / `Taiwan` / `Hong Kong` / `China`).
+- **Fixed M2 ShotTriggers Sidebars + Lives Left + Live "Now Playing" Soundtrack**:
+  - **Left Sidebar**: Total Score, Hi-Score, **Fixed Stage Score vs. Personal Best (`S1–S7` stage transitions tracked natively)**, prominent **LIVES LEFT (`xN` miniature fighter ship icons)**, Difficulty badge, **4-Level Shot Power Meter**, Bombs, Hit Chain, Energy Gauge, Active Savestate Slot.
+  - **Right Sidebar**: **Live Boss & Midboss HP Meter (`0–100%`)**, **7-Stage Personal Best Progress Ladder (`S1–S7`)**, Live 8-Way Arcade Stick & Button Monitor, and **Live "NOW PLAYING" Official Soundtrack Strip** (*BEE STORM / DODONPACHI SOUND TRAX — SCDC-00126*, all 20 tracks + built-in **Soundtrack Jukebox** in Pause → `GAMEPLAY`).
+- **Persistent Top-10 Local Scoreboard & 1CC Clear History (`RECORDS` Tab)**:
+  - Automatically logs every completed run per ROM set (`<set>_scoreboard.ini`) with **Score**, **Stage Reached**, **Difficulty**, **`1CC` / `TLB!` badges**, **Max Chain**, and **Date**, alongside per-stage Personal Bests (`S1–S7`).
+- **Smoother Multithreaded HD Visual Filters & Dual TATE Rotation (`270° CCW` / `90° CW`)**:
+  - Adds ultra-lightweight **`Sharp Bilinear (Fast HD)`** for silky-smooth 60 FPS on any PC, plus **multithreaded parallel processing** for `Scale2x`, `xBR-Lite HD`, and `CRT Phosphor + Bloom` — paired with Cave Xbox 360–style `75%–150%` aspect-locked Zoom and both **270° CCW** and **90° CW** vertical TATE rotation directions!
+- **Stage/Boss Practice Lab, Deterministic Replays (`.ddp2rep`) & Controls Remapper**:
+  - **10 Named Stage & Boss Practice Presets** with 1-button `R` / `LB` instant retry, live Training Modifiers (**MAX Power LV 4**, **Refill Bombs/Energy**, **5 Lives**, **Invincible Drill Mode**, **Slow-Mo 50%/25%**), CRC32-verified `.ddp2rep` Replays, and full Keyboard / GameController / USB Arcade Stick remapping.
 - **MC68000 & Optional ARM7TDMI → C++20 Static Recompiler (`ddp2_recomp`)**:
-  - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into native C++20 (`100.000%` Musashi parity), plus an optional `--arm7` static lifting pass for the **IGS027A ARM7TDMI** (ARM32 + Thumb16) protection MCU!
-- **Illustrated "About This Game" Encyclopedia**:
-  - 6 easy-to-read illustrated pages inside the app + [docs/ABOUT_THE_GAME.md](docs/ABOUT_THE_GAME.md) covering CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining & Stage 7 TLB, `v100`/`v101`/`v102` differences, IGS PGM hardware, and a step-by-step Practice Mode & Replays guide.
-- **M2 ShotTriggers–Style Calibrated Widescreen Side-Panel Gadgets & Steady 59.19 Hz Pacing**:
-  - **Left Sidebar**: Total Score, Hi-Score, **Per-Stage Score vs Personal Best**, Stage 7 TLB (400M) tracker, **4-Level Shot Power Meter (`LV 1/4` → `MAX`)**, Bombs, Lives, Hit Chain, Energy Gauge, Active Savestate Slot.
-  - **Right Sidebar**: **Live Stage Boss & Midboss HP Meter (`0–100%` + destructible parts count)**, 7-Stage Progress Ladder, and Live 8-way Arcade Stick & Button Monitor.
-  - **Hybrid Precision Arcade Frame Pacer**: Locked to native `59.1856 Hz` PGM refresh without VSync bounce, with full **Quit to Desktop** in the Pause Menu and an original **DDP2 Bee** executable & window icon.
+  - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into native C++20 (`100.000%` Musashi parity), plus optional `--arm7` static lifting for the **IGS027A ARM7TDMI** MCU!
+- **Illustrated 7-Page "About This Game" Encyclopedia**:
+  - Covers CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining, `v100`/`v101`/`v102` differences, IGS PGM hardware, Practice Mode & Replays guide, and **Page 7: Hidden Secrets (Stage 4 1UP, Golden Bees, Region Turrets) & Official 20-Track OST**.
 
 ---
 
 ## Option 1 — Quick Start Using the Prebuilt GitHub Release (Windows x64 / Linux x64)
 
-1. Download **`ddp2-recomp-v1.1.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
+1. Download **`ddp2-recomp-v1.2.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
 2. Copy your own **legally obtained** ROM ZIP files into the extracted folder (or into its `roms/` subfolder):
    - **`pgm.zip`** (IGS PGM System BIOS — required)
    - **`ddp2.zip`** (DoDonPachi II: Bee Storm World ver. 102 — parent set, required)
