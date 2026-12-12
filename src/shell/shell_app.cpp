@@ -2527,15 +2527,11 @@ int ShellApp::run() {
         SDL_RenderPresent(renderer);
 
         // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing
-        // (with optional Hard 1.06x / Very Hard 1.12x tempo scaling when not paused or in slow-mo)
-        const double diff_tempo = (!paused_ && practice_speed_ == PracticeSpeed::Full &&
-                                   !replay_player.is_playing() && !replay_recorder.is_recording())
-                                ? Ddp2GameplayRulesEngine::tempo_multiplier(difficulty_)
-                                : 1.0;
+        // across all difficulty levels (never alters FPS or ICS2115 audio pitch/buffering).
         const double speed_mul = paused_ ? 1.0
                                : (practice_speed_ == PracticeSpeed::Half)    ? 2.0
                                : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0
-                               : (1.0 / diff_tempo);
+                               : 1.0;
         const uint64_t frame_ticks = static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
         next_frame_tick += frame_ticks;
 

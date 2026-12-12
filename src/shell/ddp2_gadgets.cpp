@@ -596,13 +596,8 @@ void Ddp2GameplayRulesEngine::reset() {
     ent_scaled_.fill(false);
 }
 
-double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty diff) {
-    switch (diff) {
-        case GameDifficulty::Easy:     return 1.00;
-        case GameDifficulty::Normal:   return 1.00;
-        case GameDifficulty::Hard:     return 1.06;
-        case GameDifficulty::VeryHard: return 1.12;
-    }
+double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty /*diff*/) {
+    // Always keep native 59.1856 Hz arcade clock so FPS & ICS2115 audio stay rock-steady.
     return 1.00;
 }
 
@@ -671,6 +666,13 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 machine.bus_write8(0x800000u + map.power_off, 1u);
             }
         }
+
+        // Very Hard Maniac challenge: start fresh Bomb Style run with 2 stock bombs instead of 3
+        if (cfg.difficulty == GameDifficulty::VeryHard && map.bombs_off != 0u && tel.score < 50000ull) {
+            if (ram_u8(ram, map.bombs_off) == 3u) {
+                machine.bus_write8(0x800000u + map.bombs_off, 2u);
+            }
+        }
     } else if (tel.score < prev_score_ && tel.stage >= 2) {
         // Score reset mid-stage (Continue used)
         used_continue_ = true;
@@ -713,9 +715,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 int32_t scaled_hp = hp;
                 if (cfg.difficulty == GameDifficulty::Easy && hp >= 200) {
                     scaled_hp = std::max<int32_t>(1, (hp * 3) / 4); // -25% HP
-                } else if (cfg.difficulty == GameDifficulty::Hard && hp >= 500) {
+                } else if (cfg.difficulty == GameDifficulty::Hard && hp >= 200) {
                     scaled_hp = (hp * 5) / 4; // +25% HP
-                } else if (cfg.difficulty == GameDifficulty::VeryHard && hp >= 300) {
+                } else if (cfg.difficulty == GameDifficulty::VeryHard && hp >= 150) {
                     scaled_hp = (hp * 3) / 2; // +50% HP
                 }
                 if (scaled_hp != hp) {
@@ -730,15 +732,22 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
     }
 
-    // Easy Mode gentle +25% Energy gauge graze boost
-    if (cfg.difficulty == GameDifficulty::Easy && map.energy_off != 0u && map.energy_32bit) {
+    // Difficulty Energy gauge graze charge tuning (Easy +25%, Hard -15%, Very Hard -30%)
+    if (cfg.difficulty != GameDifficulty::Normal && map.energy_off != 0u && map.energy_32bit) {
         const uint32_t cur_e = ram_be32(ram, map.energy_off);
         if (cur_e > prev_energy_raw_ && cur_e < map.energy_max) {
             const uint32_t delta = cur_e - prev_energy_raw_;
-            const uint32_t boosted = std::min<uint32_t>(map.energy_max, cur_e + (delta / 4u));
-            if (boosted != cur_e) {
-                machine.bus_write32(0x800000u + map.energy_off, boosted);
-                prev_energy_raw_ = boosted;
+            uint32_t adjusted = cur_e;
+            if (cfg.difficulty == GameDifficulty::Easy) {
+                adjusted = std::min<uint32_t>(map.energy_max, cur_e + (delta / 4u));
+            } else if (cfg.difficulty == GameDifficulty::Hard) {
+                adjusted = prev_energy_raw_ + (delta * 85u) / 100u;
+            } else if (cfg.difficulty == GameDifficulty::VeryHard) {
+                adjusted = prev_energy_raw_ + (delta * 70u) / 100u;
+            }
+            if (adjusted != cur_e) {
+                machine.bus_write32(0x800000u + map.energy_off, adjusted);
+                prev_energy_raw_ = adjusted;
             } else {
                 prev_energy_raw_ = cur_e;
             }

@@ -174,7 +174,7 @@ public:
                            const Ddp2RamMap& map,
                            const GameplayRuleConfig& cfg);
 
-    /// Arcade tempo multiplier for Hard (1.06x) / Very Hard (1.12x); 1.0 for Easy/Normal.
+    /// Always 1.0x across all difficulties so arcade 59.1856 Hz pacing and ICS2115 audio stay rock-steady.
     static double tempo_multiplier(GameDifficulty diff);
 
     /// Next score threshold for an extend given `extends_awarded` (0 if none remaining).

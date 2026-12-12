@@ -153,10 +153,11 @@ void test_stage_scoring_ladder_transitions() {
 // 2. Gameplay Rules Engine (Difficulty, Lives, Extends, Stage 7 TLB, Run End)
 // ============================================================================
 void test_gameplay_rules_difficulty_lives_extends_tlb() {
+    // All difficulties must preserve locked 59.1856 Hz arcade clock (zero FPS drift or audio cuts)
     EXPECT(ddp2::Ddp2GameplayRulesEngine::tempo_multiplier(ddp2::GameDifficulty::Easy) == 1.0);
     EXPECT(ddp2::Ddp2GameplayRulesEngine::tempo_multiplier(ddp2::GameDifficulty::Normal) == 1.0);
-    EXPECT(ddp2::Ddp2GameplayRulesEngine::tempo_multiplier(ddp2::GameDifficulty::Hard) > 1.05);
-    EXPECT(ddp2::Ddp2GameplayRulesEngine::tempo_multiplier(ddp2::GameDifficulty::VeryHard) > 1.11);
+    EXPECT(ddp2::Ddp2GameplayRulesEngine::tempo_multiplier(ddp2::GameDifficulty::Hard) == 1.0);
+    EXPECT(ddp2::Ddp2GameplayRulesEngine::tempo_multiplier(ddp2::GameDifficulty::VeryHard) == 1.0);
 
     EXPECT(ddp2::Ddp2GameplayRulesEngine::next_extend_threshold(ddp2::ExtendMode::Off, 0) == 0ull);
     EXPECT(ddp2::Ddp2GameplayRulesEngine::next_extend_threshold(ddp2::ExtendMode::At10M, 0) == 10000000ull);
@@ -251,6 +252,20 @@ void test_gameplay_rules_difficulty_lives_extends_tlb() {
     engine.tick(mach, tel, map, easy_cfg);
     EXPECT(ram[map.power_off] == 1u); // LV2 boost on Easy
     EXPECT(read_be32_raw(ram, ent0_hp_off) == 1500u); // -25% HP on Easy
+
+    // Verify Very Hard difficulty (+50% HP + 2-bomb start)
+    engine.reset();
+    mach.bus_write8(0x800000u + map.bombs_off, 3u);
+    mach.bus_write16(0x800000u + map.entity_table_off, 1u);
+    mach.bus_write32(0x800000u + ent0_hp_off, 2000u);
+    ddp2::GameplayRuleConfig vh_cfg;
+    vh_cfg.difficulty = ddp2::GameDifficulty::VeryHard;
+    vh_cfg.starting_lives = 3;
+    tel.in_game = true;
+    tel.score = 0ull;
+    engine.tick(mach, tel, map, vh_cfg);
+    EXPECT(ram[map.bombs_off] == 2u);
+    EXPECT(read_be32_raw(ram, ent0_hp_off) == 3000u); // +50% HP on Very Hard
 }
 
 // ============================================================================
