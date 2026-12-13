@@ -728,6 +728,35 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     write_be32(ram, map.score_off, 0u);
     tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
     EXPECT(!tracker.telemetry().in_game);
+
+    // 6. Real Energy Style snapshot verification (0x812602 == 0, 0x815A6E == 0x0101,
+    //    power=3 -> LV4 MAX, bombs byte=0x40 -> 0 bombs in Energy Style, score=30,292,980,
+    //    stage_start_score=18,672,510, indestructible 999,988,800 HP terrain ignored!)
+    std::array<uint8_t, 0x20000> eram{};
+    write_be16(eram, map.player_active_off, 0x0101u);
+    write_be16(eram, map.style_flag_off, 0x0000u); // Energy Style!
+    eram[map.power_off] = 3u;                      // LV4 MAX
+    eram[map.bombs_off] = 0x40u;                   // Energy Style internal 64 (NOT bombs)
+    eram[map.lives_off] = 2u;                      // 2 reserve lives
+    write_be32(eram, map.energy_off, 0x00001340u);
+    write_be32(eram, map.score_off, 0x30292980u);
+    write_be32(eram, map.stage_start_score_off, 0x18672510u);
+    write_be16(eram, map.chain_off, 0x0134u);
+    // Indestructible terrain entity with ~1B HP must NOT trigger boss meter
+    write_be16(eram, map.entity_table_off + 7u * map.entity_stride, 0x0004u);
+    write_be32(eram, map.entity_table_off + 7u * map.entity_stride + map.entity_hp_field, 999988800u);
+
+    ddp2::Ddp2TelemetryTracker etracker;
+    etracker.init(map, {});
+    etracker.update_from_ram(eram, 0, 0, 59.19, true, 100.0);
+    EXPECT(etracker.telemetry().in_game);
+    EXPECT(etracker.telemetry().power_level == 4);
+    EXPECT(etracker.telemetry().bombs == 0);
+    EXPECT(etracker.telemetry().lives == 2);
+    EXPECT(etracker.telemetry().score == 30292980ull);
+    EXPECT(etracker.records().current_stage_score == 30292980ull - 18672510ull);
+    EXPECT(etracker.telemetry().chain_hits == 134);
+    EXPECT(!etracker.telemetry().boss_active);
 }
 
 // ============================================================================

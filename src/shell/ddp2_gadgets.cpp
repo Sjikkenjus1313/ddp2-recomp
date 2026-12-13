@@ -180,7 +180,7 @@ Ddp2RamMap default_ddp2_ram_map(GameVersion /*ver*/) {
     // Applied as the built-in default across v102/v101/v100 (overridable via ddp2_rammap.ini).
     Ddp2RamMap map{};
     map.calibrated            = true;
-    map.player_active_off     = 0x12602u; // 0x812602 (u16 BE != 0 while P1 is in gameplay)
+    map.player_active_off     = 0x15A6Eu; // 0x815A6E (u16 BE = 0x0101 while P1 is in gameplay in BOTH Bomb & Energy styles!)
     map.score_off             = 0x15A38u; // 0x815A38 (u32 BE BCD: 8-digit P1 score)
     map.score_bcd             = true;
     map.stage_start_score_off = 0x15A7Eu; // 0x815A7E (u32 BE BCD: native score snapshot at stage start)
@@ -189,7 +189,8 @@ Ddp2RamMap default_ddp2_ram_map(GameVersion /*ver*/) {
     map.stage_base            = 0;
     map.power_off             = 0x1260Bu; // 0x81260A low byte (0..3 -> Shot Power Lv 1..4)
     map.lives_off             = 0x15A72u; // 0x815A72 (u8 reserve ships shown on HUD)
-    map.bombs_off             = 0x1260Fu; // 0x81260E low byte (0..5 bomb stock)
+    map.bombs_off             = 0x1260Fu; // 0x81260E low byte (0..5 bomb stock in Bomb Style; 0x40 in Energy Style)
+    map.style_flag_off        = 0x12602u; // 0x812602 (u16 BE: 0 = Energy Style, 1 = Bomb Style)
     map.energy_off            = 0x15A20u; // 0x815A20 (u32 BE fixed-point 0..0x10000 gauge)
     map.energy_32bit          = true;
     map.energy_max            = 0x10000u;
@@ -445,11 +446,9 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         return;
     }
 
-    // Check whether P1 is in active gameplay.
-    // IMPORTANT: In DoDonPachi II, 0x812602 (player_active_off) can momentarily drop to 0
-    // while firing an Energy Blast (Hyper Laser) OR while the player ship is exploding/respawning.
-    // Once a run is underway (prev_in_game_ == true), we hold in_game across those transient windows
-    // so Power-Up status never empties, Boss Vitality never resets to 100%, and Stage never resets!
+    // Check whether P1 is in active gameplay (0x815A6E == 0x0101 in BOTH Bomb & Energy styles).
+    // Once a run is underway (prev_in_game_ == true), we also hold in_game across transient
+    // death/respawn or cutscene windows so Power-Up, Boss Vitality, and Stage never flicker/reset!
     bool raw_player_active = true;
     if (map_.player_active_off) {
         raw_player_active = (ram_be16(ram, map_.player_active_off) != 0u);
@@ -537,7 +536,9 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             tel_.lives = std::clamp(static_cast<int>(ram_u8(ram, map_.lives_off)), 0, 9);
         }
         if (map_.bombs_off) {
-            tel_.bombs = std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
+            const bool is_energy_style = (map_.style_flag_off != 0u) &&
+                                         (ram_be16(ram, map_.style_flag_off) == 0u);
+            tel_.bombs = is_energy_style ? 0 : std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
         }
     }
     if (map_.energy_off) {

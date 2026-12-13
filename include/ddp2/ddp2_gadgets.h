@@ -33,7 +33,8 @@ struct Ddp2RamMap {
     int      stage_base = 1;            // Add to raw byte to get 1..7
     uint32_t power_off = 0;             // 8-bit (0..3 -> Lv 1..4)
     uint32_t lives_off = 0;             // 8-bit reserve ships
-    uint32_t bombs_off = 0;             // 8-bit (0..5)
+    uint32_t bombs_off = 0;             // 8-bit (0..5 in Bomb Style; 0x40 in Energy Style)
+    uint32_t style_flag_off = 0;        // 16-bit BE (0 = Energy Style, != 0 = Bomb Style)
     uint32_t energy_off = 0;            // 16-bit or 32-bit energy/charge gauge (0..energy_max)
     bool     energy_32bit = false;
     uint32_t energy_max = 100;

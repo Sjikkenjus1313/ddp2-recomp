@@ -376,9 +376,10 @@ void test_calibrated_ddp2_v102_telemetry() {
     CHECK(!tracker.telemetry().in_game);
     CHECK(!tracker.telemetry().boss_active);
 
-    // 2. Active gameplay in Stage 2: Score 6,228,590 BCD, Stage Start 5,456,500 BCD, Power LV3 (raw=2),
+    // 2. Active gameplay in Stage 2 (Bomb Style): Score 6,228,590 BCD, Stage Start 5,456,500 BCD, Power LV3 (raw=2),
     //    Lives=2, Bombs=5, Energy=100% (0x10000), Chain=146 BCD (0x0146), normal enemy HP=1250
-    ram_set16(ram, 0x12602u, 1u);
+    ram_set16(ram, 0x15A6Eu, 0x0101u); // P1 active in gameplay
+    ram_set16(ram, 0x12602u, 1u);      // Bomb Style
     ram_set32(ram, 0x15A38u, 0x06228590u);
     ram_set32(ram, 0x15A7Eu, 0x05456500u);
     ram[0x15A71u] = 2u; // Stage 2

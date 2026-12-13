@@ -8,10 +8,10 @@ namespace ddp2 {
 
 namespace {
 
-// Verified DDP2 68000 Main RAM offsets (calibrated from real savestates in Milestone 5)
-constexpr uint32_t kAddrInGameActive = 0x812602u;
+// Verified DDP2 68000 Main RAM offsets (calibrated from Bomb & Energy Style savestates)
+constexpr uint32_t kAddrInGameActive = 0x815A6Eu; // 0x0101 while P1 is in gameplay (both Bomb & Energy styles)
 constexpr uint32_t kAddrShotPower    = 0x81260Bu; // 0..3 (LV 1..LV 4 MAX)
-constexpr uint32_t kAddrBombStock    = 0x81260Fu; // 0..5
+constexpr uint32_t kAddrBombStock    = 0x81260Fu; // 0..5 in Bomb Style (0x40 in Energy Style)
 constexpr uint32_t kAddrEnergyGauge  = 0x815A20u; // u32 0..0x10000
 constexpr uint32_t kAddrLivesLeft    = 0x815A72u; // u8
 
@@ -106,7 +106,9 @@ void practice_apply_max_power(hw::PgmMachine& machine) {
 }
 
 void practice_refill_bombs_and_energy(hw::PgmMachine& machine) {
-    machine.bus_write8(kAddrBombStock, 5u);
+    if (machine.main_ram()[kAddrBombStock - 0x800000u] <= 5u) {
+        machine.bus_write8(kAddrBombStock, 5u);
+    }
     machine.bus_write32(kAddrEnergyGauge, 0x00010000u);
 }
 
@@ -117,7 +119,7 @@ void practice_apply_full_lives(hw::PgmMachine& machine) {
 void practice_tick_modifiers(hw::PgmMachine& machine, const PracticeModifiers& mods) {
     if (!mods.invincible_drill) return;
     const auto& ram = machine.main_ram();
-    if (ram[kAddrInGameActive - 0x800000u] == 0u) return;
+    if (ram[kAddrInGameActive - 0x800000u] == 0u && ram[kAddrInGameActive - 0x800000u + 1u] == 0u) return;
     // Keep lives & energy topped up during bullet-pattern study drills
     if (ram[kAddrLivesLeft - 0x800000u] < 3u) {
         machine.bus_write8(kAddrLivesLeft, 3u);
