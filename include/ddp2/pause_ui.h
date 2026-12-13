@@ -68,6 +68,7 @@ struct PauseMenuView {
     UiLanguage     language_pref = UiLanguage::Auto;
     UiLanguage     resolved_lang = UiLanguage::English;
     const LocalScoreboard* scoreboard = nullptr;
+    bool           confirm_reset_bests = false;
 
     bool fullscreen = false;
     bool tate_mode = true;

@@ -583,6 +583,190 @@ void test_v12_config_persistence_and_ui_smoke() {
     EXPECT(pause_buf[100] != 0u);
 }
 
+// ============================================================================
+// 8. Boss Vitality Meter Stability During Energy Blast & Phase Transitions
+// ============================================================================
+void test_boss_vitality_energy_blast_and_phase_transition() {
+    auto write_be16 = [](std::array<uint8_t, 0x20000>& ram, uint32_t off, uint16_t v) {
+        ram[off] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        ram[off + 1] = static_cast<uint8_t>(v & 0xFFu);
+    };
+    auto write_be32 = [](std::array<uint8_t, 0x20000>& ram, uint32_t off, uint32_t v) {
+        ram[off] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+        ram[off + 1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        ram[off + 2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        ram[off + 3] = static_cast<uint8_t>(v & 0xFFu);
+    };
+
+    const auto map = ddp2::default_ddp2_ram_map(ddp2::GameVersion::V102);
+    std::array<uint8_t, 0x20000> ram{};
+    write_be16(ram, map.player_active_off, 1u);
+    ram[map.stage_off] = 1u; // Stage 2 (0-based 1)
+    write_be16(ram, map.boss_active_off, 1u);
+
+    // Stage Boss Core at 0x80EFE2 (off 0xEFE2) + 2 destructible parts at 0xF100, 0xF200
+    write_be32(ram, map.boss_ptr_table_off + 0u, 0x0080EFE2u);
+    write_be32(ram, map.boss_ptr_table_off + 4u, 0x0080F100u);
+    write_be32(ram, map.boss_ptr_table_off + 8u, 0x0080F200u);
+    write_be16(ram, 0xEFE2u, 0x0004u);
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 150000u);
+    write_be16(ram, 0xF100u, 0x0004u);
+    write_be32(ram, 0xF100u + map.entity_hp_field, 70000u);
+    write_be16(ram, 0xF200u, 0x0004u);
+    write_be32(ram, 0xF200u + map.entity_hp_field, 50000u);
+
+    ddp2::Ddp2TelemetryTracker tracker;
+    tracker.init(map, {});
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().boss_active);
+    EXPECT(tracker.telemetry().boss_is_stage_boss);
+    EXPECT(tracker.telemetry().boss_phase == 1);
+    EXPECT(tracker.telemetry().boss_hp == 150000);
+    EXPECT(tracker.telemetry().boss_max_hp == 150000);
+    EXPECT(tracker.telemetry().boss_hp_pct == 100);
+
+    // Simulate Energy Blast (Hyper Laser): flags flicker to 0 while core HP drops to 90,000!
+    // Meter MUST stay locked to core (60%), NEVER drop to empty or reset peak HP!
+    write_be16(ram, 0xEFE2u, 0x0000u);
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 90000u);
+    for (int f = 0; f < 10; ++f) {
+        tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+        EXPECT(tracker.telemetry().boss_active);
+        EXPECT(tracker.telemetry().boss_hp == 90000);
+        EXPECT(tracker.telemetry().boss_max_hp == 150000);
+        EXPECT(tracker.telemetry().boss_hp_pct == 60);
+    }
+
+    // Even if 0x815A68 flickers to 0 for 1 frame during Energy Blast, restoring it preserves 150,000 peak!
+    write_be16(ram, map.boss_active_off, 0u);
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    write_be16(ram, map.boss_active_off, 1u);
+    write_be16(ram, 0xEFE2u, 0x0004u);
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 75000u);
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().boss_active);
+    EXPECT(tracker.telemetry().boss_max_hp == 150000);
+    EXPECT(tracker.telemetry().boss_hp_pct == 50);
+
+    // Phase 1 -> Phase 2 transition: core HP hits <= 0 while parts still have HP & 0x815A68 == 1.
+    // Frames 1..12 hold the previous HP (anti-flicker during Energy Blast), then frames 13+ enter
+    // 0% Phase Transition — NEVER jumping to parts HP (120,000)!
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, static_cast<uint32_t>(-10));
+    for (int f = 1; f <= 15; ++f) {
+        tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+        EXPECT(tracker.telemetry().boss_active);
+        if (f <= 12) {
+            EXPECT(tracker.telemetry().boss_hp == 75000);
+            EXPECT(tracker.telemetry().boss_hp_pct == 50);
+        } else {
+            EXPECT(tracker.telemetry().boss_hp == 0);
+            EXPECT(tracker.telemetry().boss_hp_pct == 0);
+        }
+    }
+
+    // Phase 2 begins: boss core refills to 180,000 HP
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 180000u);
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().boss_active);
+    EXPECT(tracker.telemetry().boss_phase == 2);
+    EXPECT(tracker.telemetry().boss_hp == 180000);
+    EXPECT(tracker.telemetry().boss_max_hp == 180000);
+    EXPECT(tracker.telemetry().boss_hp_pct == 100);
+
+    // True Boss Death: 0x815A68 clears to 0 and core HP <= 0
+    write_be16(ram, map.boss_active_off, 0u);
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, static_cast<uint32_t>(-36));
+    write_be32(ram, 0xF100u + map.entity_hp_field, static_cast<uint32_t>(-49));
+    write_be32(ram, 0xF200u + map.entity_hp_field, static_cast<uint32_t>(-82));
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(!tracker.telemetry().boss_active);
+    EXPECT(tracker.telemetry().boss_hp == 0);
+}
+
+// ============================================================================
+// 9. Per-Difficulty Stage Personal Bests & Targeted Bucket Reset
+// ============================================================================
+void test_per_difficulty_stage_bests_and_reset() {
+    const auto tmp = std::filesystem::temp_directory_path() / "ddp2_m7_stage_bests.ini";
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+
+    // Verify bucket key names are distinct and deterministic
+    EXPECT(ddp2::stage_records_bucket_key(ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Normal) == "op_normal");
+    EXPECT(ddp2::stage_records_bucket_key(ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Hard) == "op_hard");
+    EXPECT(ddp2::stage_records_bucket_key(ddp2::DifficultyMode::RecompOverdrive, ddp2::GameDifficulty::VeryHard) == "rc_veryhard");
+    EXPECT(ddp2::stage_records_bucket_key(ddp2::DifficultyMode::Combined, ddp2::GameDifficulty::Easy) == "comb_easy");
+
+    // Save distinct PBs into 3 different difficulty buckets in the same INI file
+    ddp2::Ddp2StageRecords r_norm{};
+    r_norm.all_time_high_score = 12000000ull;
+    r_norm.stage_best_score[0] = 2500000ull;
+    r_norm.stage_best_score[1] = 4800000ull;
+    EXPECT(ddp2::save_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Normal, r_norm));
+
+    ddp2::Ddp2StageRecords r_hard{};
+    r_hard.all_time_high_score = 25000000ull;
+    r_hard.stage_best_score[0] = 6100000ull;
+    r_hard.stage_best_score[1] = 9200000ull;
+    EXPECT(ddp2::save_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Hard, r_hard));
+
+    ddp2::Ddp2StageRecords r_rcvh{};
+    r_rcvh.all_time_high_score = 41000000ull;
+    r_rcvh.stage_best_score[0] = 8800000ull;
+    EXPECT(ddp2::save_stage_records_for(tmp, ddp2::DifficultyMode::RecompOverdrive, ddp2::GameDifficulty::VeryHard, r_rcvh));
+
+    // Reload each bucket and verify strict isolation
+    ddp2::Ddp2StageRecords out{};
+    EXPECT(ddp2::load_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Normal, out));
+    EXPECT(out.all_time_high_score == 12000000ull);
+    EXPECT(out.stage_best_score[0] == 2500000ull);
+    EXPECT(out.stage_best_score[1] == 4800000ull);
+
+    EXPECT(ddp2::load_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Hard, out));
+    EXPECT(out.all_time_high_score == 25000000ull);
+    EXPECT(out.stage_best_score[0] == 6100000ull);
+    EXPECT(out.stage_best_score[1] == 9200000ull);
+
+    EXPECT(ddp2::load_stage_records_for(tmp, ddp2::DifficultyMode::RecompOverdrive, ddp2::GameDifficulty::VeryHard, out));
+    EXPECT(out.all_time_high_score == 41000000ull);
+    EXPECT(out.stage_best_score[0] == 8800000ull);
+    EXPECT(out.stage_best_score[1] == 0ull);
+
+    // Reset ONLY [op_hard] -> must zero [op_hard] while preserving [op_normal] and [rc_veryhard]!
+    EXPECT(ddp2::reset_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Hard));
+
+    ddp2::load_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Hard, out);
+    EXPECT(out.all_time_high_score == 0ull);
+    EXPECT(out.stage_best_score[0] == 0ull);
+
+    EXPECT(ddp2::load_stage_records_for(tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Normal, out));
+    EXPECT(out.all_time_high_score == 12000000ull);
+    EXPECT(out.stage_best_score[0] == 2500000ull);
+
+    EXPECT(ddp2::load_stage_records_for(tmp, ddp2::DifficultyMode::RecompOverdrive, ddp2::GameDifficulty::VeryHard, out));
+    EXPECT(out.all_time_high_score == 41000000ull);
+    EXPECT(out.stage_best_score[0] == 8800000ull);
+
+    // Verify Ddp2TelemetryTracker live bucket switching & reset_current_records()
+    const auto map = ddp2::default_ddp2_ram_map(ddp2::GameVersion::V102);
+    ddp2::Ddp2TelemetryTracker tracker;
+    tracker.init(map, tmp, ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Normal);
+    EXPECT(tracker.records().stage_best_score[0] == 2500000ull);
+
+    tracker.set_difficulty_bucket(ddp2::DifficultyMode::RecompOverdrive, ddp2::GameDifficulty::VeryHard);
+    EXPECT(tracker.records().stage_best_score[0] == 8800000ull);
+
+    tracker.reset_current_records();
+    EXPECT(tracker.records().stage_best_score[0] == 0ull);
+    EXPECT(tracker.records().all_time_high_score == 0ull);
+
+    // [op_normal] MUST still remain untouched!
+    tracker.set_difficulty_bucket(ddp2::DifficultyMode::ArcadeOperator, ddp2::GameDifficulty::Normal);
+    EXPECT(tracker.records().stage_best_score[0] == 2500000ull);
+
+    std::filesystem::remove(tmp, ec);
+}
+
 } // namespace
 
 int main() {
@@ -593,6 +777,8 @@ int main() {
     test_i18n_and_zero_missing_cjk_glyphs();
     test_multithreaded_hd_filters_and_sharp_bilinear();
     test_v12_config_persistence_and_ui_smoke();
+    test_boss_vitality_energy_blast_and_phase_transition();
+    test_per_difficulty_stage_bests_and_reset();
 
     if (g_failures == 0) {
         std::cout << "[PASS] All Milestone 7 (v1.2) tests passed!\n";

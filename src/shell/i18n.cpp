@@ -78,6 +78,7 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "Menu Language",             "メニュー言語",         "메뉴 언어",           "選單語言",         "菜单语言" },
     { "Soundtrack (SCDC-00126)",   "サウンドトラック",     "사운드트랙",          "原聲音樂",         "原声音乐" },
     { "Trigger Track Test",        "トラック再生テスト",   "트랙 재생 테스트",    "試聽音軌",         "试听音轨" },
+    { "Reset Stage Bests",         "各面ベスト初期化",     "스테이지 기록 초기화", "重置關卡最佳",     "重置关卡最佳" },
 
     // Display Settings
     { "Fullscreen Mode",           "フルスクリーン",       "전체 화면",           "全螢幕模式",       "全屏模式" },

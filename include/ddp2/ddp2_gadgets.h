@@ -82,6 +82,7 @@ struct Ddp2LiveTelemetry {
     int      chain_hits = 0;
     bool     boss_active = false;
     bool     boss_is_stage_boss = false;
+    int      boss_phase = 1;       // 1 = Phase 1, 2+ = multi-phase boss form
     int      boss_parts_alive = 0;
     int      boss_hp = 0;
     int      boss_max_hp = 0;
@@ -110,14 +111,32 @@ Ddp2RamMap default_ddp2_ram_map(GameVersion ver);
 /// Load per-version RAM map: starts from built-in calibrated defaults and applies optional `<rom_dir>/ddp2_rammap.ini` overrides.
 Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion ver);
 
-/// Load & save per-set stage PB & all-time high score records.
+/// Stable INI section key for a (DifficultyMode, GameDifficulty) stage-record bucket (e.g. "op_normal", "rc_hard").
+std::string stage_records_bucket_key(DifficultyMode mode, GameDifficulty diff);
+
+/// Load & save per-set stage PB & all-time high score records (default bucket = Arcade Operator Normal).
 bool load_stage_records(const std::filesystem::path& path, Ddp2StageRecords& out);
 bool save_stage_records(const std::filesystem::path& path, const Ddp2StageRecords& rec);
+
+/// Load, save, or reset stage PB & high score records for a specific (DifficultyMode, GameDifficulty) bucket
+/// while preserving all other difficulty sections inside `<set>_records.ini`.
+bool load_stage_records_for(const std::filesystem::path& path,
+                            DifficultyMode mode, GameDifficulty diff,
+                            Ddp2StageRecords& out);
+bool save_stage_records_for(const std::filesystem::path& path,
+                            DifficultyMode mode, GameDifficulty diff,
+                            const Ddp2StageRecords& rec);
+bool reset_stage_records_for(const std::filesystem::path& path,
+                             DifficultyMode mode, GameDifficulty diff);
 
 /// Update live telemetry + stage score PB tracking from the active PGM machine.
 class Ddp2TelemetryTracker {
 public:
-    void init(const Ddp2RamMap& map, const std::filesystem::path& records_path);
+    void init(const Ddp2RamMap& map, const std::filesystem::path& records_path,
+              DifficultyMode mode = DifficultyMode::ArcadeOperator,
+              GameDifficulty diff = GameDifficulty::Normal);
+    void set_difficulty_bucket(DifficultyMode mode, GameDifficulty diff);
+    void reset_current_records();
     void update(const hw::PgmMachine& machine, double fps, bool is_native);
     void update_from_ram(const std::array<uint8_t, 0x20000>& ram,
                          int sprite_count, int active_voices,
@@ -127,14 +146,23 @@ public:
     const Ddp2LiveTelemetry& telemetry() const { return tel_; }
     const Ddp2StageRecords&  records() const { return rec_; }
     const Ddp2RamMap&        ram_map() const { return map_; }
+    DifficultyMode           active_diff_mode() const { return active_diff_mode_; }
+    GameDifficulty           active_diff() const { return active_diff_; }
 
 private:
     Ddp2RamMap            map_{};
     Ddp2StageRecords      rec_{};
     Ddp2LiveTelemetry     tel_{};
     std::filesystem::path records_path_;
+    DifficultyMode        active_diff_mode_ = DifficultyMode::ArcadeOperator;
+    GameDifficulty        active_diff_ = GameDifficulty::Normal;
     int                   observed_boss_peak_hp_ = 0;
+    int                   boss_phase_ = 1;
     bool                  prev_boss_is_stage_ = false;
+    bool                  locked_stage_core_ = false;
+    int                   stage_boss_zero_frames_ = 0;
+    int                   last_stage_boss_peak_ = 0;
+    int                   last_stage_boss_stage_ = 0;
     bool                  records_dirty_ = false;
     bool                  prev_in_game_ = false;
     bool                  has_stage_start_baseline_ = false;

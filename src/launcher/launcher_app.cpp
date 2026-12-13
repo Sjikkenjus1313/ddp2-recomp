@@ -239,20 +239,25 @@ LauncherSelection LauncherApp::run_once() {
     constexpr int kSettingCount = 19;
     constexpr int kVisibleSettings = 12;
 
-    // Cached scoreboard & stage records for the currently selected ROM set
-    std::string loaded_records_set;
+    // Cached scoreboard & per-difficulty stage records for the currently selected ROM set
+    std::string loaded_records_key;
     LocalScoreboard cached_scoreboard;
     Ddp2StageRecords cached_stage_records{};
+    DifficultyMode records_diff_mode = config_.difficulty_mode;
+    GameDifficulty records_diff = config_.difficulty;
+    bool records_confirm_reset = false;
 
     auto refresh_records_for_selected = [&]() {
         if (selected_set < 0 || selected_set >= static_cast<int>(catalog.sets.size())) return;
         const std::string set_name(catalog.sets[static_cast<size_t>(selected_set)].spec.mame_set_name);
-        if (set_name == loaded_records_set) return;
-        loaded_records_set = set_name;
+        const std::string key = set_name + ":" + stage_records_bucket_key(records_diff_mode, records_diff);
+        if (key == loaded_records_key) return;
+        loaded_records_key = key;
         cached_scoreboard = LocalScoreboard{};
         cached_scoreboard.load(rom_dir_ / (set_name + "_scoreboard.ini"));
         cached_stage_records = Ddp2StageRecords{};
-        load_stage_records(rom_dir_ / (set_name + "_records.ini"), cached_stage_records);
+        load_stage_records_for(rom_dir_ / (set_name + "_records.ini"),
+                               records_diff_mode, records_diff, cached_stage_records);
     };
 
     std::string status_banner;
@@ -348,6 +353,7 @@ LauncherSelection LauncherApp::run_once() {
         const uint32_t now = SDL_GetTicks();
         bool nav_u = false, nav_d = false, nav_l = false, nav_r = false;
         bool confirm = false, cancel = false;
+        bool rec_cycle_mode = false, rec_reset_press = false;
         int tab_delta = 0;
 
         SDL_Event ev;
@@ -368,9 +374,16 @@ LauncherSelection LauncherApp::run_once() {
                     case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: case SDLK_z: confirm = true; break;
                     case SDLK_q: tab_delta = -1; break;
                     case SDLK_e: case SDLK_TAB: tab_delta = +1; break;
+                    case SDLK_m:
+                        if (active_tab == kTabRecords) rec_cycle_mode = true;
+                        break;
+                    case SDLK_DELETE:
+                    case SDLK_BACKSPACE:
+                        if (active_tab == kTabRecords) rec_reset_press = true;
+                        break;
                     case SDLK_F5:
                         catalog = rescan();
-                        loaded_records_set.clear();
+                        loaded_records_key.clear();
                         set_status("ROM DIRECTORY RESCANNED");
                         break;
                     default: break;
@@ -380,6 +393,12 @@ LauncherSelection LauncherApp::run_once() {
                     case SDL_CONTROLLER_BUTTON_A:
                     case SDL_CONTROLLER_BUTTON_START: confirm = true; break;
                     case SDL_CONTROLLER_BUTTON_B:     cancel = true; break;
+                    case SDL_CONTROLLER_BUTTON_X:
+                        if (active_tab == kTabRecords) rec_reset_press = true;
+                        break;
+                    case SDL_CONTROLLER_BUTTON_Y:
+                        if (active_tab == kTabRecords) rec_cycle_mode = true;
+                        break;
                     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  tab_delta = -1; break;
                     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: tab_delta = +1; break;
                     default: break;
@@ -387,10 +406,12 @@ LauncherSelection LauncherApp::run_once() {
             } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.gc) {
                 if (ev.jbutton.button == 0 || ev.jbutton.button == 7) confirm = true;
                 else if (ev.jbutton.button == 1) cancel = true;
+                else if (ev.jbutton.button == 2 && active_tab == kTabRecords) rec_reset_press = true;
+                else if (ev.jbutton.button == 3 && active_tab == kTabRecords) rec_cycle_mode = true;
                 else if (ev.jbutton.button == 4) tab_delta = -1;
                 else if (ev.jbutton.button == 5) tab_delta = +1;
             } else if (ev.type == SDL_MOUSEWHEEL) {
-                if (active_tab == kTabSettings) {
+                if (active_tab == kTabSettings || active_tab == kTabRecords) {
                     if (ev.wheel.y > 0) nav_u = true;
                     else if (ev.wheel.y < 0) nav_d = true;
                 } else if (active_tab == kTabAbout) {
@@ -404,7 +425,14 @@ LauncherSelection LauncherApp::run_once() {
                     // Top tab bar click (y: 66..98)
                     if (cy >= 66 && cy <= 98 && cx >= 52 && cx <= kCanvasW - 52) {
                         const int tw = (kCanvasW - 104) / kTabCount;
-                        active_tab = std::clamp((cx - 52) / tw, 0, kTabCount - 1);
+                        const int next_tab = std::clamp((cx - 52) / tw, 0, kTabCount - 1);
+                        if (next_tab != active_tab && next_tab == kTabRecords) {
+                            records_diff_mode = config_.difficulty_mode;
+                            records_diff = config_.difficulty;
+                            records_confirm_reset = false;
+                            loaded_records_key.clear();
+                        }
+                        active_tab = next_tab;
                     } else if (active_tab == kTabPlay) {
                         // 3x6 grid click (x: 24..836, y: 120..366)
                         if (cx >= 24 && cx < 836 && cy >= 120 && cy < 366) {
@@ -434,6 +462,12 @@ LauncherSelection LauncherApp::run_once() {
                         if (cy >= 114 && cy <= 148) {
                             if (cx < kCanvasW / 2) nav_l = true;
                             else nav_r = true;
+                        } else if (cx >= 566 && cx <= 824 && cy >= 160 && cy <= 186) {
+                            // Click right card header badge to cycle difficulty / mode
+                            if (cx >= 710) nav_d = true;
+                            else rec_cycle_mode = true;
+                        } else if (cx >= 566 && cx <= 824 && cy >= 451 && cy <= 481) {
+                            rec_reset_press = true;
                         }
                     } else if (active_tab == kTabAbout) {
                         if (cy >= 114 && cy <= 148) {
@@ -453,11 +487,19 @@ LauncherSelection LauncherApp::run_once() {
         nav_u = nav_u || ru; nav_d = nav_d || rd; nav_l = nav_l || rl; nav_r = nav_r || rr;
 
         if (tab_delta != 0) {
+            const int prev_tab = active_tab;
             active_tab = (active_tab + tab_delta + kTabCount) % kTabCount;
+            if (active_tab == kTabRecords && prev_tab != kTabRecords) {
+                records_diff_mode = config_.difficulty_mode;
+                records_diff = config_.difficulty;
+                records_confirm_reset = false;
+                loaded_records_key.clear();
+            }
         }
 
         if (cancel) {
             if (active_tab != kTabPlay) {
+                records_confirm_reset = false;
                 active_tab = kTabPlay;
             } else {
                 save_launcher_config(config_path_, config_);
@@ -485,11 +527,41 @@ LauncherSelection LauncherApp::run_once() {
             if (nav_l) adjust_setting(-1);
             if (nav_r || confirm) adjust_setting(+1);
         } else if (active_tab == kTabRecords) {
-            // Left/Right cycles through ROM sets to view each set's scoreboard & PBs
+            // Left/Right cycles ROM sets; Up/Down cycles Difficulty; M/Y cycles Mode; Del/X/Click resets Stage PBs
             if (!catalog.sets.empty()) {
                 const int n = static_cast<int>(catalog.sets.size());
-                if (nav_l) selected_set = (selected_set + n - 1) % n;
-                if (nav_r) selected_set = (selected_set + 1) % n;
+                if (nav_l) { selected_set = (selected_set + n - 1) % n; records_confirm_reset = false; }
+                if (nav_r) { selected_set = (selected_set + 1) % n; records_confirm_reset = false; }
+                if (nav_u) {
+                    records_diff = static_cast<GameDifficulty>((static_cast<int>(records_diff) + 3) % 4);
+                    records_confirm_reset = false;
+                }
+                if (nav_d) {
+                    records_diff = static_cast<GameDifficulty>((static_cast<int>(records_diff) + 1) % 4);
+                    records_confirm_reset = false;
+                }
+                if (rec_cycle_mode) {
+                    records_diff_mode = static_cast<DifficultyMode>((static_cast<int>(records_diff_mode) + 1) % 3);
+                    records_confirm_reset = false;
+                }
+                if (rec_reset_press) {
+                    if (!records_confirm_reset) {
+                        records_confirm_reset = true;
+                        set_status("PRESS DEL / X OR CLICK AGAIN TO RESET STAGE BESTS FOR THIS DIFFICULTY!");
+                    } else {
+                        records_confirm_reset = false;
+                        const std::string set_name(catalog.sets[static_cast<size_t>(selected_set)].spec.mame_set_name);
+                        reset_stage_records_for(rom_dir_ / (set_name + "_records.ini"),
+                                                records_diff_mode, records_diff);
+                        loaded_records_key.clear();
+                        char msg[96];
+                        std::snprintf(msg, sizeof(msg), "STAGE BESTS RESET FOR %s [%s:%s]!",
+                                      set_name.c_str(),
+                                      difficulty_mode_short(records_diff_mode),
+                                      difficulty_short(records_diff));
+                        set_status(msg);
+                    }
+                }
             }
         } else if (active_tab == kTabAbout) {
             if (nav_l) about_page = (about_page + ui::kAboutPageCount - 1) % ui::kAboutPageCount;
@@ -819,21 +891,31 @@ LauncherSelection LauncherApp::run_once() {
                 }
             }
 
-            // Right Card: Per-Stage Personal Bests (S1..S7)
+            // Right Card: Per-Difficulty Stage Personal Bests (S1..S7) + Reset Button
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 554, 156, 282, 332,
                                    ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kCyan);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 168,
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 566, 168,
                                  tr(StrId::GadStageLadder, ui_lang), ui::Theme::kCyan, 1);
+            {
+                char dbadge[32];
+                std::snprintf(dbadge, sizeof(dbadge), "%s:%s",
+                              difficulty_mode_short(records_diff_mode), difficulty_short(records_diff));
+                const int bw = measure_text_argb(dbadge, 1) + 14;
+                ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, 826 - bw, 164,
+                               dbadge, 0xFF142434u, ui::Theme::kAmberBright, 1);
+            }
             fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 566, 186, 258, 1, ui::Theme::kBorderDim);
 
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 198,
-                                 tr(StrId::GadHiScore, ui_lang), ui::Theme::kTextMid, 1);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 214,
-                                 format_score_commas(cached_stage_records.all_time_high_score),
-                                 ui::Theme::kAmberBright, 1);
+            {
+                char best_line[64];
+                std::snprintf(best_line, sizeof(best_line), "BEST: %s",
+                              format_score_commas(cached_stage_records.all_time_high_score).c_str());
+                ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 193,
+                                     best_line, ui::Theme::kAmberBright, 1);
+            }
 
             for (int st = 1; st <= Ddp2StageRecords::kNumStages; ++st) {
-                const int sy = 240 + (st - 1) * 34;
+                const int sy = 211 + (st - 1) * 32;
                 fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 566, sy, 258, 28,
                                (st % 2 == 1) ? 0xFF111826u : 0xFF0D121Eu);
                 char st_hdr[48];
@@ -845,6 +927,25 @@ LauncherSelection LauncherApp::run_once() {
                 ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 574, sy + 16, pb_str,
                                      (pb > 0) ? ui::Theme::kEmerald : ui::Theme::kTextDim, 1);
             }
+
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 568, 439,
+                                 "UP/DN: Diff   M/Y: Mode   DEL/X: Reset", ui::Theme::kTextDim, 1);
+
+            const uint32_t btn_bg = records_confirm_reset ? 0xFF3A121Au : 0xFF281E0Eu;
+            const uint32_t btn_bd = records_confirm_reset ? ui::Theme::kCrimson : ui::Theme::kAmber;
+            fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 566, 453, 258, 26, btn_bg);
+            draw_rect_outline_argb(canvas.data(), kCanvasW, kCanvasH, 566, 453, 258, 26, btn_bd);
+            std::string btn_txt;
+            if (records_confirm_reset) {
+                btn_txt = "CLICK / PRESS AGAIN TO RESET!";
+            } else {
+                btn_txt = std::string(tr(StrId::LblResetStageBests, ui_lang)) + " [" +
+                          difficulty_mode_short(records_diff_mode) + ":" + difficulty_short(records_diff) + "]";
+            }
+            const int btw = measure_text_argb(btn_txt, 1);
+            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH,
+                                 566 + std::max(6, (258 - btw) / 2), 462,
+                                 btn_txt, records_confirm_reset ? ui::Theme::kCrimson : ui::Theme::kAmberBright, 1);
         } else {
             // Illustrated 7-page About This Game Encyclopedia (includes Practice Guide & Secrets/OST)!
             ui::render_about_game_panel(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376, about_page);

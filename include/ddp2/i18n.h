@@ -56,6 +56,7 @@ enum class StrId : uint16_t {
     LblLanguage,
     LblSoundtrack,
     LblJukeboxPlay,
+    LblResetStageBests,
 
     // Display Settings
     LblFullscreen,

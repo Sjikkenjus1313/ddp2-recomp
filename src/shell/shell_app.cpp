@@ -435,7 +435,8 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
 void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                                const Ddp2StageRecords& rec, const hw::PgmInputState& in,
                                bool rapid_active, int volume_percent, bool muted,
-                               int now_playing_track, UiLanguage lang) {
+                               int now_playing_track, DifficultyMode diff_mode,
+                               GameDifficulty diff, UiLanguage lang) {
     std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
     draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
 
@@ -443,9 +444,20 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 104, kColPanel);
     draw_outline_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 104, tel.boss_active ? kColRed : kColBorder);
     fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 16, kColPanelAlt);
-    const char* boss_hdr = tel.boss_active
-        ? (tel.boss_is_stage_boss ? "STAGE BOSS VITALITY" : "MIDBOSS VITALITY")
-        : tr(StrId::GadBossVitality, lang);
+    char boss_hdr_buf[48];
+    const char* boss_hdr = tr(StrId::GadBossVitality, lang);
+    if (tel.boss_active) {
+        if (tel.boss_is_stage_boss) {
+            if (tel.boss_phase >= 2) {
+                std::snprintf(boss_hdr_buf, sizeof(boss_hdr_buf), "STAGE BOSS [PH %d]", tel.boss_phase);
+                boss_hdr = boss_hdr_buf;
+            } else {
+                boss_hdr = "STAGE BOSS VITALITY";
+            }
+        } else {
+            boss_hdr = "MIDBOSS VITALITY";
+        }
+    }
     draw_text_argb(buf, kSideW, kSideH, 14, 12, boss_hdr,
                    tel.boss_active ? kColRed : kColAccent, 0, 1);
 
@@ -467,15 +479,19 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         draw_text_argb(buf, kSideW, kSideH, 14, 68, btxt,
                        (tel.boss_hp_pct <= 25) ? kColRed : kColTitle, 0, 1);
         char stxt[64];
-        if (tel.boss_hp_pct <= 20) {
+        uint32_t scol = kColGreen;
+        if (tel.boss_hp <= 0) {
+            std::snprintf(stxt, sizeof(stxt), "PHASE TRANSITION...");
+            scol = kColAccent;
+        } else if (tel.boss_hp_pct <= 20) {
             std::snprintf(stxt, sizeof(stxt), "WARNING: ALMOST DESTROYED!");
+            scol = kColRed;
         } else if (tel.boss_parts_alive > 0) {
             std::snprintf(stxt, sizeof(stxt), "CORE LOCKED  (PARTS: %d)", tel.boss_parts_alive);
         } else {
             std::snprintf(stxt, sizeof(stxt), "ENGAGING TARGET...");
         }
-        draw_text_argb(buf, kSideW, kSideH, 14, 84, stxt,
-                       (tel.boss_hp_pct <= 20) ? kColRed : kColGreen, 0, 1);
+        draw_text_argb(buf, kSideW, kSideH, 14, 84, stxt, scol, 0, 1);
     } else if (tel.ram_calibrated) {
         draw_text_argb(buf, kSideW, kSideH, 14, 70, "STANDBY - NO BOSS ACTIVE", kColTextDim, 0, 1);
         draw_text_argb(buf, kSideW, kSideH, 14, 86, "Auto-locks on Mid/End Boss", kColCyan, 0, 1);
@@ -488,6 +504,13 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     draw_outline_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 184, kColBorder);
     fill_rect_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 16, kColPanelAlt);
     draw_text_argb(buf, kSideW, kSideH, 14, 122, tr(StrId::GadStageLadder, lang), kColAccent, 0, 1);
+    {
+        char dtag[32];
+        std::snprintf(dtag, sizeof(dtag), "[%s:%s]",
+                      difficulty_mode_short(diff_mode), difficulty_short(diff));
+        const int tw = measure_text_argb(dtag, 1);
+        draw_text_argb(buf, kSideW, kSideH, std::max(130, kSideW - 12 - tw), 122, dtag, kColCyan, 0, 1);
+    }
 
     for (int st = 1; st <= 7; ++st) {
         const int ry = 138 + (st - 1) * 23;
@@ -1140,7 +1163,8 @@ int ShellApp::run() {
 
     Ddp2TelemetryTracker tracker;
     tracker.init(load_ddp2_ram_map(data_dir, roms_.version),
-                 data_dir / (roms_.set_name + "_records.ini"));
+                 data_dir / (roms_.set_name + "_records.ini"),
+                 difficulty_mode_, difficulty_);
     Ddp2GameplayRulesEngine rules_engine;
     rules_engine.reset();
     LocalScoreboard scoreboard;
@@ -1299,6 +1323,7 @@ int ShellApp::run() {
     int about_page = 0;
     bool remapping_active = false;
     int remapping_action = 0;
+    bool confirm_reset_bests = false;
 
     int op_sel = 0;      // 0..kOpActionCount-1
     int nv_snap_count = 0;
@@ -1311,6 +1336,7 @@ int ShellApp::run() {
         operator_menu_open_ = false;
         pause_menu_open_ = true;
         remapping_active = false;
+        confirm_reset_bests = false;
         paused_ = true;
         audio_ring.clear();
         refresh_all_slots();
@@ -1320,6 +1346,7 @@ int ShellApp::run() {
     auto open_operator_menu = [&]() {
         pause_menu_open_ = false;
         remapping_active = false;
+        confirm_reset_bests = false;
         operator_menu_open_ = true;
         paused_ = true;
         audio_ring.clear();
@@ -1329,6 +1356,7 @@ int ShellApp::run() {
         pause_menu_open_ = false;
         operator_menu_open_ = false;
         remapping_active = false;
+        confirm_reset_bests = false;
         paused_ = false;
         next_frame_tick = SDL_GetPerformanceCounter();
         menu_nav.reset();
@@ -1360,7 +1388,7 @@ int ShellApp::run() {
             case ui::kPauseTabPractice: return (practice_pane == 0)
                                                  ? kPracticePresetCount
                                                  : (6 + std::min<int>(5, static_cast<int>(saved_replays.size())));
-            case ui::kPauseTabGame:     return 8; // Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track
+            case ui::kPauseTabGame:     return 9; // Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track, Reset Stage Bests
             case ui::kPauseTabDisplay:  return 11;
             case ui::kPauseTabControls: return 16; // Autofire + 14 actions + Reset Defaults
             default:                    return 1;
@@ -1371,6 +1399,7 @@ int ShellApp::run() {
         pause_tab = (pause_tab + delta + ui::kPauseTabCount) % ui::kPauseTabCount;
         pause_cursor = (pause_tab == ui::kPauseTabStates) ? state_slot_ : 0;
         remapping_active = false;
+        confirm_reset_bests = false;
     };
 
     auto execute_pause_confirm = [&](int delta) {
@@ -1466,13 +1495,18 @@ int ShellApp::run() {
                 }
             }
         } else if (pause_tab == ui::kPauseTabGame) {
+            if (pause_cursor != 8) {
+                confirm_reset_bests = false;
+            }
             switch (pause_cursor) {
                 case 0:
                     difficulty_ = static_cast<GameDifficulty>((static_cast<int>(difficulty_) + delta + 4) % 4);
+                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_);
                     show_toast(std::string("DIFFICULTY: ") + difficulty_name(difficulty_), kColAccent);
                     break;
                 case 1:
                     difficulty_mode_ = static_cast<DifficultyMode>((static_cast<int>(difficulty_mode_) + delta + 3) % 3);
+                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_);
                     show_toast(std::string("DIFFICULTY MODE: ") + difficulty_mode_name(difficulty_mode_), kColCyan);
                     break;
                 case 2:
@@ -1500,6 +1534,20 @@ int ShellApp::run() {
                     machine_.sound().m68k_latch_write(0, trk.pgm_cmd_hint);
                     machine_.sound().run_z80_cycles(512);
                     show_toast("JUKEBOX TRIGGER: TRK " + std::to_string(trk.track_num) + " - " + trk.title_en, kColCyan);
+                    break;
+                }
+                case 8: {
+                    if (!confirm_reset_bests) {
+                        confirm_reset_bests = true;
+                        show_toast("PRESS AGAIN TO RESET STAGE BESTS!", kColRed);
+                    } else {
+                        confirm_reset_bests = false;
+                        tracker.reset_current_records();
+                        char rmsg[64];
+                        std::snprintf(rmsg, sizeof(rmsg), "STAGE BESTS RESET [%s:%s]!",
+                                      difficulty_mode_short(difficulty_mode_), difficulty_short(difficulty_));
+                        show_toast(rmsg, kColGreen);
+                    }
                     break;
                 }
                 default: break;
@@ -1656,9 +1704,10 @@ int ShellApp::run() {
         const int n = pause_tab_row_count(pause_tab);
         if (dy != 0) {
             pause_cursor = (pause_cursor + dy + n) % n;
+            confirm_reset_bests = false;
         } else if (dx != 0) {
             if (pause_tab == ui::kPauseTabDisplay ||
-                (pause_tab == ui::kPauseTabGame && pause_cursor != 7) ||
+                (pause_tab == ui::kPauseTabGame && pause_cursor < 7) ||
                 (pause_tab == ui::kPauseTabResume && pause_cursor == 3) ||
                 (pause_tab == ui::kPauseTabControls && pause_cursor == 0)) {
                 execute_pause_confirm(dx);
@@ -2008,17 +2057,19 @@ int ShellApp::run() {
                             const int target_tab = std::clamp((mx - 54) / tw, 0, ui::kPauseTabCount - 1);
                             pause_tab = target_tab;
                             pause_cursor = (pause_tab == ui::kPauseTabStates) ? state_slot_ : 0;
+                            confirm_reset_bests = false;
                         } else if (pause_tab == ui::kPauseTabResume) {
                             if (mx >= 32 && mx < 484 && my >= 118 && my < 478) {
                                 const int idx = (my - 118) / 45;
                                 if (idx >= 0 && idx < 8) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
                         } else if (pause_tab == ui::kPauseTabGame) {
-                            if (mx >= 30 && mx < 474 && my >= 138 && my < 450) {
-                                const int idx = (my - 138) / 39;
-                                if (idx >= 0 && idx < 8) {
+                            if (mx >= 30 && mx < 474 && my >= 134 && my < 449) {
+                                const int idx = (my - 134) / 35;
+                                if (idx >= 0 && idx < 9) {
+                                    if (idx != pause_cursor) confirm_reset_bests = false;
                                     pause_cursor = idx;
-                                    execute_pause_confirm((mx < 320 && idx != 7) ? -1 : +1);
+                                    execute_pause_confirm((mx < 320 && idx < 7) ? -1 : +1);
                                 }
                             }
                         } else if (pause_tab == ui::kPauseTabDisplay) {
@@ -2426,7 +2477,8 @@ int ShellApp::run() {
                                           tracker.telemetry(), tracker.records(),
                                           machine_.inputs(), rapid_fire_held,
                                           volume_percent_, muted_,
-                                          now_playing_track, resolved_lang);
+                                          now_playing_track, difficulty_mode_,
+                                          difficulty_, resolved_lang);
 
                 SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
                 SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
@@ -2498,6 +2550,7 @@ int ShellApp::run() {
                 pv.language_pref = language_;
                 pv.resolved_lang = resolved_lang;
                 pv.scoreboard = &scoreboard;
+                pv.confirm_reset_bests = confirm_reset_bests;
                 pv.fullscreen = fullscreen_;
                 pv.tate_mode = tate_mode_;
                 pv.tate_rotation = tate_rotation_;

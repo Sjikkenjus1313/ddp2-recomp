@@ -10,6 +10,7 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 
 namespace ddp2 {
@@ -253,57 +254,170 @@ Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion v
     return map;
 }
 
-bool load_stage_records(const std::filesystem::path& path, Ddp2StageRecords& out) {
+std::string stage_records_bucket_key(DifficultyMode mode, GameDifficulty diff) {
+    const char* mp = (mode == DifficultyMode::ArcadeOperator)  ? "op"
+                   : (mode == DifficultyMode::RecompOverdrive) ? "rc" : "comb";
+    const char* dp = (diff == GameDifficulty::Easy)     ? "easy"
+                   : (diff == GameDifficulty::Normal)   ? "normal"
+                   : (diff == GameDifficulty::Hard)     ? "hard" : "veryhard";
+    return std::string(mp) + "_" + dp;
+}
+
+namespace {
+
+struct StageRecordBucket {
+    uint64_t all_time_high_score = 0;
+    std::array<uint64_t, Ddp2StageRecords::kNumStages> stage_best_score{};
+
+    bool is_empty() const {
+        if (all_time_high_score != 0) return false;
+        for (uint64_t v : stage_best_score) {
+            if (v != 0) return false;
+        }
+        return true;
+    }
+};
+
+bool load_all_record_buckets(const std::filesystem::path& path,
+                             std::map<std::string, StageRecordBucket>& out_buckets) {
+    out_buckets.clear();
     std::ifstream f(path);
     if (!f) return false;
+
+    std::string cur_sec = "op_normal"; // Legacy unsectioned files map to Arcade Operator Normal
     std::string line;
     while (std::getline(f, line)) {
         line = trim_str(line);
-        if (line.empty() || line[0] == '#') continue;
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        if (line.front() == '[' && line.back() == ']' && line.size() > 2) {
+            cur_sec = trim_str(line.substr(1, line.size() - 2));
+            continue;
+        }
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
         const std::string k = trim_str(line.substr(0, eq));
         const uint64_t val = std::strtoull(trim_str(line.substr(eq + 1)).c_str(), nullptr, 10);
+        auto& b = out_buckets[cur_sec];
         if (k == "all_time_high_score") {
-            out.all_time_high_score = val;
+            b.all_time_high_score = val;
         } else if (k.rfind("stage_best_", 0) == 0) {
             const int idx = std::atoi(k.c_str() + 11) - 1;
             if (idx >= 0 && idx < Ddp2StageRecords::kNumStages) {
-                out.stage_best_score[static_cast<size_t>(idx)] = val;
+                b.stage_best_score[static_cast<size_t>(idx)] = val;
             }
         }
     }
     return true;
 }
 
-bool save_stage_records(const std::filesystem::path& path, const Ddp2StageRecords& rec) {
+bool write_all_record_buckets(const std::filesystem::path& path,
+                              const std::map<std::string, StageRecordBucket>& buckets) {
     std::ofstream f(path, std::ios::trunc);
     if (!f) return false;
-    f << "# DoDonPachi II: Bee Storm - Stage Personal Best & High Score Records\n";
-    f << "all_time_high_score=" << rec.all_time_high_score << "\n";
-    for (int i = 0; i < Ddp2StageRecords::kNumStages; ++i) {
-        f << "stage_best_" << (i + 1) << "=" << rec.stage_best_score[static_cast<size_t>(i)] << "\n";
+    f << "# DoDonPachi II: Bee Storm - Per-Difficulty Stage Personal Best & High Score Records\n";
+    for (const auto& [sec, b] : buckets) {
+        f << "\n[" << sec << "]\n";
+        f << "all_time_high_score=" << b.all_time_high_score << "\n";
+        for (int i = 0; i < Ddp2StageRecords::kNumStages; ++i) {
+            f << "stage_best_" << (i + 1) << "=" << b.stage_best_score[static_cast<size_t>(i)] << "\n";
+        }
     }
     return f.good();
 }
 
-void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::path& records_path) {
+} // namespace
+
+bool load_stage_records_for(const std::filesystem::path& path,
+                            DifficultyMode mode, GameDifficulty diff,
+                            Ddp2StageRecords& out) {
+    out.all_time_high_score = 0;
+    out.stage_best_score.fill(0);
+    std::map<std::string, StageRecordBucket> buckets;
+    if (!load_all_record_buckets(path, buckets)) return false;
+    const std::string key = stage_records_bucket_key(mode, diff);
+    auto it = buckets.find(key);
+    if (it == buckets.end()) return true; // File exists, this difficulty just has no records yet
+    out.all_time_high_score = it->second.all_time_high_score;
+    out.stage_best_score    = it->second.stage_best_score;
+    return true;
+}
+
+bool save_stage_records_for(const std::filesystem::path& path,
+                            DifficultyMode mode, GameDifficulty diff,
+                            const Ddp2StageRecords& rec) {
+    std::map<std::string, StageRecordBucket> buckets;
+    load_all_record_buckets(path, buckets);
+    StageRecordBucket b{};
+    b.all_time_high_score = rec.all_time_high_score;
+    b.stage_best_score    = rec.stage_best_score;
+    buckets[stage_records_bucket_key(mode, diff)] = b;
+    return write_all_record_buckets(path, buckets);
+}
+
+bool reset_stage_records_for(const std::filesystem::path& path,
+                             DifficultyMode mode, GameDifficulty diff) {
+    std::map<std::string, StageRecordBucket> buckets;
+    load_all_record_buckets(path, buckets);
+    buckets.erase(stage_records_bucket_key(mode, diff));
+    return write_all_record_buckets(path, buckets);
+}
+
+bool load_stage_records(const std::filesystem::path& path, Ddp2StageRecords& out) {
+    return load_stage_records_for(path, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, out);
+}
+
+bool save_stage_records(const std::filesystem::path& path, const Ddp2StageRecords& rec) {
+    return save_stage_records_for(path, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, rec);
+}
+
+void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::path& records_path,
+                                DifficultyMode mode, GameDifficulty diff) {
     map_ = map;
     records_path_ = records_path;
+    active_diff_mode_ = mode;
+    active_diff_ = diff;
     rec_ = Ddp2StageRecords{};
     tel_ = Ddp2LiveTelemetry{};
     observed_boss_peak_hp_ = 0;
+    boss_phase_ = 1;
     prev_boss_is_stage_ = false;
+    locked_stage_core_ = false;
+    stage_boss_zero_frames_ = 0;
+    last_stage_boss_peak_ = 0;
+    last_stage_boss_stage_ = 0;
     records_dirty_ = false;
     prev_in_game_ = false;
     has_stage_start_baseline_ = false;
     tracked_stage_ = 1;
     last_native_stage_start_ = 0;
     if (!records_path_.empty()) {
-        load_stage_records(records_path_, rec_);
+        load_stage_records_for(records_path_, active_diff_mode_, active_diff_, rec_);
     }
     tel_.ram_calibrated = map_.calibrated;
     tel_.hiscore = rec_.all_time_high_score;
+}
+
+void Ddp2TelemetryTracker::set_difficulty_bucket(DifficultyMode mode, GameDifficulty diff) {
+    if (mode == active_diff_mode_ && diff == active_diff_) return;
+    flush_records();
+    active_diff_mode_ = mode;
+    active_diff_ = diff;
+    rec_.all_time_high_score = 0;
+    rec_.stage_best_score.fill(0);
+    if (!records_path_.empty()) {
+        load_stage_records_for(records_path_, active_diff_mode_, active_diff_, rec_);
+    }
+    tel_.hiscore = std::max(tel_.score, rec_.all_time_high_score);
+}
+
+void Ddp2TelemetryTracker::reset_current_records() {
+    rec_.all_time_high_score = 0;
+    rec_.stage_best_score.fill(0);
+    records_dirty_ = false;
+    if (!records_path_.empty()) {
+        reset_stage_records_for(records_path_, active_diff_mode_, active_diff_);
+    }
+    tel_.hiscore = tel_.in_game ? tel_.score : 0ull;
 }
 
 void Ddp2TelemetryTracker::update(const hw::PgmMachine& machine, double fps, bool is_native) {
@@ -340,11 +454,17 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         prev_in_game_ = false;
         tel_.boss_active = false;
         tel_.boss_is_stage_boss = false;
+        tel_.boss_phase = 1;
         tel_.boss_parts_alive = 0;
         tel_.boss_hp = 0;
         tel_.boss_max_hp = 0;
         tel_.boss_hp_pct = 0;
         observed_boss_peak_hp_ = 0;
+        boss_phase_ = 1;
+        locked_stage_core_ = false;
+        stage_boss_zero_frames_ = 0;
+        last_stage_boss_peak_ = 0;
+        last_stage_boss_stage_ = 0;
         tel_.hiscore = rec_.all_time_high_score;
         return;
     }
@@ -390,8 +510,10 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
     // ---- Boss / Midboss HP Tracking ----
     bool boss_found = false;
     bool is_stage_boss = false;
+    bool stage_boss_flag = false;
     int  boss_hp = 0;
     int  boss_parts = 0;
+    bool stage_boss_core_dead = false;
 
     if (map_.boss_hp_off) {
         // Direct 16-bit override from ddp2_rammap.ini
@@ -402,7 +524,15 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             boss_hp = hp;
         }
     } else {
-        const bool stage_boss_flag = (map_.boss_active_off != 0u) && (ram_be16(ram, map_.boss_active_off) != 0u);
+        stage_boss_flag = (map_.boss_active_off != 0u) && (ram_be16(ram, map_.boss_active_off) != 0u);
+        if (map_.boss_ptr_table_off != 0u) {
+            const uint32_t core_ptr = ram_be32(ram, map_.boss_ptr_table_off);
+            if (core_ptr >= 0x800000u && core_ptr + map_.entity_hp_field + 4u <= 0x820000u) {
+                const int32_t chp = ram_s32(ram, (core_ptr - 0x800000u) + map_.entity_hp_field);
+                if (chp <= 0) stage_boss_core_dead = true;
+            }
+        }
+
         if (stage_boss_flag && map_.boss_ptr_table_off != 0u) {
             is_stage_boss = true;
             int core_hp = 0;
@@ -412,14 +542,15 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
                 const uint32_t ptr = ram_be32(ram, map_.boss_ptr_table_off + i * 4u);
                 if (ptr < 0x800000u || ptr + map_.entity_hp_field + 4u > 0x820000u) continue;
                 const uint32_t ent_off = ptr - 0x800000u;
+                // NOTE: Do NOT skip ptr[0] when flags momentarily flicker to 0 during an Energy Blast
+                // (Hyper Laser) freeze/invincibility window! Dead boss entities always have hp <= 0.
                 const uint16_t flags = ram_be16(ram, ent_off);
-                if (flags == 0u) continue;
                 const int32_t hp = ram_s32(ram, ent_off + map_.entity_hp_field);
                 if (hp <= 0 || hp > 10000000) continue;
 
                 if (i == 0u) {
                     core_hp = hp;
-                } else {
+                } else if (flags != 0u) {
                     ++boss_parts;
                     parts_hp_sum += hp;
                 }
@@ -428,14 +559,17 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             if (core_hp > 0) {
                 boss_found = true;
                 boss_hp = core_hp;
-            } else if (parts_hp_sum > 0) {
+                locked_stage_core_ = true;
+            } else if (!locked_stage_core_ && parts_hp_sum > 0) {
+                // Only fall back to parts sum if we haven't locked onto the main boss core
+                // (prevents jumping from 0% core HP back to 100% parts HP during core defeat!)
                 boss_found = true;
                 boss_hp = parts_hp_sum;
             }
         }
 
         // Fallback: if stage_boss_flag is set OR scanning for a Midboss in the entity pool
-        if (!boss_found && map_.entity_table_off != 0u && map_.entity_stride >= 0xD0u) {
+        if (!boss_found && !locked_stage_core_ && map_.entity_table_off != 0u && map_.entity_stride >= 0xD0u) {
             int32_t best_hp = 0;
             const int32_t min_hp = stage_boss_flag ? 1 : map_.midboss_hp_threshold;
             for (uint32_t i = 0; i < map_.entity_count; ++i) {
@@ -458,14 +592,30 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
 
     if (boss_found) {
         if (!tel_.boss_active || is_stage_boss != prev_boss_is_stage_) {
+            if (is_stage_boss && last_stage_boss_peak_ > boss_hp && last_stage_boss_stage_ == tracked_stage_) {
+                // Recover peak HP if boss_active_off flickered momentarily during Energy Blast
+                observed_boss_peak_hp_ = last_stage_boss_peak_;
+            } else {
+                observed_boss_peak_hp_ = boss_hp;
+                boss_phase_ = 1;
+            }
+        } else if (is_stage_boss && stage_boss_zero_frames_ >= 12 && boss_hp > observed_boss_peak_hp_ / 3) {
+            // Genuine multi-phase Stage Boss form transition (e.g., Phase 1 -> Phase 2)
+            ++boss_phase_;
             observed_boss_peak_hp_ = boss_hp;
         } else if (boss_hp > observed_boss_peak_hp_) {
-            // New boss phase / form transition or savestate load with higher HP
+            // Higher peak observed (e.g., savestate load into earlier part of fight or Phase 2 refill)
             observed_boss_peak_hp_ = boss_hp;
         }
+        stage_boss_zero_frames_ = 0;
         prev_boss_is_stage_ = is_stage_boss;
+        if (is_stage_boss) {
+            last_stage_boss_peak_ = std::max(last_stage_boss_peak_, observed_boss_peak_hp_);
+            last_stage_boss_stage_ = tracked_stage_;
+        }
         tel_.boss_active = true;
         tel_.boss_is_stage_boss = is_stage_boss;
+        tel_.boss_phase = boss_phase_;
         tel_.boss_parts_alive = boss_parts;
         tel_.boss_hp = boss_hp;
         if (map_.boss_max_hp_off) {
@@ -476,15 +626,38 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.boss_hp_pct = std::clamp(
             static_cast<int>((static_cast<int64_t>(boss_hp) * 100 + tel_.boss_max_hp - 1) / tel_.boss_max_hp),
             1, 100);
+    } else if (stage_boss_flag && observed_boss_peak_hp_ > 0) {
+        // Stage boss flag (0x815A68) is STILL active while HP is momentarily 0/unreadable
+        // (Energy Blast invulnerability window or Phase 1 -> Phase 2 transformation).
+        // Hold peak HP instead of dropping to empty or falsely resetting to 100%!
+        ++stage_boss_zero_frames_;
+        tel_.boss_active = true;
+        tel_.boss_is_stage_boss = true;
+        tel_.boss_phase = boss_phase_;
+        tel_.boss_parts_alive = boss_parts;
+        tel_.boss_max_hp = std::max(1, observed_boss_peak_hp_);
+        if (stage_boss_zero_frames_ > 12) {
+            // Prolonged zero-HP while boss flag still set -> real phase transformation in progress
+            tel_.boss_hp = 0;
+            tel_.boss_hp_pct = 0;
+        }
     } else {
         tel_.boss_active = false;
         tel_.boss_is_stage_boss = false;
+        tel_.boss_phase = 1;
         tel_.boss_parts_alive = 0;
         tel_.boss_hp = 0;
         tel_.boss_max_hp = 0;
         tel_.boss_hp_pct = 0;
         observed_boss_peak_hp_ = 0;
+        boss_phase_ = 1;
+        locked_stage_core_ = false;
+        stage_boss_zero_frames_ = 0;
         prev_boss_is_stage_ = false;
+        if (stage_boss_core_dead) {
+            last_stage_boss_peak_ = 0;
+            last_stage_boss_stage_ = 0;
+        }
     }
 
     // ---- Track Stage Progression, Per-Stage Score Delta & Personal Bests ----
@@ -522,14 +695,20 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             }
             tracked_stage_ = std::min(Ddp2StageRecords::kNumStages, tracked_stage_ + 1);
             last_native_stage_start_ = native_ss;
+            last_stage_boss_peak_ = 0;
+            last_stage_boss_stage_ = 0;
         } else if (native_ss == 0ull && last_native_stage_start_ > 0ull && tel_.score < rec_.prev_total_score) {
             // New run started from Stage 1 or savestate rewound back to Stage 1
             tracked_stage_ = 1;
             last_native_stage_start_ = 0ull;
+            last_stage_boss_peak_ = 0;
+            last_stage_boss_stage_ = 0;
         } else if (native_ss < last_native_stage_start_) {
             // Savestate loaded from an earlier stage
             tracked_stage_ = (native_ss == 0ull) ? 1 : std::max(1, tracked_stage_ - 1);
             last_native_stage_start_ = native_ss;
+            last_stage_boss_peak_ = 0;
+            last_stage_boss_stage_ = 0;
         }
         tel_.stage = tracked_stage_;
     } else {
@@ -575,7 +754,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
 
 void Ddp2TelemetryTracker::flush_records() {
     if (records_dirty_ && !records_path_.empty()) {
-        save_stage_records(records_path_, rec_);
+        save_stage_records_for(records_path_, active_diff_mode_, active_diff_, rec_);
         records_dirty_ = false;
     }
 }
