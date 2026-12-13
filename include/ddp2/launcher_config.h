@@ -30,6 +30,7 @@ struct LauncherConfig {
     ScanlineMode   scanlines = ScanlineMode::Off;
     AutofireRate   autofire_rate = AutofireRate::Hz30;
     GameDifficulty difficulty = GameDifficulty::Normal;
+    DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int            starting_lives = 3;         // 1..5 starting ships
     ExtendMode     extend_mode = ExtendMode::Off;
     bool           unlock_stage7_tlb = false;  // Guarantee Stage 7 Hibachi TLB after Stage 6

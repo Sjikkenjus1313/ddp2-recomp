@@ -257,7 +257,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                               const Ddp2LiveTelemetry& tel, const Ddp2StageRecords& rec,
                               int active_slot, const StateSlotMeta& active_slot_meta,
                               PracticeSpeed spd, AutofireRate af, bool hitbox, ScanlineMode crt,
-                              bool integer_scale, GameDifficulty diff, UiLanguage lang) {
+                              bool integer_scale, GameDifficulty diff, DifficultyMode diff_mode, UiLanguage lang) {
     std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
     draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
 
@@ -266,9 +266,9 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
     fill_rect_argb(buf, kSideW, kSideH, 1, 43, kSideW - 2, 2, kColAccent);
     draw_text_argb(buf, kSideW, kSideH, 10, 7, "DODONPACHI II", kColTitle, 0, 2);
     char sub[64];
-    std::snprintf(sub, sizeof(sub), "V%u %s  %s",
+    std::snprintf(sub, sizeof(sub), "V%u %s %s:%s",
                   game_version_number(roms.version), region_to_short_code(roms.region),
-                  difficulty_short(diff));
+                  difficulty_mode_short(diff_mode), difficulty_short(diff));
     draw_text_argb(buf, kSideW, kSideH, 10, 28, sub, kColCyan, 0, 1);
     draw_text_argb(buf, kSideW, kSideH, 182, 28, tel.is_native ? "NATIVE" : "SHELL",
                    tel.is_native ? kColGreen : kColAccent, 0, 1);
@@ -910,6 +910,7 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       scanlines_(config.scanlines),
       autofire_rate_(config.autofire_rate),
       difficulty_(config.difficulty),
+      difficulty_mode_(config.difficulty_mode),
       starting_lives_(std::clamp(config.starting_lives, 1, 5)),
       extend_mode_(config.extend_mode),
       unlock_stage7_tlb_(config.unlock_stage7_tlb),
@@ -955,6 +956,7 @@ void ShellApp::save_live_config() const {
     lc.scanlines = scanlines_;
     lc.autofire_rate = autofire_rate_;
     lc.difficulty = difficulty_;
+    lc.difficulty_mode = difficulty_mode_;
     lc.starting_lives = std::clamp(starting_lives_, 1, 5);
     lc.extend_mode = extend_mode_;
     lc.unlock_stage7_tlb = unlock_stage7_tlb_;
@@ -1358,7 +1360,7 @@ int ShellApp::run() {
             case ui::kPauseTabPractice: return (practice_pane == 0)
                                                  ? kPracticePresetCount
                                                  : (6 + std::min<int>(5, static_cast<int>(saved_replays.size())));
-            case ui::kPauseTabGame:     return 7; // Diff, Lives, Extend, TLB, Lang, OST Track, Play Track
+            case ui::kPauseTabGame:     return 8; // Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track
             case ui::kPauseTabDisplay:  return 11;
             case ui::kPauseTabControls: return 16; // Autofire + 14 actions + Reset Defaults
             default:                    return 1;
@@ -1470,26 +1472,30 @@ int ShellApp::run() {
                     show_toast(std::string("DIFFICULTY: ") + difficulty_name(difficulty_), kColAccent);
                     break;
                 case 1:
+                    difficulty_mode_ = static_cast<DifficultyMode>((static_cast<int>(difficulty_mode_) + delta + 3) % 3);
+                    show_toast(std::string("DIFFICULTY MODE: ") + difficulty_mode_name(difficulty_mode_), kColCyan);
+                    break;
+                case 2:
                     starting_lives_ = ((starting_lives_ - 1 + delta + 5) % 5) + 1;
                     show_toast("STARTING LIVES: " + std::to_string(starting_lives_) + " SHIPS", kColCyan);
                     break;
-                case 2:
+                case 3:
                     extend_mode_ = static_cast<ExtendMode>((static_cast<int>(extend_mode_) + delta + 6) % 6);
                     show_toast(std::string("BONUS EXTEND: ") + extend_mode_name(extend_mode_), kColGreen);
                     break;
-                case 3:
+                case 4:
                     unlock_stage7_tlb_ = !unlock_stage7_tlb_;
                     show_toast(unlock_stage7_tlb_ ? "STAGE 7 HIBACHI UNLOCK: ON" : "STAGE 7 HIBACHI UNLOCK: OFF",
                                unlock_stage7_tlb_ ? kColAccent : kColTitle);
                     break;
-                case 4:
+                case 5:
                     language_ = static_cast<UiLanguage>((static_cast<int>(language_) + delta + 6) % 6);
                     show_toast(std::string("LANGUAGE: ") + ui_language_name(language_), kColCyan);
                     break;
-                case 5:
+                case 6:
                     jukebox_track = (jukebox_track + delta + kSoundtrackCount) % kSoundtrackCount;
                     break;
-                case 6: {
+                case 7: {
                     const auto& trk = soundtrack_catalog()[static_cast<size_t>(jukebox_track)];
                     machine_.sound().m68k_latch_write(0, trk.pgm_cmd_hint);
                     machine_.sound().run_z80_cycles(512);
@@ -1652,7 +1658,7 @@ int ShellApp::run() {
             pause_cursor = (pause_cursor + dy + n) % n;
         } else if (dx != 0) {
             if (pause_tab == ui::kPauseTabDisplay ||
-                (pause_tab == ui::kPauseTabGame && pause_cursor != 6) ||
+                (pause_tab == ui::kPauseTabGame && pause_cursor != 7) ||
                 (pause_tab == ui::kPauseTabResume && pause_cursor == 3) ||
                 (pause_tab == ui::kPauseTabControls && pause_cursor == 0)) {
                 execute_pause_confirm(dx);
@@ -2008,11 +2014,11 @@ int ShellApp::run() {
                                 if (idx >= 0 && idx < 8) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
                         } else if (pause_tab == ui::kPauseTabGame) {
-                            if (mx >= 30 && mx < 474 && my >= 140 && my < 448) {
-                                const int idx = (my - 140) / 44;
-                                if (idx >= 0 && idx < 7) {
+                            if (mx >= 30 && mx < 474 && my >= 138 && my < 450) {
+                                const int idx = (my - 138) / 39;
+                                if (idx >= 0 && idx < 8) {
                                     pause_cursor = idx;
-                                    execute_pause_confirm((mx < 320 && idx != 6) ? -1 : +1);
+                                    execute_pause_confirm((mx < 320 && idx != 7) ? -1 : +1);
                                 }
                             }
                         } else if (pause_tab == ui::kPauseTabDisplay) {
@@ -2241,7 +2247,7 @@ int ShellApp::run() {
 
         tracker.update(machine_, measured_fps, is_native);
         if (!paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
-            const GameplayRuleConfig rcfg{ difficulty_, starting_lives_, extend_mode_, unlock_stage7_tlb_ };
+            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_ };
             const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
             if (rev.extend_awarded) {
                 show_toast("1UP! BONUS EXTEND AWARDED! (" + std::to_string(rev.new_lives) + " SHIPS)", kColGreen);
@@ -2415,7 +2421,7 @@ int ShellApp::run() {
                                          state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
                                          practice_speed_, autofire_rate_, hitbox_overlay_,
                                          scanlines_, integer_scaling_,
-                                         difficulty_, resolved_lang);
+                                         difficulty_, difficulty_mode_, resolved_lang);
                 render_right_gadget_panel(right_side_buf.data(),
                                           tracker.telemetry(), tracker.records(),
                                           machine_.inputs(), rapid_fire_held,
@@ -2485,6 +2491,7 @@ int ShellApp::run() {
                     };
                 }
                 pv.difficulty = difficulty_;
+                pv.difficulty_mode = difficulty_mode_;
                 pv.starting_lives = starting_lives_;
                 pv.extend_mode = extend_mode_;
                 pv.unlock_stage7_tlb = unlock_stage7_tlb_;

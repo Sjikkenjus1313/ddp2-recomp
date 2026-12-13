@@ -15,12 +15,16 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ## Highlights (v1.2.0 — Complete Edition)
 
-- **In-Menu Difficulty, Starting Lives, Bonus Extends & Stage 7 TLB Unlock**:
-  - Adjust **4 Difficulty Levels** (`EASY` / `NORMAL` / `HARD` / `VERY HARD`), **Starting Lives (`1–5`)**, **Score-Based Bonus Life Extends** (`OFF`, `10M`, `20M`, `50M`, `100M`, `Every 50M`), and **Stage 7 Hibachi TLB Unlock** right inside **Settings** or **Pause → `GAMEPLAY`** — no raw arcade operator screen required! (`Normal` + `3 Lives` + `Extend Off` + `TLB Off` stays 100% arcade pure.)
+- **Dual Difficulty Engine (`Arcade Operator` vs. `Recomp Overdrive` vs. `Combined`), Starting Lives, Extends & Stage 7 TLB Unlock**:
+  - Choose between **4 Difficulty Levels** (`EASY` / `NORMAL` / `HARD` / `VERY HARD`) and **3 Difficulty Modes** right inside **Settings** or **Pause → `GAMEPLAY`** (all locked to native `59.19 FPS`):
+    - **`ARCADE (IGS Operator ROM)`**: Directly writes the verified IGS hardware SRAM byte (`0x803807`) for authentic 2001 arcade bullet speed, density, and rank!
+    - **`RECOMP (Overdrive Rules)`**: Custom `ddp2-recomp` balance mode (enemy/boss HP scaling, Energy charge tuning, Novice LV2 start / Maniac 2-bomb start).
+    - **`COMBINED (Operator + Recomp)`**: Stacks both engines together!
+  - Plus **Starting Lives (`1–5`)**, **Score-Based Bonus Life Extends** (`OFF`, `10M`, `20M`, `50M`, `100M`, `Every 50M`), and **Stage 7 Hibachi TLB Unlock** — all working cleanly across every mode.
 - **Multi-Language Menus for All 6 Supported Regions (Zero External Fonts)**:
   - Native crisp embedded **12×12 bitmap glyph atlas** supporting **English**, **Japanese (`日本語`)**, **Korean (`한국어`)**, **Traditional Chinese (`繁體中文`)**, and **Simplified Chinese (`简体中文`)**, with **`Auto`** mode automatically matching your selected ROM region (`World` / `Japan` / `Korea` / `Taiwan` / `Hong Kong` / `China`).
 - **Fixed M2 ShotTriggers Sidebars + Lives Left + Live "Now Playing" Soundtrack**:
-  - **Left Sidebar**: Total Score, Hi-Score, **Fixed Stage Score vs. Personal Best (`S1–S7` stage transitions tracked natively)**, prominent **LIVES LEFT (`xN` miniature fighter ship icons)**, Difficulty badge, **4-Level Shot Power Meter**, Bombs, Hit Chain, Energy Gauge, Active Savestate Slot.
+  - **Left Sidebar**: Total Score, Hi-Score, **Fixed Stage Score vs. Personal Best (`S1–S7` stage transitions tracked natively)**, prominent **LIVES LEFT (`xN` miniature fighter ship icons)**, active Difficulty Mode badge, **4-Level Shot Power Meter**, Bombs, Hit Chain, Energy Gauge, Active Savestate Slot.
   - **Right Sidebar**: **Live Boss & Midboss HP Meter (`0–100%`)**, **7-Stage Personal Best Progress Ladder (`S1–S7`)**, Live 8-Way Arcade Stick & Button Monitor, and **Live "NOW PLAYING" Official Soundtrack Strip** (*BEE STORM / DODONPACHI SOUND TRAX — SCDC-00126*, all 20 tracks + built-in **Soundtrack Jukebox** in Pause → `GAMEPLAY`).
 - **Persistent Top-10 Local Scoreboard & 1CC Clear History (`RECORDS` Tab)**:
   - Automatically logs every completed run per ROM set (`<set>_scoreboard.ini`) with **Score**, **Stage Reached**, **Difficulty**, **`1CC` / `TLB!` badges**, **Max Chain**, and **Date**, alongside per-stage Personal Bests (`S1–S7`).
@@ -30,8 +34,8 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
   - **10 Named Stage & Boss Practice Presets** with 1-button `R` / `LB` instant retry, live Training Modifiers (**MAX Power LV 4**, **Refill Bombs/Energy**, **5 Lives**, **Invincible Drill Mode**, **Slow-Mo 50%/25%**), CRC32-verified `.ddp2rep` Replays, and full Keyboard / GameController / USB Arcade Stick remapping.
 - **MC68000 & Optional ARM7TDMI → C++20 Static Recompiler (`ddp2_recomp`)**:
   - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into native C++20 (`100.000%` Musashi parity), plus optional `--arm7` static lifting for the **IGS027A ARM7TDMI** MCU!
-- **Illustrated 7-Page "About This Game" Encyclopedia**:
-  - Covers CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining, `v100`/`v101`/`v102` differences, IGS PGM hardware, Practice Mode & Replays guide, and **Page 7: Hidden Secrets (Stage 4 1UP, Golden Bees, Region Turrets) & Official 20-Track OST**.
+- **Illustrated 8-Page "About This Game" Encyclopedia**:
+  - Covers CAVE/IGS history, Type-A/B/C ships & Bomb/Energy styles, scoring/chaining, `v100`/`v101`/`v102` differences, IGS PGM hardware, Practice Mode & Replays guide, **Page 7: Hidden Secrets & Official 20-Track OST**, and **Page 8: Arcade Operator vs. Recomp Overdrive Difficulty Modes**.
 
 ---
 

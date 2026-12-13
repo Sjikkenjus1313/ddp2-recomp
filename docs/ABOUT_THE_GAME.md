@@ -171,4 +171,29 @@ Displayed live in the Right M2 Sidebar (**NOW PLAYING**) and browsable inside **
 | 19 | **Staff Roll** | スタッフロール | Credits | 1:19 |
 | 20 | **Name Entry** | ネームエントリー | High Score Entry | 0:38 |
 
-> **Tip:** You can also browse an interactive **7-page illustrated version** of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!
+---
+
+## 8. Difficulty Modes: Arcade Operator vs. Recomp Overdrive
+
+All difficulty settings in `ddp2-recomp` keep the IGS PGM clock **strictly locked at `59.1856 Hz`** so gameplay timing and music remain 100% authentic and stutter-free. In **Settings** or **Pause → `GAMEPLAY`**, you choose both a **Difficulty Level** (`Easy` / `Normal` / `Hard` / `Very Hard`) and a **Difficulty Mode**:
+
+### 1. `ARCADE (IGS Operator ROM)` *(Default — Genuine 2001 Arcade Behavior)*
+Directly writes the verified IGS PGM hardware Operator Menu SRAM byte (**`0x803807`**) without altering enemy HP or player perks:
+- **EASY (`0x00`)**: Original IGS Easy — gentler bullet speeds, lower firing rates, and softer rank progression.
+- **NORMAL (`0x01`)**: Official arcade default — 100% pure untouched arcade cabinet behavior.
+- **HARD (`0x02`)**: Original IGS Hard — faster enemy bullets, denser patterns, and steeper rank.
+- **VERY HARD (`0x03`, Arcade "Hardest")**: Maximum native IGS bullet speed, firing frequency, and rank.
+
+### 2. `RECOMP (Overdrive Rules)` *(Custom `ddp2-recomp` Balance Mode)*
+Keeps the ROM's base patterns on **Normal (`0x01`)** and applies clean, balanced combat modifiers:
+- **EASY *(Novice)***: Enemy & Boss HP **`-25%`**, fresh runs start at **Shot Power LV 2**, and the Energy gauge charges **`+25%` faster** when grazing.
+- **NORMAL *(Arcade Pure)***: Zero modifications — identical to pure Arcade Normal.
+- **HARD *(Veteran)***: Enemy & Boss HP **`+25%`**, Energy gauge charges **`-15%` slower**.
+- **VERY HARD *(Maniac)***: Enemy & Boss HP **`+50%`**, Energy gauge charges **`-30%` slower**, and Bomb Style runs start with **2 stock bombs** instead of 3.
+
+### 3. `COMBINED (Operator + Recomp)`
+Stacks **both** engines together — genuine IGS Operator bullet patterns/rank (`0x803807`) **plus** Recomp Overdrive HP, Energy, and Bomb rules!
+
+*(Note: **Starting Lives (`1–5`)**, **Score-Based Bonus Extends (`10M`–`Every 50M`)**, and **Stage 7 Hibachi TLB Unlock** work cleanly across all three Difficulty Modes.)*
+
+> **Tip:** You can also browse an interactive **8-page illustrated version** of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!

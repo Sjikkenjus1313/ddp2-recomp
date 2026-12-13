@@ -236,7 +236,7 @@ LauncherSelection LauncherApp::run_once() {
     int setting_idx = 0;
     int setting_scroll = 0;
     int about_page = 0;
-    constexpr int kSettingCount = 18;
+    constexpr int kSettingCount = 19;
     constexpr int kVisibleSettings = 12;
 
     // Cached scoreboard & stage records for the currently selected ROM set
@@ -286,51 +286,56 @@ LauncherSelection LauncherApp::run_once() {
                 config_.difficulty = static_cast<GameDifficulty>(d);
                 break;
             }
-            case 1:
+            case 1: {
+                int dm = (static_cast<int>(config_.difficulty_mode) + delta + 3) % 3;
+                config_.difficulty_mode = static_cast<DifficultyMode>(dm);
+                break;
+            }
+            case 2:
                 config_.starting_lives = std::clamp(config_.starting_lives + delta, 1, 5);
                 break;
-            case 2: {
+            case 3: {
                 int em = (static_cast<int>(config_.extend_mode) + delta + 6) % 6;
                 config_.extend_mode = static_cast<ExtendMode>(em);
                 break;
             }
-            case 3:
+            case 4:
                 config_.unlock_stage7_tlb = !config_.unlock_stage7_tlb;
                 break;
-            case 4: {
+            case 5: {
                 int lg = (static_cast<int>(config_.language) + delta + 6) % 6;
                 config_.language = static_cast<UiLanguage>(lg);
                 break;
             }
-            case 5: config_.fullscreen = !config_.fullscreen; break;
-            case 6: config_.tate_mode = !config_.tate_mode; break;
-            case 7:
+            case 6: config_.fullscreen = !config_.fullscreen; break;
+            case 7: config_.tate_mode = !config_.tate_mode; break;
+            case 8:
                 config_.tate_rotation = (config_.tate_rotation == TateRotation::Ccw270)
                                             ? TateRotation::Cw90
                                             : TateRotation::Ccw270;
                 break;
-            case 8: config_.arcade_aspect = !config_.arcade_aspect; break;
-            case 9: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
-            case 10: {
+            case 9: config_.arcade_aspect = !config_.arcade_aspect; break;
+            case 10: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
+            case 11: {
                 int gf = (static_cast<int>(config_.gfx_filter) + delta + 5) % 5;
                 config_.gfx_filter = static_cast<GraphicsFilter>(gf);
                 break;
             }
-            case 11: {
+            case 12: {
                 int sm = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
                 config_.scanlines = static_cast<ScanlineMode>(sm);
                 break;
             }
-            case 12: config_.side_gadgets = !config_.side_gadgets; break;
-            case 13: {
+            case 13: config_.side_gadgets = !config_.side_gadgets; break;
+            case 14: {
                 int af = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
                 config_.autofire_rate = static_cast<AutofireRate>(af);
                 break;
             }
-            case 14: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
-            case 15: config_.freeplay = !config_.freeplay; break;
-            case 16: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
-            case 17: config_.prefer_native = !config_.prefer_native; break;
+            case 15: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
+            case 16: config_.freeplay = !config_.freeplay; break;
+            case 17: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
+            case 18: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
         save_launcher_config(config_path_, config_);
@@ -612,7 +617,8 @@ LauncherSelection LauncherApp::run_once() {
 
             char rules_buf[144];
             std::snprintf(rules_buf, sizeof(rules_buf),
-                          "RULES: %s | LIVES x%d | EXTEND: %s | STG7 TLB: %s | LANG: %s",
+                          "RULES: %s:%s | LIVES x%d | EXT: %s | TLB: %s | LANG: %s",
+                          difficulty_mode_short(config_.difficulty_mode),
                           difficulty_short(config_.difficulty),
                           config_.starting_lives,
                           extend_mode_short(config_.extend_mode),
@@ -652,7 +658,7 @@ LauncherSelection LauncherApp::run_once() {
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 652, bot_y + 84,
                                  "[F5] Rescan ROM Folder", ui::Theme::kTextMid, 1);
         } else if (active_tab == kTabSettings) {
-            // Spacious scrollable Settings Tab (18 Gameplay, Language, Display & Audio options)
+            // Spacious scrollable Settings Tab (19 Gameplay, Language, Display & Audio options)
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376,
                                    ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kAmber);
 
@@ -660,6 +666,8 @@ LauncherSelection LauncherApp::run_once() {
             std::vector<SettingRow> rows = {
                 { tr(StrId::LblDifficulty, ui_lang),
                   localized_difficulty_label(config_.difficulty, ui_lang), -1.0f },
+                { tr(StrId::LblDifficultyMode, ui_lang),
+                  difficulty_mode_name(config_.difficulty_mode), -1.0f },
                 { tr(StrId::LblStartingLives, ui_lang),
                   std::to_string(config_.starting_lives) + " SHIPS",
                   static_cast<float>(config_.starting_lives - 1) / 4.0f },
@@ -922,6 +930,7 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.dip_music_on = config_.dip_music_on;
         scfg.dip_voice_on = config_.dip_voice_on;
         scfg.difficulty = config_.difficulty;
+        scfg.difficulty_mode = config_.difficulty_mode;
         scfg.starting_lives = config_.starting_lives;
         scfg.extend_mode = config_.extend_mode;
         scfg.unlock_stage7_tlb = config_.unlock_stage7_tlb;

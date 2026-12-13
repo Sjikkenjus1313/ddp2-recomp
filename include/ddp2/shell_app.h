@@ -23,6 +23,7 @@ struct ShellConfig {
     ScanlineMode scanlines = ScanlineMode::Off;
     AutofireRate autofire_rate = AutofireRate::Hz30;
     GameDifficulty difficulty = GameDifficulty::Normal;
+    DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int  starting_lives = 3;          // 1..5 starting ships
     ExtendMode extend_mode = ExtendMode::Off;
     bool unlock_stage7_tlb = false;   // Guarantee Stage 7 Hibachi TLB after Stage 6
@@ -78,6 +79,7 @@ private:
     ScanlineMode scanlines_ = ScanlineMode::Off;
     AutofireRate autofire_rate_ = AutofireRate::Hz30;
     GameDifficulty difficulty_ = GameDifficulty::Normal;
+    DifficultyMode difficulty_mode_ = DifficultyMode::ArcadeOperator;
     int  starting_lives_ = 3;
     ExtendMode extend_mode_ = ExtendMode::Off;
     bool unlock_stage7_tlb_ = false;

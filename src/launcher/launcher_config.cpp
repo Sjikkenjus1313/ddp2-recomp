@@ -168,6 +168,9 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
         } else if (key == "difficulty") {
             const int df = std::atoi(val.c_str());
             if (df >= 0 && df <= 3) out_cfg.difficulty = static_cast<GameDifficulty>(df);
+        } else if (key == "difficulty_mode") {
+            const int dm = std::atoi(val.c_str());
+            if (dm >= 0 && dm <= 2) out_cfg.difficulty_mode = static_cast<DifficultyMode>(dm);
         } else if (key == "starting_lives") {
             out_cfg.starting_lives = std::clamp(std::atoi(val.c_str()), 1, 5);
         } else if (key == "extend_mode") {
@@ -222,6 +225,7 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
     f << "autofire = " << static_cast<int>(cfg.autofire_rate) << "\n";
     f << "difficulty = " << static_cast<int>(cfg.difficulty) << "\n";
+    f << "difficulty_mode = " << static_cast<int>(cfg.difficulty_mode) << "\n";
     f << "starting_lives = " << std::clamp(cfg.starting_lives, 1, 5) << "\n";
     f << "extend_mode = " << static_cast<int>(cfg.extend_mode) << "\n";
     f << "unlock_stage7_tlb = " << (cfg.unlock_stage7_tlb ? 1 : 0) << "\n";

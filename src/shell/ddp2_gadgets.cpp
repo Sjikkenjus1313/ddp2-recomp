@@ -201,6 +201,7 @@ Ddp2RamMap default_ddp2_ram_map(GameVersion /*ver*/) {
     map.entity_count          = 16u;
     map.entity_hp_field       = 0xC6u;    // Entity +0xC6: signed 32-bit BE HP
     map.midboss_hp_threshold  = 8000;
+    map.operator_diff_off     = 0x03807u; // 0x803807 (u8: native IGS Operator Difficulty 0=Easy,1=Norm,2=Hard,3=Hardest)
     return map;
 }
 
@@ -242,6 +243,7 @@ Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion v
         else if (k == "energy_max")       { map.energy_max = std::max(1u, static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0))); }
         else if (k == "chain")            { map.chain_off = parse_hex_or_dec(v); map.calibrated = true; }
         else if (k == "chain_bcd")        { map.chain_bcd = (v == "1" || v == "true"); }
+        else if (k == "operator_diff")    { map.operator_diff_off = parse_hex_or_dec(v); }
         else if (k == "boss_hp")          { map.boss_hp_off = parse_hex_or_dec(v); map.calibrated = true; }
         else if (k == "boss_max_hp")      { map.boss_max_hp_off = parse_hex_or_dec(v); }
         else if (k == "boss_active")      { map.boss_active_off = parse_hex_or_dec(v); }
@@ -586,6 +588,7 @@ void Ddp2GameplayRulesEngine::reset() {
     prev_in_game_ = false;
     used_continue_ = false;
     tlb_boost_applied_ = false;
+    last_applied_op_diff_ = -1;
     peak_run_score_ = 0;
     prev_score_ = 0;
     peak_stage_ = 1;
@@ -622,6 +625,25 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
 
     const auto& ram = machine.main_ram();
 
+    // Sync genuine IGS PGM Operator Menu difficulty SRAM byte (0x803807: 0=Easy, 1=Normal, 2=Hard, 3=Hardest).
+    // Applied as soon as the cartridge operator config block is initialized (ram[0x03800] == 0x01)
+    // and only written when our desired value changes so manual raw F2 edits are never fought.
+    if (map.operator_diff_off != 0u && ram_u8(ram, 0x03800u) == 0x01u) {
+        const int desired_op = (cfg.difficulty_mode == DifficultyMode::RecompOverdrive)
+                                   ? 1 // Normal ROM baseline when running pure Recomp Overdrive rules
+                                   : static_cast<int>(cfg.difficulty);
+        if (desired_op != last_applied_op_diff_) {
+            if (ram_u8(ram, map.operator_diff_off) != static_cast<uint8_t>(desired_op)) {
+                machine.bus_write8(0x800000u + map.operator_diff_off,
+                                   static_cast<uint8_t>(desired_op));
+            }
+            last_applied_op_diff_ = desired_op;
+        }
+    }
+
+    const bool use_recomp_rules = (cfg.difficulty_mode == DifficultyMode::RecompOverdrive ||
+                                   cfg.difficulty_mode == DifficultyMode::Combined);
+
     // Detect Run End (in_game -> title/game-over) so LocalScoreboard logs the run automatically
     if (prev_in_game_ && !tel.in_game) {
         if (peak_run_score_ > 0) {
@@ -654,21 +676,23 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         last_ent_hp_.fill(0);
         ent_scaled_.fill(false);
 
-        // Apply Starting Lives (1..5 -> reserve ships 0..4) only when starting a fresh run
+        // Apply Starting Lives (1..5 -> reserve ships 0..4) in ALL difficulty modes
         if (map.lives_off != 0u && tel.score < 50000ull && cfg.starting_lives != 3) {
             const uint8_t target_reserve = static_cast<uint8_t>(std::clamp(cfg.starting_lives - 1, 0, 8));
             machine.bus_write8(0x800000u + map.lives_off, target_reserve);
         }
 
-        // Easy Mode Novice perk: start fresh run at Power LV 2
-        if (cfg.difficulty == GameDifficulty::Easy && map.power_off != 0u && tel.score < 50000ull) {
+        // Recomp Overdrive Novice perk: start fresh run at Power LV 2
+        if (use_recomp_rules && cfg.difficulty == GameDifficulty::Easy &&
+            map.power_off != 0u && tel.score < 50000ull) {
             if (ram_u8(ram, map.power_off) < 1u) {
                 machine.bus_write8(0x800000u + map.power_off, 1u);
             }
         }
 
-        // Very Hard Maniac challenge: start fresh Bomb Style run with 2 stock bombs instead of 3
-        if (cfg.difficulty == GameDifficulty::VeryHard && map.bombs_off != 0u && tel.score < 50000ull) {
+        // Recomp Overdrive Maniac challenge: start fresh Bomb Style run with 2 stock bombs instead of 3
+        if (use_recomp_rules && cfg.difficulty == GameDifficulty::VeryHard &&
+            map.bombs_off != 0u && tel.score < 50000ull) {
             if (ram_u8(ram, map.bombs_off) == 3u) {
                 machine.bus_write8(0x800000u + map.bombs_off, 2u);
             }
@@ -684,7 +708,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
     if (tel.stage > peak_stage_) peak_stage_ = tel.stage;
     if (tel.chain_hits > peak_chain_) peak_chain_ = tel.chain_hits;
 
-    // Score-based Bonus Life (Extend) award
+    // Score-based Bonus Life (Extend) award (works in ALL difficulty modes)
     if (map.lives_off != 0u && cfg.extend_mode != ExtendMode::Off) {
         const uint64_t thresh = next_extend_threshold(cfg.extend_mode, extends_awarded_);
         if (thresh > 0ull && tel.score >= thresh) {
@@ -697,8 +721,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
     }
 
-    // 4-Level Difficulty live entity spawn HP scaling (strictly one-time per entity spawn)
-    if (cfg.difficulty != GameDifficulty::Normal && map.entity_table_off != 0u && map.entity_stride >= 0xD0u) {
+    // Recomp Overdrive live entity spawn HP scaling (strictly one-time per entity spawn)
+    if (use_recomp_rules && cfg.difficulty != GameDifficulty::Normal &&
+        map.entity_table_off != 0u && map.entity_stride >= 0xD0u) {
         const uint32_t max_ents = std::min<uint32_t>(map.entity_count, 16u);
         for (uint32_t i = 0; i < max_ents; ++i) {
             const uint32_t ent_off = map.entity_table_off + i * map.entity_stride;
@@ -732,8 +757,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
     }
 
-    // Difficulty Energy gauge graze charge tuning (Easy +25%, Hard -15%, Very Hard -30%)
-    if (cfg.difficulty != GameDifficulty::Normal && map.energy_off != 0u && map.energy_32bit) {
+    // Recomp Overdrive Energy gauge graze charge tuning (Easy +25%, Hard -15%, Very Hard -30%)
+    if (use_recomp_rules && cfg.difficulty != GameDifficulty::Normal &&
+        map.energy_off != 0u && map.energy_32bit) {
         const uint32_t cur_e = ram_be32(ram, map.energy_off);
         if (cur_e > prev_energy_raw_ && cur_e < map.energy_max) {
             const uint32_t delta = cur_e - prev_energy_raw_;

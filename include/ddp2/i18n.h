@@ -48,6 +48,7 @@ enum class StrId : uint16_t {
 
     // Gameplay / Difficulty / Extend Settings
     LblDifficulty,
+    LblDifficultyMode,
     LblStartingLives,
     LblExtendBonus,
     LblStage7Tlb,

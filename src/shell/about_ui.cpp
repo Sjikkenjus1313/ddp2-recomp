@@ -10,13 +10,14 @@ namespace ddp2::ui {
 
 const char* about_page_title(int page_idx) {
     switch (page_idx) {
-        case 0: return "1/7  HISTORY & DEVELOPERS";
-        case 1: return "2/7  SHIPS & COMBAT STYLES";
-        case 2: return "3/7  SCORING, CHAIN & STAGE 7 TLB";
-        case 3: return "4/7  ROM VERSIONS (100/101/102) & REGIONS";
-        case 4: return "5/7  IGS PGM HARDWARE & RECOMPILATION";
-        case 5: return "6/7  PRACTICE MODE, REPLAYS & PRO TIPS";
-        case 6: return "7/7  SECRETS, HIDDEN 1UP, BEES & OST";
+        case 0: return "1/8  HISTORY & DEVELOPERS";
+        case 1: return "2/8  SHIPS & COMBAT STYLES";
+        case 2: return "3/8  SCORING, CHAIN & STAGE 7 TLB";
+        case 3: return "4/8  ROM VERSIONS (100/101/102) & REGIONS";
+        case 4: return "5/8  IGS PGM HARDWARE & RECOMPILATION";
+        case 5: return "6/8  PRACTICE MODE, REPLAYS & PRO TIPS";
+        case 6: return "7/8  SECRETS, HIDDEN 1UP, BEES & OST";
+        case 7: return "8/8  DIFFICULTY: ARCADE OPERATOR vs RECOMP";
         default: return "ABOUT THIS GAME";
     }
 }
@@ -329,7 +330,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             draw_text_shadow(buf, w, h, rx + 14, ly, l, Theme::kTextMid, 1);
             ly += 15;
         }
-    } else {
+    } else if (page_idx == 6) {
         // PAGE 7: SECRETS, HIDDEN 1UP, BEES & OFFICIAL SOUNDTRACK
         const int half_w = (rw - 12) / 2;
 
@@ -397,6 +398,78 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         draw_text_shadow(buf, w, h, rx + 14, ry, "Displayed live on the Right M2 Sidebar during play,", Theme::kTextDim, 1);
         ry += 14;
         draw_text_shadow(buf, w, h, rx + 14, ry, "plus a 20-track Sound Test in Pause -> GAMEPLAY!", Theme::kTextDim, 1);
+    } else {
+        // PAGE 8: DIFFICULTY MODES — ARCADE OPERATOR vs RECOMP OVERDRIVE
+        const int half_w = (rw - 12) / 2;
+
+        // Left Card: Original 2001 IGS Arcade Operator Mode
+        draw_tactical_card(buf, w, h, x, cy, half_w, ch, Theme::kBgCard, Theme::kCyan, Theme::kCyan);
+        int ty = cy + 14;
+        draw_text_shadow(buf, w, h, x + 14, ty, "ARCADE OPERATOR MODE (2001 IGS ROM)", Theme::kCyan, 1);
+        ty += 20;
+
+        const char* op_lines[] = {
+            "Writes directly to the real IGS PGM Operator",
+            "Menu setting in SRAM (0x803807) - zero hacks!",
+            "Always locked at 59.19 FPS with pure music.",
+            "",
+            "EASY (ROM 0x00):",
+            "  Slower bullet speeds, lighter enemy fire,",
+            "  and gentler internal arcade rank.",
+            "",
+            "NORMAL (ROM 0x01 - Arcade Default):",
+            "  100% authentic factory arcade cabinet feel.",
+            "",
+            "HARD (ROM 0x02):",
+            "  Faster bullets, denser enemy patterns,",
+            "  and higher internal arcade rank.",
+            "",
+            "VERY HARD / HARDEST (ROM 0x03):",
+            "  Maximum original IGS bullet speed, shot",
+            "  density, and rank progression.",
+        };
+        for (const char* l : op_lines) {
+            const uint32_t col = (l[0] != ' ' && l[0] != '\0' && (l[0] == 'E' || l[0] == 'N' || l[0] == 'H' || l[0] == 'V'))
+                                     ? Theme::kAmberBright
+                                     : Theme::kTextMid;
+            draw_text_shadow(buf, w, h, x + 14, ty, l, col, 1);
+            ty += 15;
+        }
+
+        // Right Card: Recomp Overdrive Mode & Combined Mode
+        const int rx = x + half_w + 12;
+        draw_tactical_card(buf, w, h, rx, cy, half_w, ch, 0xFF101520u, Theme::kBorderAmber, Theme::kAmberBright);
+        int ry = cy + 14;
+        draw_text_shadow(buf, w, h, rx + 14, ry, "RECOMP OVERDRIVE & COMBINED MODES", Theme::kAmberBright, 1);
+        ry += 20;
+
+        const char* rc_lines[] = {
+            "RECOMP (Overdrive): Keeps ROM patterns on",
+            "Normal (0x01) and adds custom combat balance:",
+            "",
+            "EASY (Novice):",
+            "  Enemy/Boss HP -25%, start at Power LV 2,",
+            "  and Energy gauge fills +25% faster.",
+            "NORMAL (Pure):",
+            "  100% pure arcade (zero RAM modifications).",
+            "HARD (Veteran):",
+            "  Enemy/Boss HP +25%, Energy fills -15%.",
+            "VERY HARD (Maniac):",
+            "  Enemy/Boss HP +50%, Energy fills -30%,",
+            "  and start Bomb Style with 2 stock bombs.",
+            "",
+            "COMBINED (Operator + Recomp):",
+            "  Stacks IGS Operator bullet patterns/rank",
+            "  AND Recomp Overdrive rules together!",
+            "  (Lives 1-5 & Extends work in ALL modes!)",
+        };
+        for (const char* l : rc_lines) {
+            const uint32_t col = (l[0] != ' ' && l[0] != '\0' && (l[0] == 'E' || l[0] == 'N' || l[0] == 'H' || l[0] == 'V' || l[0] == 'C'))
+                                     ? Theme::kEmerald
+                                     : Theme::kTextMid;
+            draw_text_shadow(buf, w, h, rx + 14, ry, l, col, 1);
+            ry += 15;
+        }
     }
 }
 

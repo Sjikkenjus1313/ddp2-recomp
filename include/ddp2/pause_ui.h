@@ -61,6 +61,7 @@ struct PauseMenuView {
 
     // Gameplay rules & localization (v1.2)
     GameDifficulty difficulty = GameDifficulty::Normal;
+    DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int            starting_lives = 3;
     ExtendMode     extend_mode = ExtendMode::Off;
     bool           unlock_stage7_tlb = false;

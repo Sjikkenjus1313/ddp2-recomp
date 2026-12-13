@@ -167,26 +167,51 @@ void test_gameplay_rules_difficulty_lives_extends_tlb() {
 
     ddp2::hw::PgmMachine mach;
     const ddp2::Ddp2RamMap map = ddp2::default_ddp2_ram_map(ddp2::GameVersion::V102);
+    EXPECT(map.operator_diff_off == 0x03807u);
     ddp2::Ddp2GameplayRulesEngine engine;
     engine.reset();
 
-    // Configure: Hard (+25% HP), 5 starting lives (4 reserve), Every 50M extend, Stage 7 TLB unlock ON
+    const uint8_t* ram = mach.main_ram().data();
+    // Mark IGS operator SRAM config block initialized (0x803800 = 0x01)
+    mach.bus_write8(0x803800u, 0x01u);
+    mach.bus_write8(0x803807u, 0x01u); // Start at Arcade Normal
+
+    // (A) Test pure ARCADE OPERATOR MODE: writes native 0x803807 (0..3) and does NOT modify entity HP
+    const uint32_t ent0_hp_off = map.entity_table_off + map.entity_hp_field;
+    mach.bus_write16(0x800000u + map.entity_table_off, 1u);
+    mach.bus_write32(0x800000u + ent0_hp_off, 1000u);
+    ddp2::GameplayRuleConfig op_cfg;
+    op_cfg.difficulty = ddp2::GameDifficulty::VeryHard;
+    op_cfg.difficulty_mode = ddp2::DifficultyMode::ArcadeOperator;
+    ddp2::Ddp2LiveTelemetry tel{};
+    tel.ram_calibrated = true;
+    tel.in_game = false; // Operator byte syncs even on title screen!
+    engine.tick(mach, tel, map, op_cfg);
+    EXPECT(ram[0x03807u] == 3u); // Hardest (0x03)
+
+    tel.in_game = true;
+    tel.score = 0ull;
+    tel.stage = 1;
+    engine.tick(mach, tel, map, op_cfg);
+    EXPECT(ram[0x03807u] == 3u);
+    EXPECT(read_be32_raw(ram, ent0_hp_off) == 1000u); // Unmodified in pure Arcade Operator mode!
+
+    // (B) Test RECOMP OVERDRIVE MODE: sets ROM baseline 0x803807=1 + Hard (+25% HP), 5 lives, Every50M extend, TLB unlock
+    engine.reset();
     ddp2::GameplayRuleConfig cfg;
     cfg.difficulty = ddp2::GameDifficulty::Hard;
+    cfg.difficulty_mode = ddp2::DifficultyMode::RecompOverdrive;
     cfg.starting_lives = 5;
     cfg.extend_mode = ddp2::ExtendMode::Every50M;
     cfg.unlock_stage7_tlb = true;
-
-    const uint8_t* ram = mach.main_ram().data();
 
     // Frame 1: Start of fresh run (in_game false -> true, score < 50k)
     mach.bus_write8(0x800000u + map.lives_off, 2u); // Arcade default 3 total (2 reserve)
     mach.bus_write8(0x800000u + map.power_off, 0u);
     mach.bus_write16(0x800000u + map.entity_table_off, 1u); // Active entity flag != 0
-    const uint32_t ent0_hp_off = map.entity_table_off + map.entity_hp_field;
     mach.bus_write32(0x800000u + ent0_hp_off, 1000u);
 
-    ddp2::Ddp2LiveTelemetry tel{};
+    tel = ddp2::Ddp2LiveTelemetry{};
     tel.ram_calibrated = true;
     tel.in_game = true;
     tel.score = 0ull;
@@ -197,6 +222,7 @@ void test_gameplay_rules_difficulty_lives_extends_tlb() {
     auto ev1 = engine.tick(mach, tel, map, cfg);
     EXPECT(!ev1.extend_awarded);
     EXPECT(!ev1.run_finished);
+    EXPECT(ram[0x03807u] == 1u); // Normal ROM baseline in pure Recomp Overdrive mode
     EXPECT(ram[map.lives_off] == 4u); // 5 starting lives -> 4 reserve ships
     EXPECT(read_be32_raw(ram, ent0_hp_off) == 1250u); // +25% HP on Hard
 
@@ -235,7 +261,7 @@ void test_gameplay_rules_difficulty_lives_extends_tlb() {
     EXPECT(ev5.finished_tlb);
     EXPECT(ev5.finished_max_chain == 128);
 
-    // Verify Easy difficulty (-25% HP + Power LV2 start)
+    // Verify Recomp Overdrive Easy difficulty (-25% HP + Power LV2 start)
     engine.reset();
     mach.bus_write8(0x800000u + map.power_off, 0u);
     mach.bus_write8(0x800000u + map.lives_off, 2u);
@@ -243,6 +269,7 @@ void test_gameplay_rules_difficulty_lives_extends_tlb() {
     mach.bus_write32(0x800000u + ent0_hp_off, 2000u);
     ddp2::GameplayRuleConfig easy_cfg;
     easy_cfg.difficulty = ddp2::GameDifficulty::Easy;
+    easy_cfg.difficulty_mode = ddp2::DifficultyMode::RecompOverdrive;
     easy_cfg.starting_lives = 3;
     tel.in_game = true;
     tel.stage = 1;
@@ -250,22 +277,25 @@ void test_gameplay_rules_difficulty_lives_extends_tlb() {
     tel.boss_active = false;
     tel.boss_is_stage_boss = false;
     engine.tick(mach, tel, map, easy_cfg);
+    EXPECT(ram[0x03807u] == 1u);
     EXPECT(ram[map.power_off] == 1u); // LV2 boost on Easy
     EXPECT(read_be32_raw(ram, ent0_hp_off) == 1500u); // -25% HP on Easy
 
-    // Verify Very Hard difficulty (+50% HP + 2-bomb start)
+    // (C) Verify COMBINED MODE Very Hard: writes 0x803807=3 AND applies +50% HP + 2-bomb start
     engine.reset();
     mach.bus_write8(0x800000u + map.bombs_off, 3u);
     mach.bus_write16(0x800000u + map.entity_table_off, 1u);
     mach.bus_write32(0x800000u + ent0_hp_off, 2000u);
     ddp2::GameplayRuleConfig vh_cfg;
     vh_cfg.difficulty = ddp2::GameDifficulty::VeryHard;
+    vh_cfg.difficulty_mode = ddp2::DifficultyMode::Combined;
     vh_cfg.starting_lives = 3;
     tel.in_game = true;
     tel.score = 0ull;
     engine.tick(mach, tel, map, vh_cfg);
-    EXPECT(ram[map.bombs_off] == 2u);
-    EXPECT(read_be32_raw(ram, ent0_hp_off) == 3000u); // +50% HP on Very Hard
+    EXPECT(ram[0x03807u] == 3u); // Operator Hardest
+    EXPECT(ram[map.bombs_off] == 2u); // Recomp Overdrive 2-bomb start
+    EXPECT(read_be32_raw(ram, ent0_hp_off) == 3000u); // Recomp Overdrive +50% HP
 }
 
 // ============================================================================
@@ -496,6 +526,7 @@ void test_v12_config_persistence_and_ui_smoke() {
 
     ddp2::LauncherConfig cfg;
     cfg.difficulty = ddp2::GameDifficulty::VeryHard;
+    cfg.difficulty_mode = ddp2::DifficultyMode::Combined;
     cfg.starting_lives = 5;
     cfg.extend_mode = ddp2::ExtendMode::Every50M;
     cfg.unlock_stage7_tlb = true;
@@ -507,6 +538,7 @@ void test_v12_config_persistence_and_ui_smoke() {
     ddp2::LauncherConfig loaded;
     EXPECT(ddp2::load_launcher_config(tmp, loaded));
     EXPECT(loaded.difficulty == ddp2::GameDifficulty::VeryHard);
+    EXPECT(loaded.difficulty_mode == ddp2::DifficultyMode::Combined);
     EXPECT(loaded.starting_lives == 5);
     EXPECT(loaded.extend_mode == ddp2::ExtendMode::Every50M);
     EXPECT(loaded.unlock_stage7_tlb == true);
@@ -516,8 +548,8 @@ void test_v12_config_persistence_and_ui_smoke() {
 
     std::filesystem::remove(tmp, ec);
 
-    // Smoke-render all 7 About This Game pages
-    EXPECT(ddp2::ui::kAboutPageCount == 7);
+    // Smoke-render all 8 About This Game pages
+    EXPECT(ddp2::ui::kAboutPageCount == 8);
     std::vector<uint32_t> about_buf(860 * 540, 0xFF000000u);
     for (int p = 0; p < ddp2::ui::kAboutPageCount; ++p) {
         ddp2::ui::render_about_game_panel(about_buf.data(), 860, 540, 24, 112, 812, 376, p);

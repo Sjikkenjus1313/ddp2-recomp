@@ -36,10 +36,17 @@ enum class GraphicsFilter : uint8_t {
 
 /// 4-level in-game Difficulty preset (accessible directly in Launcher & Pause Menu).
 enum class GameDifficulty : uint8_t {
-    Easy     = 0, // Novice: -25% enemy/boss HP, Power LV2 start, faster Energy fill
-    Normal   = 1, // Arcade Default (100% pure untouched arcade physics & timing)
-    Hard     = 2, // Veteran: +25% boss/heavy HP, 1.06x arcade tempo
-    VeryHard = 3, // Maniac: +50% boss/heavy HP, 1.12x arcade tempo
+    Easy     = 0, // Arcade Operator 0 (Easy) / Recomp Overdrive Novice
+    Normal   = 1, // Arcade Operator 1 (Normal) / 100% Pure Arcade
+    Hard     = 2, // Arcade Operator 2 (Hard) / Recomp Overdrive Veteran
+    VeryHard = 3, // Arcade Operator 3 (Hardest) / Recomp Overdrive Maniac
+};
+
+/// Selects which difficulty engine is active (all locked to 59.19 Hz arcade clock).
+enum class DifficultyMode : uint8_t {
+    ArcadeOperator  = 0, // Genuine 2001 IGS Operator ROM byte (0x803807 = 0..3): bullet speed/density/rank
+    RecompOverdrive = 1, // ddp2-recomp custom balance rules (enemy/boss HP, Energy rate, LV2/2-Bomb perks)
+    Combined        = 2, // Both IGS Operator ROM difficulty AND Recomp Overdrive rules stacked together
 };
 
 /// Score-based Bonus Life (Extend) setting (in addition to Stage 4's hidden 1UP).
@@ -148,6 +155,24 @@ inline const char* difficulty_short(GameDifficulty d) {
         case GameDifficulty::VeryHard: return "V.HARD";
     }
     return "NORM";
+}
+
+inline const char* difficulty_mode_name(DifficultyMode m) {
+    switch (m) {
+        case DifficultyMode::ArcadeOperator:  return "ARCADE (IGS Operator ROM)";
+        case DifficultyMode::RecompOverdrive: return "RECOMP (Overdrive Rules)";
+        case DifficultyMode::Combined:        return "COMBINED (Operator + Recomp)";
+    }
+    return "ARCADE (IGS Operator ROM)";
+}
+
+inline const char* difficulty_mode_short(DifficultyMode m) {
+    switch (m) {
+        case DifficultyMode::ArcadeOperator:  return "OP";
+        case DifficultyMode::RecompOverdrive: return "RC";
+        case DifficultyMode::Combined:        return "OP+RC";
+    }
+    return "OP";
 }
 
 inline const char* extend_mode_name(ExtendMode m) {

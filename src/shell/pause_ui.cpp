@@ -82,7 +82,8 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
     } else if (v.practice_mods.invincible_drill) {
         draw_badge(buf, W, H, W - 146, 16, "PRACTICE DRILL", 0xFF2C220Cu, Theme::kAmberBright, 1);
     } else {
-        draw_badge(buf, W, H, W - 110, 16, difficulty_short(v.difficulty),
+        std::string dbadge = std::string(difficulty_mode_short(v.difficulty_mode)) + ":" + difficulty_short(v.difficulty);
+        draw_badge(buf, W, H, W - measure_text_argb(dbadge, 1) - 34, 16, dbadge,
                    (v.difficulty == GameDifficulty::VeryHard) ? 0xFF3A1018u : 0xFF242010u,
                    (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson : Theme::kAmberBright, 1);
     }
@@ -154,7 +155,8 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                                ? ("STAGE " + std::to_string(v.telemetry.stage) + " - " + ddp2_stage_name(v.telemetry.stage)).substr(0, 22)
                                : "---", Theme::kAmberBright);
         kv("SCORE",        fmt_score(v.telemetry.score), Theme::kTextHi);
-        kv("DIFFICULTY",   std::string(difficulty_short(v.difficulty)) + " / " + std::to_string(v.starting_lives) + "P / EXT:" + extend_mode_short(v.extend_mode),
+        kv("DIFFICULTY",   std::string(difficulty_mode_short(v.difficulty_mode)) + ":" + difficulty_short(v.difficulty) +
+                               " / " + std::to_string(v.starting_lives) + "P / " + extend_mode_short(v.extend_mode),
                            Theme::kAmber);
         kv("LIVES / BOMBS", std::to_string(v.telemetry.lives + 1) + " SHIPS  /  " + std::to_string(v.telemetry.bombs) + " BOMBS",
                            Theme::kCyan);
@@ -311,45 +313,48 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         const int right_x = body_x + left_w + 12;
         const int right_w = body_w - left_w - 12;
 
-        // Left Card: 7 Gameplay & Localization Controls
+        // Left Card: 8 Gameplay & Localization Controls
         draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel, Theme::kBorderAmber, Theme::kAmber);
-        draw_text_shadow(buf, W, H, body_x + 14, body_y + 12, tr(StrId::LauncherSettingsGameplay, L), Theme::kAmberBright, 1);
+        draw_text_shadow(buf, W, H, body_x + 14, body_y + 10, tr(StrId::LauncherSettingsGameplay, L), Theme::kAmberBright, 1);
 
         const auto& jtk = soundtrack_catalog()[static_cast<size_t>(std::clamp(v.jukebox_track, 0, kSoundtrackCount - 1))];
         char jb_val[64];
         std::snprintf(jb_val, sizeof(jb_val), "TRK %02d: %.18s", jtk.track_num, jtk.title_en);
 
         struct GameRow { const char* lbl; std::string val; uint32_t col; };
-        const GameRow rows[7] = {
-            { tr(StrId::LblDifficulty, L),    localized_diff(v.difficulty, L),
+        const GameRow rows[8] = {
+            { tr(StrId::LblDifficulty, L),     localized_diff(v.difficulty, L),
               (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson
               : (v.difficulty == GameDifficulty::Hard) ? Theme::kAmberBright : Theme::kEmerald },
-            { tr(StrId::LblStartingLives, L), std::to_string(v.starting_lives) + " SHIPS", Theme::kCyan },
-            { tr(StrId::LblExtendBonus, L),   extend_mode_name(v.extend_mode), Theme::kEmerald },
-            { tr(StrId::LblStage7Tlb, L),     v.unlock_stage7_tlb ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L),
+            { tr(StrId::LblDifficultyMode, L), difficulty_mode_name(v.difficulty_mode),
+              (v.difficulty_mode == DifficultyMode::ArcadeOperator) ? Theme::kCyan
+              : (v.difficulty_mode == DifficultyMode::RecompOverdrive) ? Theme::kAmberBright : Theme::kEmerald },
+            { tr(StrId::LblStartingLives, L),  std::to_string(v.starting_lives) + " SHIPS", Theme::kCyan },
+            { tr(StrId::LblExtendBonus, L),    extend_mode_name(v.extend_mode), Theme::kEmerald },
+            { tr(StrId::LblStage7Tlb, L),      v.unlock_stage7_tlb ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L),
               v.unlock_stage7_tlb ? Theme::kAmberBright : Theme::kTextDim },
-            { tr(StrId::LblLanguage, L),      ui_language_name(v.language_pref), Theme::kCyan },
-            { tr(StrId::LblSoundtrack, L),    jb_val, Theme::kAmber },
-            { tr(StrId::LblJukeboxPlay, L),   "SEND Z80 CMD [ENTER/A]", Theme::kEmerald },
+            { tr(StrId::LblLanguage, L),       ui_language_name(v.language_pref), Theme::kCyan },
+            { tr(StrId::LblSoundtrack, L),     jb_val, Theme::kAmber },
+            { tr(StrId::LblJukeboxPlay, L),    "SEND Z80 CMD [ENTER/A]", Theme::kEmerald },
         };
 
-        for (int i = 0; i < 7; ++i) {
-            const int ry = body_y + 36 + i * 44;
+        for (int i = 0; i < 8; ++i) {
+            const int ry = body_y + 34 + i * 39;
             const bool sel = (v.cursor == i);
-            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 38, sel);
-            draw_text_shadow(buf, W, H, body_x + 22, ry + 14,
+            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 34, sel);
+            draw_text_shadow(buf, W, H, body_x + 20, ry + 12,
                              (sel ? "> " : "  ") + std::string(rows[i].lbl),
                              sel ? Theme::kAmberBright : Theme::kTextHi, 1);
-            draw_text_shadow(buf, W, H, body_x + 216, ry + 14,
-                             (i == 6 ? "" : "< ") + rows[i].val + (i == 6 ? "" : " >"),
+            draw_text_shadow(buf, W, H, body_x + 198, ry + 12,
+                             (i == 7 ? "" : "< ") + rows[i].val + (i == 7 ? "" : " >"),
                              sel ? Theme::kAmberBright : rows[i].col, 1);
         }
 
         // Bottom note inside left card
-        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 32,
-                         "Difficulty & Starting Lives apply cleanly on new runs;", Theme::kTextDim, 1);
-        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 18,
-                         "Extends & Stage 7 TLB Unlock apply live mid-run!", Theme::kCyan, 1);
+        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 30,
+                         "ARCADE writes native IGS ROM (0x803807); RECOMP adds HP/Energy rules.", Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 16,
+                         "See ABOUT -> Page 8/8 for full Difficulty Mode details!", Theme::kCyan, 1);
 
         // Right Top Card: Soundtrack Info (SCDC-00126)
         const int top_h = 136;

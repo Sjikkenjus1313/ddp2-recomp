@@ -50,6 +50,7 @@ struct Ddp2RamMap {
     uint32_t entity_count = 16u;        // Number of entity slots to scan for midbosses
     uint32_t entity_hp_field = 0xC6u;   // Signed 32-bit BE HP offset within entity struct
     int32_t  midboss_hp_threshold = 8000;
+    uint32_t operator_diff_off = 0;     // Native IGS operator SRAM byte (0x03807: 0=Easy,1=Norm,2=Hard,3=Hardest)
 };
 
 /// Persisted All-Time High Score & Per-Stage Personal Best records (`<set>_records.ini`).
@@ -143,6 +144,7 @@ private:
 
 struct GameplayRuleConfig {
     GameDifficulty difficulty = GameDifficulty::Normal;
+    DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int            starting_lives = 3; // 1..5
     ExtendMode     extend_mode = ExtendMode::Off;
     bool           unlock_stage7_tlb = false;
@@ -160,15 +162,15 @@ struct GameplayRuleEvent {
     int  finished_max_chain = 0;
 };
 
-/// Real-time in-game Difficulty, Starting Lives, Score Extend & Stage 7 TLB Unlock engine.
-/// On Normal + 3 lives + Extend Off + TLB Off, zero bytes are modified (100% arcade pure).
+/// Real-time in-game Difficulty (Arcade Operator SRAM 0x803807 + Recomp Overdrive), Starting Lives,
+/// Score Extend & Stage 7 TLB Unlock engine — locked to 59.1856 Hz across all modes.
 class Ddp2GameplayRulesEngine {
 public:
     void reset();
 
     /// Tick once per emulated frame right after telemetry update.
-    /// Applies starting lives on new run, score-based 1UP extends, difficulty HP scaling,
-    /// Stage 7 TLB unlock assist, and detects finished runs for LocalScoreboard logging.
+    /// Syncs native IGS Operator difficulty (0x803807), applies Recomp Overdrive rules if enabled,
+    /// starting lives, score-based 1UP extends, Stage 7 TLB assist, and detects finished runs.
     GameplayRuleEvent tick(hw::PgmMachine& machine,
                            const Ddp2LiveTelemetry& tel,
                            const Ddp2RamMap& map,
@@ -184,6 +186,7 @@ private:
     bool     prev_in_game_ = false;
     bool     used_continue_ = false;
     bool     tlb_boost_applied_ = false;
+    int      last_applied_op_diff_ = -1;
     uint64_t peak_run_score_ = 0;
     uint64_t prev_score_ = 0;
     int      peak_stage_ = 1;

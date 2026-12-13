@@ -70,6 +70,7 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
 
     // Gameplay / Difficulty / Extend Settings
     { "Difficulty",                "難易度",              "난이도",              "難度",             "难度" },
+    { "Difficulty Mode",           "難易度モード",         "난이도 모드",         "難度模式",         "难度模式" },
     { "Starting Lives",            "初期残機数",           "시작 잔기",           "初始殘機數",       "初始残机数" },
     { "Bonus Life (Extend)",       "エクステンド",         "보너스 잔기",         "加台獎勵",         "加台奖励" },
     { "Stage 7 Hibachi Unlock",    "7面 秘蜂(真ボス)解放", "7면 히바치 해금",     "第7關 真頭目解鎖",  "第7关 真头目解锁" },
