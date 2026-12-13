@@ -46,7 +46,8 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
         draw_tactical_card(buf, w, h, x, cy, left_w, ch, Theme::kBgCard, Theme::kBorderDim, Theme::kAmber);
 
         int ty = cy + 16;
-        draw_text_shadow(buf, w, h, x + 16, ty, "DODONPACHI II: BEE STORM (2001)", Theme::kAmberBright, 2);
+        draw_hi_text(buf, w, h, x + 16, ty, "DODONPACHI II: BEE STORM (2001)",
+                     0xFFFFF8C4u, 0xFFE08C18u, HiFontSize::Large);
         ty += 28;
         draw_text_shadow(buf, w, h, x + 16, ty, "THE ONLY DONPACHI NOT DEVELOPED BY CAVE - AND THE GAME THAT SAVED THEM!", Theme::kCyan, 1);
         ty += 22;

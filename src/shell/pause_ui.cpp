@@ -200,8 +200,10 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             draw_row_bg(buf, W, H, sx, sy, col_w, card_h, sel);
             char title[32];
             std::snprintf(title, sizeof(title), "SLOT %d", i);
-            draw_text_shadow(buf, W, H, sx + 14, sy + 10, title,
-                             sel ? Theme::kAmberBright : Theme::kTextHi, 2);
+            draw_hi_text(buf, W, H, sx + 14, sy + 11, title,
+                         sel ? 0xFFFFF8C4u : 0xFFFFFFFFu,
+                         sel ? 0xFFE69618u : 0xFFA4B8C4u,
+                         HiFontSize::Medium);
 
             if (is_active) {
                 draw_badge(buf, W, H, sx + 110, sy + 10, "ACTIVE", 0xFF33260Eu, Theme::kAmberBright, 1);
@@ -514,7 +516,8 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             const int mx = (W - mw) / 2, my = (H - mh) / 2;
             draw_tactical_card(buf, W, H, mx, my, mw, mh, 0xFF1A140Cu, Theme::kAmberBright, Theme::kAmberBright);
             const auto act = static_cast<BindableAction>(std::clamp(v.remapping_action, 0, static_cast<int>(kBindableActionCount) - 1));
-            draw_text_shadow(buf, W, H, mx + 26, my + 20, "REBINDING: " + std::string(bindable_action_name(act)), Theme::kAmberBright, 2);
+            draw_hi_text(buf, W, H, mx + 26, my + 20, "REBINDING: " + std::string(bindable_action_name(act)),
+                         0xFFFFF8C4u, 0xFFE69618u, HiFontSize::Large);
             draw_text_shadow(buf, W, H, mx + 26, my + 58, "PRESS ANY KEYBOARD KEY, GAMEPAD BUTTON, OR ARCADE STICK BUTTON", Theme::kTextHi, 1);
             draw_text_shadow(buf, W, H, mx + 26, my + 84, "Press [ESC] to cancel without changing.", Theme::kTextMid, 1);
         }

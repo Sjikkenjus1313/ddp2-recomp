@@ -94,6 +94,7 @@ add_library(ddp2_hw STATIC
     src/shell/i18n.cpp
     src/shell/ui_theme.cpp
     src/shell/about_ui.cpp
+    src/shell/gadget_ui.cpp
     src/shell/pause_ui.cpp
 )
 target_include_directories(ddp2_hw PUBLIC

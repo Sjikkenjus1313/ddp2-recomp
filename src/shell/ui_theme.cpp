@@ -1,7 +1,10 @@
 #include "ddp2/ui_theme.h"
 #include "ddp2/igs023_gfx.h"
+#include "ddp2/ui_hi_font.h"
+#include "ddp2/ui_sprites.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -44,25 +47,6 @@ void draw_hex_outline(uint32_t* buf, int w, int h, int cx, int cy, int r, uint32
     }
     for (int i = 0; i < 6; ++i) {
         draw_line(buf, w, h, vx[i], vy[i], vx[(i + 1) % 6], vy[(i + 1) % 6], col);
-    }
-}
-
-void fill_hex(uint32_t* buf, int w, int h, int cx, int cy, int r, uint32_t top_col, uint32_t bot_col) {
-    const int y0 = std::max(0, cy - r);
-    const int y1 = std::min(h - 1, cy + r);
-    const float hr = static_cast<float>(std::max(1, r));
-    for (int y = y0; y <= y1; ++y) {
-        const float dy = std::abs(static_cast<float>(y - cy));
-        if (dy > hr) continue;
-        // Flat-side pointy-top hex half-width
-        const float half_w = (dy <= hr * 0.5f) ? (hr * 0.866f) : (hr * 0.866f * (1.0f - (dy - hr * 0.5f) / (hr * 0.5f)));
-        const int x0 = std::max(0, cx - static_cast<int>(half_w));
-        const int x1 = std::min(w - 1, cx + static_cast<int>(half_w));
-        const float t = (static_cast<float>(y - (cy - r))) / (2.0f * hr);
-        const uint32_t c = lerp_color(top_col, bot_col, t);
-        for (int x = x0; x <= x1; ++x) {
-            put_pixel_blend(buf, w, h, x, y, c);
-        }
     }
 }
 
@@ -360,17 +344,177 @@ void draw_led_orb(uint32_t* buf, int w, int h, int cx, int cy, int r,
 }
 
 void fill_honeycomb_bg(uint32_t* buf, int w, int h, uint32_t /*base_top*/, uint32_t /*base_bot*/) {
-    static int cached_w = 0;
-    static int cached_h = 0;
-    static std::vector<uint32_t> cache;
+    struct CachedBg {
+        int w = 0;
+        int h = 0;
+        std::vector<uint32_t> pixels;
+    };
+    static std::array<CachedBg, 4> caches{};
+    static size_t next_slot = 0;
 
-    if (cached_w != w || cached_h != h || cache.size() != static_cast<size_t>(w) * static_cast<size_t>(h)) {
-        cached_w = w;
-        cached_h = h;
-        cache.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
-        render_warzone_backdrop_uncached(cache.data(), w, h);
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+    for (auto& c : caches) {
+        if (c.w == w && c.h == h && c.pixels.size() == n) {
+            std::memcpy(buf, c.pixels.data(), n * sizeof(uint32_t));
+            return;
+        }
     }
-    std::memcpy(buf, cache.data(), cache.size() * sizeof(uint32_t));
+    auto& slot = caches[next_slot % caches.size()];
+    next_slot++;
+    slot.w = w;
+    slot.h = h;
+    slot.pixels.resize(n);
+    render_warzone_backdrop_uncached(slot.pixels.data(), w, h);
+    std::memcpy(buf, slot.pixels.data(), n * sizeof(uint32_t));
+}
+
+void draw_steel_rivet(uint32_t* buf, int w, int h, int cx, int cy, bool golden) {
+    draw_rivet(buf, w, h, cx, cy, golden);
+}
+
+void blit_argb_scaled(uint32_t* buf, int w, int h,
+                      int dst_x, int dst_y, int dst_w, int dst_h,
+                      const uint32_t* src, int sw, int sh) {
+    if (!buf || !src || dst_w <= 0 || dst_h <= 0 || sw <= 0 || sh <= 0) return;
+
+    const int x0 = std::max(0, dst_x);
+    const int y0 = std::max(0, dst_y);
+    const int x1 = std::min(w, dst_x + dst_w);
+    const int y1 = std::min(h, dst_y + dst_h);
+
+    for (int py = y0; py < y1; ++py) {
+        const float fy = ((static_cast<float>(py - dst_y) + 0.5f) * static_cast<float>(sh) /
+                          static_cast<float>(dst_h)) - 0.5f;
+        const int sy0 = std::clamp(static_cast<int>(std::floor(fy)), 0, sh - 1);
+        const int sy1 = std::clamp(sy0 + 1, 0, sh - 1);
+        const float wy = std::clamp(fy - static_cast<float>(sy0), 0.0f, 1.0f);
+
+        for (int px = x0; px < x1; ++px) {
+            const float fx = ((static_cast<float>(px - dst_x) + 0.5f) * static_cast<float>(sw) /
+                              static_cast<float>(dst_w)) - 0.5f;
+            const int sx0 = std::clamp(static_cast<int>(std::floor(fx)), 0, sw - 1);
+            const int sx1 = std::clamp(sx0 + 1, 0, sw - 1);
+            const float wx = std::clamp(fx - static_cast<float>(sx0), 0.0f, 1.0f);
+
+            const uint32_t c00 = src[sy0 * sw + sx0];
+            const uint32_t c10 = src[sy0 * sw + sx1];
+            const uint32_t c01 = src[sy1 * sw + sx0];
+            const uint32_t c11 = src[sy1 * sw + sx1];
+
+            const float w00 = (1.0f - wx) * (1.0f - wy);
+            const float w10 = wx * (1.0f - wy);
+            const float w01 = (1.0f - wx) * wy;
+            const float w11 = wx * wy;
+
+            const float a00 = static_cast<float>((c00 >> 24) & 0xFFu);
+            const float a10 = static_cast<float>((c10 >> 24) & 0xFFu);
+            const float a01 = static_cast<float>((c01 >> 24) & 0xFFu);
+            const float a11 = static_cast<float>((c11 >> 24) & 0xFFu);
+
+            const float af = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
+            if (af < 1.0f) continue;
+
+            // Premultiplied-alpha bilinear filtering avoids dark fringes at sprite edges
+            const auto sample_ch = [&](int shift) -> uint32_t {
+                const float num =
+                    static_cast<float>((c00 >> shift) & 0xFFu) * a00 * w00 +
+                    static_cast<float>((c10 >> shift) & 0xFFu) * a10 * w10 +
+                    static_cast<float>((c01 >> shift) & 0xFFu) * a01 * w01 +
+                    static_cast<float>((c11 >> shift) & 0xFFu) * a11 * w11;
+                return static_cast<uint32_t>(std::clamp(num / af, 0.0f, 255.0f));
+            };
+
+            const uint32_t a = static_cast<uint32_t>(std::clamp(af, 0.0f, 255.0f));
+            const uint32_t r = sample_ch(16);
+            const uint32_t g = sample_ch(8);
+            const uint32_t b = sample_ch(0);
+            put_pixel_blend(buf, w, h, px, py, (a << 24) | (r << 16) | (g << 8) | b);
+        }
+    }
+}
+
+namespace {
+bool has_non_ascii(const std::string& s) {
+    for (unsigned char c : s) {
+        if (c >= 0x80u) return true;
+    }
+    return false;
+}
+} // namespace
+
+int measure_hi_text(const std::string& text, HiFontSize sz) {
+    if (has_non_ascii(text)) {
+        return measure_text_argb(text, sz == HiFontSize::Large ? 2 : 1);
+    }
+    const HiGlyph* glyphs = (sz == HiFontSize::Large) ? kHiFontLargeGlyphs : kHiFontMedGlyphs;
+    int total = 0;
+    for (unsigned char c : text) {
+        if (c < 32u || c > 126u) c = '?';
+        total += glyphs[c - 32u].advance;
+    }
+    return total;
+}
+
+void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
+                  const std::string& text, uint32_t top_col, uint32_t bot_col,
+                  HiFontSize sz) {
+    if (!buf || text.empty()) return;
+    if (has_non_ascii(text)) {
+        draw_text_shadow(buf, w, h, x, y, text, top_col, sz == HiFontSize::Large ? 2 : 1);
+        return;
+    }
+
+    const HiGlyph* glyphs = (sz == HiFontSize::Large) ? kHiFontLargeGlyphs : kHiFontMedGlyphs;
+    const uint8_t* alpha  = (sz == HiFontSize::Large) ? kHiFontLargeAlpha  : kHiFontMedAlpha;
+    const int cap_top     = (sz == HiFontSize::Large) ? kHiFontLargeCapTop : kHiFontMedCapTop;
+    const int cap_h       = std::max(1, (sz == HiFontSize::Large) ? kHiFontLargeCapH : kHiFontMedCapH);
+
+    // Align cap-top of the TrueType font directly to 'y' so layout matches bitmap text coordinates!
+    const int base_y = y - cap_top;
+
+    // Pass 1: Crisp dark drop shadow for maximum contrast over CRT grids & metallic plates
+    int pen_x = x;
+    for (unsigned char c : text) {
+        if (c < 32u || c > 126u) c = '?';
+        const HiGlyph& g = glyphs[c - 32u];
+        const uint8_t* src = alpha + g.alpha_offset;
+        const int gx0 = pen_x + g.x_off;
+        const int gy0 = base_y + g.y_off;
+        for (int row = 0; row < g.h; ++row) {
+            for (int col = 0; col < g.w; ++col) {
+                const uint32_t a = src[row * g.w + col];
+                if (a == 0u) continue;
+                const uint32_t sa = (a * 210u) >> 8;
+                put_pixel_blend(buf, w, h, gx0 + col + 1, gy0 + row + 1, (sa << 24) | 0x0004080Au);
+                if (sz == HiFontSize::Large) {
+                    const uint32_t sa2 = (a * 110u) >> 8;
+                    put_pixel_blend(buf, w, h, gx0 + col + 2, gy0 + row + 2, (sa2 << 24) | 0x00020506u);
+                }
+            }
+        }
+        pen_x += g.advance;
+    }
+
+    // Pass 2: Smooth anti-aliased metallic gradient foreground glyph
+    pen_x = x;
+    for (unsigned char c : text) {
+        if (c < 32u || c > 126u) c = '?';
+        const HiGlyph& g = glyphs[c - 32u];
+        const uint8_t* src = alpha + g.alpha_offset;
+        const int gx0 = pen_x + g.x_off;
+        const int gy0 = base_y + g.y_off;
+        for (int row = 0; row < g.h; ++row) {
+            const int py = gy0 + row;
+            const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
+            const uint32_t rgb = lerp_color(top_col, bot_col, t) & 0x00FFFFFFu;
+            for (int col = 0; col < g.w; ++col) {
+                const uint32_t a = src[row * g.w + col];
+                if (a == 0u) continue;
+                put_pixel_blend(buf, w, h, gx0 + col, py, (a << 24) | rgb);
+            }
+        }
+        pen_x += g.advance;
+    }
 }
 
 void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
@@ -576,40 +720,45 @@ void draw_beestorm_header(uint32_t* buf, int w, int h,
     draw_rivet(buf, w, h, w - 11, 9, false);
     draw_rivet(buf, w, h, w - 11, 49, false);
 
-    // Golden Hex-Wasp Medallion Emblem on left
-    draw_wasp_emblem(buf, w, h, 36, 29, 20);
+    // 3D Golden Hex-Wasp Medallion Emblem on left
+    draw_wasp_emblem(buf, w, h, 36, 29, 21);
 
     if (!is_pause_header) {
-        // Stylized Arcade Title: Metallic Silver "DO DONPACHI" + Crimson "II" + Fiery Gold "BEE STORM"
-        const int tx = 68;
+        // Smooth Anti-Aliased Metallic Arcade Title: Silver "DO DONPACHI" + Crimson "II" + Fiery Gold "BEE STORM"
+        const int tx = 70;
         const int ty = 11;
+        const int w_ddp = measure_hi_text("DO DONPACHI", HiFontSize::Large);
+        const int w_ii  = measure_hi_text("II", HiFontSize::Large);
+        const int w_bs  = measure_hi_text("BEE STORM", HiFontSize::Large);
+        const int x_ii  = tx + w_ddp + 7;
+        const int x_bs  = x_ii + w_ii + 9;
+
         // Soft warm fiery glow behind "BEE STORM"
-        for (int gy = ty - 3; gy < ty + 20; ++gy) {
-            for (int gx = tx + 178; gx < tx + 324; ++gx) {
-                const float dx = static_cast<float>(gx - (tx + 250)) / 74.0f;
-                const float dy = static_cast<float>(gy - (ty + 8)) / 13.0f;
+        const int glow_cx = x_bs + w_bs / 2;
+        for (int gy = ty - 4; gy < ty + 20; ++gy) {
+            for (int gx = x_bs - 8; gx < x_bs + w_bs + 10; ++gx) {
+                const float dx = static_cast<float>(gx - glow_cx) / static_cast<float>(std::max(1, w_bs / 2 + 10));
+                const float dy = static_cast<float>(gy - (ty + 7)) / 13.0f;
                 const float d2 = dx * dx + dy * dy;
                 if (d2 < 1.0f) {
-                    const uint32_t a = static_cast<uint32_t>((1.0f - d2) * 58.0f);
+                    const uint32_t a = static_cast<uint32_t>((1.0f - d2) * 62.0f);
                     put_pixel_blend(buf, w, h, gx, gy, (a << 24) | 0x00FF8814u);
                 }
             }
         }
-        draw_text_shadow(buf, w, h, tx, ty, "DO DONPACHI", 0xFFEAF2F8u, 2);
-        // Glowing crimson "II" with golden drop bevel
-        draw_text_argb(buf, w, h, tx + 140, ty + 1, "II", 0xFF701018u, 0, 2);
-        draw_text_shadow(buf, w, h, tx + 139, ty, "II", 0xFFFF384Cu, 2);
-        // Fiery gold "BEE STORM"
-        draw_text_argb(buf, w, h, tx + 176, ty + 2, "BEE STORM", 0xFF7A3A08u, 0, 2);
-        draw_text_shadow(buf, w, h, tx + 175, ty, "BEE STORM", Theme::kAmberBright, 2);
+
+        draw_hi_text(buf, w, h, tx,   ty, "DO DONPACHI", 0xFFFFFFFFu, 0xFF98AEC0u, HiFontSize::Large);
+        draw_hi_text(buf, w, h, x_ii, ty, "II",          0xFFFF7A86u, 0xFFCC182Eu, HiFontSize::Large);
+        draw_hi_text(buf, w, h, x_bs, ty, "BEE STORM",   0xFFFFF4A8u, 0xFFE08814u, HiFontSize::Large);
 
         draw_text_shadow(buf, w, h, tx, 36, subtitle, Theme::kTextMid, 1);
     } else {
-        draw_text_shadow(buf, w, h, 66, 12, "PAUSED - BEE STORM TACTICAL MENU", Theme::kAmberBright, 2);
-        draw_text_shadow(buf, w, h, 66, 36, subtitle, Theme::kTextMid, 1);
+        draw_hi_text(buf, w, h, 68, 12, "PAUSED - BEE STORM TACTICAL MENU",
+                     0xFFFFF4A8u, 0xFFE08814u, HiFontSize::Large);
+        draw_text_shadow(buf, w, h, 68, 36, subtitle, Theme::kTextMid, 1);
     }
 
-    // Right Armored Status Bay (Chamfered Teal-Cyan Steel Box + LED Dots + Bar, like image_2.png!)
+    // Right Armored Status Bay (Chamfered Teal-Cyan Steel Box + LED Dots + Bar, like mockup!)
     if (!status_badge.empty()) {
         const int tw = measure_text_argb(status_badge, 1);
         const int bay_w = std::max(146, tw + 28);
@@ -675,11 +824,17 @@ void draw_launch_plate(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
     draw_rect_outline_argb(buf, w, h, ix, iy, iw, ih, rim_col);
     draw_rect_outline_argb(buf, w, h, ix + 1, iy + 1, iw - 2, ih - 2, enabled ? 0xFF9E6412u : 0xFF701824u);
 
-    // 4. Crisp Bold Title + Prompt Lines
-    const int btn_scale = (measure_text_argb(title, 2) <= iw - 12) ? 2 : 1;
-    const int bw = measure_text_argb(title, btn_scale);
-    draw_text_shadow(buf, w, h, ix + (iw - bw) / 2, iy + (btn_scale == 2 ? 16 : 22),
-                     title, enabled ? 0xFFFFF0A8u : Theme::kCrimson, btn_scale);
+    // 4. Crisp Anti-Aliased Bold Metallic Title + Prompt Lines
+    const HiFontSize fsz = (measure_hi_text(title, HiFontSize::Large) <= iw - 14)
+                               ? HiFontSize::Large
+                               : HiFontSize::Medium;
+    const int bw = measure_hi_text(title, fsz);
+    draw_hi_text(buf, w, h, ix + std::max(4, (iw - bw) / 2),
+                 iy + (fsz == HiFontSize::Large ? 18 : 21),
+                 title,
+                 enabled ? 0xFFFFF8C4u : 0xFFFF7A86u,
+                 enabled ? 0xFFE69618u : 0xFFC81A2Eu,
+                 fsz);
 
     const int s1w = measure_text_argb(sub1, 1);
     draw_text_shadow(buf, w, h, ix + std::max(4, (iw - s1w) / 2), iy + 52, sub1, Theme::kTextHi, 1);
@@ -702,53 +857,11 @@ void draw_steel_footer(uint32_t* buf, int w, int h, const std::string& text, uin
 }
 
 void draw_briefing_fighter(uint32_t* buf, int w, int h, int cx, int cy) {
-    // Glowing tactical radar targeting rings behind fighter (like image_2.png hologram!)
-    for (int deg = 0; deg < 360; deg += 4) {
-        const double rad = deg * 3.14159265358979323846 / 180.0;
-        put_pixel_blend(buf, w, h, cx + static_cast<int>(std::round(38.0 * std::cos(rad))),
-                        cy + static_cast<int>(std::round(38.0 * std::sin(rad))), 0x443CE6E0u);
-        if ((deg % 12) == 0) {
-            put_pixel_blend(buf, w, h, cx + static_cast<int>(std::round(24.0 * std::cos(rad))),
-                            cy + static_cast<int>(std::round(24.0 * std::sin(rad))), 0x55FFB822u);
-        }
-    }
-    draw_line(buf, w, h, cx - 44, cy, cx - 28, cy, 0x553CE6E0u);
-    draw_line(buf, w, h, cx + 28, cy, cx + 44, cy, 0x553CE6E0u);
-
-    // Thruster flame blooms at rear of Type-A Delta Fighter
-    fill_triangle(buf, w, h, cx - 10, cy + 28, cx - 5, cy + 44, cx - 1, cy + 28, 0xCCFF6A18u);
-    fill_triangle(buf, w, h, cx + 1,  cy + 28, cx + 5, cy + 44, cx + 10, cy + 28, 0xCCFF6A18u);
-    fill_triangle(buf, w, h, cx - 8,  cy + 28, cx - 5, cy + 38, cx - 3, cy + 28, 0xEEFFF090u);
-    fill_triangle(buf, w, h, cx + 3,  cy + 28, cx + 5, cy + 38, cx + 8, cy + 28, 0xEEFFF090u);
-
-    // Outer swept crimson/orange armored delta wings
-    fill_triangle(buf, w, h, cx, cy - 30, cx - 38, cy + 24, cx - 6, cy + 18, 0xFFB8242Cu);
-    fill_triangle(buf, w, h, cx, cy - 30, cx + 38, cy + 24, cx + 6, cy + 18, 0xFFD83038u);
-    // Wing golden trim & glowing wireframe highlight edges
-    draw_line(buf, w, h, cx, cy - 32, cx - 38, cy + 24, 0xFFFF9A38u);
-    draw_line(buf, w, h, cx, cy - 32, cx + 38, cy + 24, 0xFFFFC458u);
-    draw_line(buf, w, h, cx - 38, cy + 24, cx - 14, cy + 20, 0xFFFF7828u);
-    draw_line(buf, w, h, cx + 38, cy + 24, cx + 14, cy + 20, 0xFFFF7828u);
-
-    // Forward metallic canards + wingtip cannons
-    fill_triangle(buf, w, h, cx - 6, cy - 12, cx - 22, cy - 2, cx - 8, cy + 2, 0xFFD99824u);
-    fill_triangle(buf, w, h, cx + 6, cy - 12, cx + 22, cy - 2, cx + 8, cy + 2, 0xFFFFB834u);
-    fill_rect_argb(buf, w, h, cx - 36, cy + 14, 3, 14, 0xFF8C9BA8u);
-    fill_rect_argb(buf, w, h, cx + 34, cy + 14, 3, 14, 0xFF8C9BA8u);
-
-    // Central armored fuselage + nose cone + twin engine pods
-    fill_triangle(buf, w, h, cx, cy - 42, cx - 11, cy + 26, cx + 11, cy + 26, 0xFFE23842u);
-    fill_triangle(buf, w, h, cx, cy - 42, cx - 5,  cy + 26, cx + 5,  cy + 26, 0xFFFF7844u);
-    fill_triangle(buf, w, h, cx, cy - 42, cx - 4,  cy - 24, cx + 4,  cy - 24, 0xFFFFD858u);
-    fill_rect_argb(buf, w, h, cx - 12, cy + 16, 7, 13, 0xFF566270u);
-    fill_rect_argb(buf, w, h, cx + 6,  cy + 16, 7, 13, 0xFF566270u);
-    draw_rect_outline_argb(buf, w, h, cx - 12, cy + 16, 7, 13, 0xFFFFB834u);
-    draw_rect_outline_argb(buf, w, h, cx + 6,  cy + 16, 7, 13, 0xFFFFB834u);
-
-    // Glowing cyan/gold cockpit canopy
-    fill_triangle(buf, w, h, cx, cy - 22, cx - 4, cy - 4, cx + 4, cy - 4, 0xFF28C8E0u);
-    fill_triangle(buf, w, h, cx, cy - 20, cx - 2, cy - 8, cx + 2, cy - 8, 0xFFB8FAFFu);
-    draw_line(buf, w, h, cx, cy - 42, cx, cy + 26, 0x66FFE888u);
+    // Blit true 3D glowing holographic Bee Storm fighter centered inside the CRT briefing bay
+    constexpr int kDstW = 84;
+    constexpr int kDstH = 96;
+    blit_argb_scaled(buf, w, h, cx - kDstW / 2, cy - kDstH / 2, kDstW, kDstH,
+                     kFighter3DArgb, kFighter3DW, kFighter3DH);
 }
 
 void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
@@ -769,20 +882,10 @@ void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
 }
 
 void draw_wasp_emblem(uint32_t* buf, int w, int h, int cx, int cy, int radius) {
-    // Golden armored hexagonal medallion (matching Nano Banana top-left Bee emblem!)
-    fill_hex(buf, w, h, cx, cy, radius, 0xFF56380Cu, 0xFF221506u);
-    draw_hex_outline(buf, w, h, cx, cy, radius, Theme::kAmberBright);
-    draw_hex_outline(buf, w, h, cx, cy, radius - 1, Theme::kAmber);
-    draw_hex_outline(buf, w, h, cx, cy, radius - 3, 0xFF7A4E10u);
-
-    // Stylized geometric wasp wings + striped abdomen inside hexagon
-    const int r2 = radius / 2;
-    fill_triangle(buf, w, h, cx, cy - r2 - 2, cx - r2 - 2, cy + 1, cx, cy - 2, 0xEEFFC438u);
-    fill_triangle(buf, w, h, cx, cy - r2 - 2, cx + r2 + 2, cy + 1, cx, cy - 2, 0xEEFFE888u);
-    fill_triangle(buf, w, h, cx, cy + r2 + 3, cx - r2 / 2 - 1, cy - 1, cx + r2 / 2 + 1, cy - 1, 0xEEFF9820u);
-    fill_rect_argb(buf, w, h, cx - 3, cy + 2, 7, 2, 0xFF281606u);
-    fill_rect_argb(buf, w, h, cx - 2, cy + 6, 5, 2, 0xFF281606u);
-    put_px(buf, w, h, cx, cy - 3, 0xFFFFFFFFu);
+    // True 3D Golden Hex-Wasp Medallion scaled smoothly with bilinear filtering
+    const int dst_sz = std::max(16, radius * 2 + 8);
+    blit_argb_scaled(buf, w, h, cx - dst_sz / 2, cy - dst_sz / 2, dst_sz, dst_sz,
+                     kBeeMedallionArgb, kBeeMedallionW, kBeeMedallionH);
 }
 
 void draw_ship_diagram(uint32_t* buf, int w, int h, int x, int y, int rw, int rh, int ship_idx) {

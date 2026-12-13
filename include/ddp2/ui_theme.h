@@ -55,6 +55,29 @@ void fill_honeycomb_bg(uint32_t* buf, int w, int h, uint32_t base_top = 0xFF1412
 void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
                         uint32_t bg_col, uint32_t border_col, uint32_t top_accent = 0);
 
+/// Size selector for the embedded anti-aliased TrueType big UI font.
+enum class HiFontSize {
+    Large,  // ~19px bold (Launcher/Pause headers, LAUNCH GAME, modal titles)
+    Medium, // ~14px bold (M2 Sidebar header & big scores, Pause SLOT titles)
+};
+
+/// Measure pixel width of text in the embedded anti-aliased big font (falls back cleanly for non-ASCII UTF-8).
+int measure_hi_text(const std::string& text, HiFontSize sz = HiFontSize::Large);
+
+/// Draw crisp, anti-aliased, vertically gradient-shaded metallic big text with drop shadow.
+/// Automatically falls back to the embedded CJK/bitmap font if text contains non-ASCII UTF-8 bytes.
+void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
+                  const std::string& text, uint32_t top_col, uint32_t bot_col,
+                  HiFontSize sz = HiFontSize::Large);
+
+/// Blit an ARGB8888 sprite with smooth bilinear scaling and alpha blending.
+void blit_argb_scaled(uint32_t* buf, int w, int h,
+                      int dst_x, int dst_y, int dst_w, int dst_h,
+                      const uint32_t* src, int sw, int sh);
+
+/// Draw a machined metallic steel or golden rivet.
+void draw_steel_rivet(uint32_t* buf, int w, int h, int cx, int cy, bool golden = false);
+
 /// Draw crisp drop-shadowed text using the built-in 5x7 / embedded 12x12 CJK font.
 void draw_text_shadow(uint32_t* buf, int w, int h, int x, int y,
                       const std::string& text, uint32_t fg, int scale = 1);
@@ -67,7 +90,7 @@ void draw_badge(uint32_t* buf, int w, int h, int x, int y,
 void draw_tab_bar(uint32_t* buf, int w, int h, int x, int y, int total_w, int tab_h,
                   const char* const* labels, int count, int active_idx);
 
-/// Draw the armored gunmetal header bulkhead with Bee Storm stylized logo, wasp medallion, and LED status bay.
+/// Draw the armored gunmetal header bulkhead with Bee Storm stylized logo, 3D wasp medallion, and LED status bay.
 void draw_beestorm_header(uint32_t* buf, int w, int h,
                           const std::string& subtitle,
                           const std::string& status_badge,
@@ -82,14 +105,14 @@ void draw_launch_plate(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
 /// Draw the bottom riveted gunmetal status bar with hazard trim.
 void draw_steel_footer(uint32_t* buf, int w, int h, const std::string& text, uint32_t fg_col);
 
-/// Draw a detailed glowing Type-A Bee Storm Delta Fighter inside the briefing CRT panel.
+/// Draw the 3D glowing holographic Bee Storm Delta Fighter inside the briefing CRT panel.
 void draw_briefing_fighter(uint32_t* buf, int w, int h, int cx, int cy);
 
 /// Draw a segmented tactical progress / zoom / volume slider bar.
 void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
                      float frac, uint32_t fill_col, uint32_t bg_col = 0xFF071613u);
 
-/// Draw the geometric Bee Storm Hex-Wasp tactical medallion emblem.
+/// Draw the 3D Golden Hex-Wasp tactical medallion emblem.
 void draw_wasp_emblem(uint32_t* buf, int w, int h, int cx, int cy, int radius);
 
 /// Draw a crisp procedural ship silhouette + weapon arc diagram:

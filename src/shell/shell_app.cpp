@@ -2,6 +2,7 @@
 #include "ddp2/about_ui.h"
 #include "ddp2/app_icon_rgba.h"
 #include "ddp2/ddp2_gadgets.h"
+#include "ddp2/gadget_ui.h"
 #include "ddp2/gfx_filter.h"
 #include "ddp2/i18n.h"
 #include "ddp2/igs023_gfx.h"
@@ -11,6 +12,7 @@
 #include "ddp2/replay.h"
 #include "ddp2/scoreboard.h"
 #include "ddp2/soundtrack.h"
+#include "ddp2/ui_theme.h"
 
 #include <SDL.h>
 
@@ -134,18 +136,6 @@ void draw_outline_argb(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
     fill_rect_argb(buf, w, h, x + rw - 1, y, 1, rh, col);
 }
 
-std::string format_commas(uint64_t val) {
-    std::string raw = std::to_string(val);
-    std::string out;
-    out.reserve(raw.size() + raw.size() / 3);
-    const size_t n = raw.size();
-    for (size_t i = 0; i < n; ++i) {
-        if (i > 0 && ((n - i) % 3) == 0) out.push_back(',');
-        out.push_back(raw[i]);
-    }
-    return out;
-}
-
 void draw_hitbox_overlay(uint32_t* buf, int dw, int dh, bool tate,
                          const std::vector<hw::Igs023Video::SpriteBox>& boxes) {
     for (const auto& b : boxes) {
@@ -241,364 +231,6 @@ void draw_scanlines_overlay(SDL_Renderer* renderer, const SDL_Rect& dst_rect,
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
 
-// Miniature glowing fighter icon for the M2 Left Sidebar LIVES display (11x9)
-void draw_mini_ship_icon(uint32_t* buf, int w, int h, int x, int y, uint32_t body_col, uint32_t wing_col) {
-    fill_rect_argb(buf, w, h, x + 5, y + 0, 1, 2, 0xFFFFFFFFu); // Nose tip
-    fill_rect_argb(buf, w, h, x + 4, y + 2, 3, 5, body_col);    // Fuselage
-    fill_rect_argb(buf, w, h, x + 2, y + 4, 7, 2, wing_col);    // Mid wings
-    fill_rect_argb(buf, w, h, x + 0, y + 6, 11, 2, wing_col);   // Swept wingtips
-    fill_rect_argb(buf, w, h, x + 4, y + 7, 3, 2, kColRed);     // Thruster glow
-}
-
-// ============================================================================
-// M2 ShotTriggers-Style Left Sidebar (240x480)
-// ============================================================================
-void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
-                              const Ddp2LiveTelemetry& tel, const Ddp2StageRecords& rec,
-                              int active_slot, const StateSlotMeta& active_slot_meta,
-                              PracticeSpeed spd, AutofireRate af, bool hitbox, ScanlineMode crt,
-                              bool integer_scale, GameDifficulty diff, DifficultyMode diff_mode, UiLanguage lang) {
-    std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
-    draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
-
-    // Header banner
-    fill_rect_argb(buf, kSideW, kSideH, 1, 1, kSideW - 2, 42, kColPanel);
-    fill_rect_argb(buf, kSideW, kSideH, 1, 43, kSideW - 2, 2, kColAccent);
-    draw_text_argb(buf, kSideW, kSideH, 10, 7, "DODONPACHI II", kColTitle, 0, 2);
-    char sub[64];
-    std::snprintf(sub, sizeof(sub), "V%u %s %s:%s",
-                  game_version_number(roms.version), region_to_short_code(roms.region),
-                  difficulty_mode_short(diff_mode), difficulty_short(diff));
-    draw_text_argb(buf, kSideW, kSideH, 10, 28, sub, kColCyan, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 182, 28, tel.is_native ? "NATIVE" : "SHELL",
-                   tel.is_native ? kColGreen : kColAccent, 0, 1);
-
-    // Card 1: Score & Stage Personal Best Tracker (y: 50..196)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 50, kSideW - 16, 146, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 50, kSideW - 16, 146, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 50, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 54, tr(StrId::GadScorePb, lang), kColAccent, 0, 1);
-
-    if (tel.ram_calibrated && tel.in_game) {
-        draw_text_argb(buf, kSideW, kSideH, 14, 71, tr(StrId::GadTotalScore, lang), kColTextDim, 0, 1);
-        const std::string sc = format_commas(tel.score);
-        draw_text_argb(buf, kSideW, kSideH, 14, 82, sc.c_str(), kColTitle, 0, 2);
-
-        draw_text_argb(buf, kSideW, kSideH, 14, 101, tr(StrId::GadHiScore, lang), kColTextDim, 0, 1);
-        const std::string hi = format_commas(tel.hiscore);
-        draw_text_argb(buf, kSideW, kSideH, 14, 111, hi.c_str(), kColGreen, 0, 1);
-
-        const size_t sidx = static_cast<size_t>(std::clamp(tel.stage, 1, 7) - 1);
-        const uint64_t pb = rec.stage_best_score[sidx];
-        char st_lbl[48];
-        std::snprintf(st_lbl, sizeof(st_lbl), "STAGE %d  NOW / BEST", tel.stage);
-        draw_text_argb(buf, kSideW, kSideH, 14, 125, st_lbl, kColCyan, 0, 1);
-        const std::string sline = format_commas(rec.current_stage_score) + " / " + format_commas(pb);
-        draw_text_argb(buf, kSideW, kSideH, 14, 136, sline.c_str(), kColText, 0, 1);
-
-        if (pb > 0) {
-            const bool ahead = (rec.current_stage_score >= pb);
-            const uint64_t diff_pts = ahead ? (rec.current_stage_score - pb) : (pb - rec.current_stage_score);
-            const std::string dstr = (ahead ? "NEW PB! +" : "TO PB -") + format_commas(diff_pts);
-            draw_text_argb(buf, kSideW, kSideH, 14, 149, dstr.c_str(), ahead ? kColGreen : kColAccent, 0, 1);
-        }
-
-        // TLB 400,000,000 Unlock Meter (Stage 7 Hibachi!)
-        draw_text_argb(buf, kSideW, kSideH, 14, 165, "STAGE 7 TLB (400M)", kColTextDim, 0, 1);
-        const int bar_w = kSideW - 30;
-        const int fill_w = static_cast<int>(std::min<uint64_t>(tel.score, 400000000ull) *
-                                            static_cast<uint64_t>(bar_w) / 400000000ull);
-        fill_rect_argb(buf, kSideW, kSideH, 14, 177, bar_w, 10, 0xFF1A2233u);
-        fill_rect_argb(buf, kSideW, kSideH, 14, 177, fill_w, 10, (tel.score >= 400000000ull) ? kColGreen : kColAccent);
-        draw_outline_argb(buf, kSideW, kSideH, 14, 177, bar_w, 10, kColBorder);
-    } else if (tel.ram_calibrated) {
-        draw_text_argb(buf, kSideW, kSideH, 14, 74, tr(StrId::GadHiScore, lang), kColTextDim, 0, 1);
-        const std::string hi = format_commas(rec.all_time_high_score);
-        draw_text_argb(buf, kSideW, kSideH, 14, 86, hi.c_str(), kColGreen, 0, 2);
-
-        draw_text_argb(buf, kSideW, kSideH, 14, 112, "LIVE TELEMETRY: ARMED", kColCyan, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 126, "TITLE / ATTRACT STANDBY", kColText, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 142, "Insert Coin & Press Start", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 156, "to begin Stage PB & Score", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 170, "live tracking!", kColTextDim, 0, 1);
-    } else {
-        draw_text_argb(buf, kSideW, kSideH, 14, 74, tr(StrId::GadHiScore, lang), kColTextDim, 0, 1);
-        const std::string hi = format_commas(rec.all_time_high_score);
-        draw_text_argb(buf, kSideW, kSideH, 14, 86, hi.c_str(), kColGreen, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 108, "READY FOR RAM MAP", kColText, 0, 1);
-    }
-
-    // Card 2: Ship Status, Prominent LIVES (with Ship Icons), Shot Power & Armament (y: 202..338)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 202, kSideW - 16, 136, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 202, kSideW - 16, 136, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 202, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 206, tr(StrId::GadShotPower, lang), kColAccent, 0, 1);
-
-    const bool live_ship = tel.ram_calibrated && tel.in_game;
-    const int plv = live_ship ? tel.power_level : 1;
-    const int pneed = 4 - plv;
-    for (int i = 0; i < 4; ++i) {
-        const int bx = 14 + i * 54;
-        const bool lit = live_ship && (i < plv);
-        const uint32_t col = (i == 3) ? kColRed : ((i == 2) ? kColAccent : kColGreen);
-        fill_rect_argb(buf, kSideW, kSideH, bx, 224, 48, 18, lit ? col : 0xFF1A2233u);
-        draw_outline_argb(buf, kSideW, kSideH, bx, 224, 48, 18, lit ? 0xFFFFFFFFu : kColBorder);
-        const char* plbl = (i == 3) ? "MAX" : (i == 2 ? "LV3" : (i == 1 ? "LV2" : "LV1"));
-        draw_text_argb(buf, kSideW, kSideH, bx + 14, 229, plbl, lit ? 0xFF0A0E17u : kColTextDim, 0, 1);
-    }
-
-    if (live_ship) {
-        char ptxt[48];
-        if (pneed <= 0) {
-            std::snprintf(ptxt, sizeof(ptxt), "MAX POWER (LV 4/4)  %d HIT", tel.chain_hits);
-        } else {
-            std::snprintf(ptxt, sizeof(ptxt), "LV %d/4 (+%d TO MAX) %d HIT", plv, pneed, tel.chain_hits);
-        }
-        draw_text_argb(buf, kSideW, kSideH, 14, 248, ptxt, (pneed <= 0) ? kColRed : kColTitle, 0, 1);
-
-        // Prominent LIVES Left Row with miniature fighter icons (Active Ship + Reserve Ships!)
-        const int total_ships = tel.lives + 1; // HUD reserve lives + current active ship
-        fill_rect_argb(buf, kSideW, kSideH, 14, 262, kSideW - 28, 22, 0xFF151E30u);
-        draw_outline_argb(buf, kSideW, kSideH, 14, 262, kSideW - 28, 22,
-                          (total_ships <= 1) ? kColRed : kColAccent);
-        draw_text_argb(buf, kSideW, kSideH, 20, 269, tr(StrId::GadLives, lang), kColTitle, 0, 1);
-        const int icons_shown = std::min(total_ships, 6);
-        for (int s = 0; s < icons_shown; ++s) {
-            draw_mini_ship_icon(buf, kSideW, kSideH, 74 + s * 17, 268,
-                                (total_ships <= 1) ? kColRed : kColTitle,
-                                (total_ships <= 1) ? 0xFFFF8888u : kColCyan);
-        }
-        char scnt[24];
-        std::snprintf(scnt, sizeof(scnt), "x%d", total_ships);
-        draw_text_argb(buf, kSideW, kSideH, 198, 269, scnt,
-                       (total_ships <= 1) ? kColRed : kColGreen, 0, 1);
-
-        // Bomb Stock (0..5)
-        draw_text_argb(buf, kSideW, kSideH, 14, 293, tr(StrId::GadBombs, lang), kColTextDim, 0, 1);
-        for (int b = 0; b < 5; ++b) {
-            fill_rect_argb(buf, kSideW, kSideH, 68 + b * 24, 292, 20, 10, (b < tel.bombs) ? kColCyan : 0xFF1A2233u);
-            draw_outline_argb(buf, kSideW, kSideH, 68 + b * 24, 292, 20, 10, kColBorder);
-        }
-
-        // Energy / Bomb Charge bar
-        draw_text_argb(buf, kSideW, kSideH, 14, 314, tr(StrId::GadEnergy, lang), kColTextDim, 0, 1);
-        fill_rect_argb(buf, kSideW, kSideH, 68, 314, 150, 10, 0xFF1A2233u);
-        fill_rect_argb(buf, kSideW, kSideH, 68, 314, (150 * tel.energy_pct) / 100, 10,
-                       (tel.energy_pct >= 100) ? kColAccent : kColGreen);
-        draw_outline_argb(buf, kSideW, kSideH, 68, 314, 150, 10, kColBorder);
-    } else {
-        draw_text_argb(buf, kSideW, kSideH, 14, 254, "DDP2 POWER: 4 LEVELS", kColText, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 270, "Start LV1 -> +3 'P' = MAX", kColCyan, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 288, "Lives, Bombs & Energy", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 304, "display live during play!", kColTextDim, 0, 1);
-    }
-
-    // Card 3: Active Savestate Slot & QoL Controls (y: 344..472)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 344, kSideW - 16, 128, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 344, kSideW - 16, 128, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 344, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 348, tr(StrId::GadSavestatePractice, lang), kColAccent, 0, 1);
-
-    char slot_hdr[48];
-    std::snprintf(slot_hdr, sizeof(slot_hdr), "ACTIVE SLOT: %d", active_slot);
-    fill_rect_argb(buf, kSideW, kSideH, 14, 366, kSideW - 28, 32, kColRowSel);
-    draw_outline_argb(buf, kSideW, kSideH, 14, 366, kSideW - 28, 32, kColAccent);
-    draw_text_argb(buf, kSideW, kSideH, 20, 371, slot_hdr, kColTitle, 0, 1);
-    if (active_slot_meta.exists) {
-        draw_text_argb(buf, kSideW, kSideH, 148, 371, "[SAVED]", kColGreen, 0, 1);
-        char sdet[48];
-        std::snprintf(sdet, sizeof(sdet), "F:%llu  %s",
-                      static_cast<unsigned long long>(active_slot_meta.frame_count),
-                      active_slot_meta.timestamp_str.c_str());
-        draw_text_argb(buf, kSideW, kSideH, 20, 384, sdet, kColCyan, 0, 1);
-    } else {
-        draw_text_argb(buf, kSideW, kSideH, 148, 371, "[EMPTY]", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 20, 384, "Press F1/L3 or ESC Menu", kColTextDim, 0, 1);
-    }
-
-    char q1[64], q2[64];
-    std::snprintf(q1, sizeof(q1), "SPEED: %-4s   AUTO: %-4s",
-                  practice_speed_short(spd), autofire_rate_short(af));
-    std::snprintf(q2, sizeof(q2), "HB:%-3s  CRT:%-3s  INT:%-3s",
-                  hitbox ? "ON" : "OFF",
-                  (crt == ScanlineMode::Off) ? "OFF" : (crt == ScanlineMode::Subtle ? "25%" : "50%"),
-                  integer_scale ? "ON" : "FIT");
-    draw_text_argb(buf, kSideW, kSideH, 14, 406, q1, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 420, q2, kColCyan, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 439, "ESC/P: Tactical Pause Menu", kColTitle, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 453, "F1/L3 Save  F9/R3 Load", kColTextDim, 0, 1);
-}
-
-// ============================================================================
-// M2 ShotTriggers-Style Right Sidebar (240x480)
-// ============================================================================
-void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
-                               const Ddp2StageRecords& rec, const hw::PgmInputState& in,
-                               bool rapid_active, int volume_percent, bool muted,
-                               int now_playing_track, DifficultyMode diff_mode,
-                               GameDifficulty diff, UiLanguage lang) {
-    std::fill(buf, buf + static_cast<size_t>(kSideW) * kSideH, kColBg);
-    draw_outline_argb(buf, kSideW, kSideH, 0, 0, kSideW, kSideH, kColBorder);
-
-    // Card 1: Boss / Midboss Vitality Meter (y: 8..112)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 104, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 104, tel.boss_active ? kColRed : kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 8, kSideW - 16, 16, kColPanelAlt);
-    char boss_hdr_buf[48];
-    const char* boss_hdr = tr(StrId::GadBossVitality, lang);
-    if (tel.boss_active) {
-        if (tel.boss_is_stage_boss) {
-            if (tel.boss_phase >= 2) {
-                std::snprintf(boss_hdr_buf, sizeof(boss_hdr_buf), "STAGE BOSS [PH %d]", tel.boss_phase);
-                boss_hdr = boss_hdr_buf;
-            } else {
-                boss_hdr = "STAGE BOSS VITALITY";
-            }
-        } else {
-            boss_hdr = "MIDBOSS VITALITY";
-        }
-    }
-    draw_text_argb(buf, kSideW, kSideH, 14, 12, boss_hdr,
-                   tel.boss_active ? kColRed : kColAccent, 0, 1);
-
-    constexpr int kSegs = 20;
-    const int lit_segs = tel.boss_active ? ((tel.boss_hp_pct * kSegs + 99) / 100) : 0;
-    for (int i = 0; i < kSegs; ++i) {
-        const int sx = 14 + i * 10;
-        const bool lit = (i < lit_segs);
-        const uint32_t col = (tel.boss_hp_pct <= 25) ? kColRed
-                           : (tel.boss_hp_pct <= 60) ? kColAccent : kColGreen;
-        fill_rect_argb(buf, kSideW, kSideH, sx, 32, 8, 26, lit ? col : 0xFF1A2233u);
-    }
-    draw_outline_argb(buf, kSideW, kSideH, 12, 30, 204, 30, kColBorder);
-
-    if (tel.boss_active) {
-        char btxt[64];
-        std::snprintf(btxt, sizeof(btxt), "VITALITY: %3d%% (%d/%d)",
-                      tel.boss_hp_pct, tel.boss_hp, tel.boss_max_hp);
-        draw_text_argb(buf, kSideW, kSideH, 14, 68, btxt,
-                       (tel.boss_hp_pct <= 25) ? kColRed : kColTitle, 0, 1);
-        char stxt[64];
-        uint32_t scol = kColGreen;
-        if (tel.boss_hp <= 0) {
-            std::snprintf(stxt, sizeof(stxt), "PHASE TRANSITION...");
-            scol = kColAccent;
-        } else if (tel.boss_hp_pct <= 20) {
-            std::snprintf(stxt, sizeof(stxt), "WARNING: ALMOST DESTROYED!");
-            scol = kColRed;
-        } else if (tel.boss_parts_alive > 0) {
-            std::snprintf(stxt, sizeof(stxt), "CORE LOCKED  (PARTS: %d)", tel.boss_parts_alive);
-        } else {
-            std::snprintf(stxt, sizeof(stxt), "ENGAGING TARGET...");
-        }
-        draw_text_argb(buf, kSideW, kSideH, 14, 84, stxt, scol, 0, 1);
-    } else if (tel.ram_calibrated) {
-        draw_text_argb(buf, kSideW, kSideH, 14, 70, "STANDBY - NO BOSS ACTIVE", kColTextDim, 0, 1);
-        draw_text_argb(buf, kSideW, kSideH, 14, 86, "Auto-locks on Mid/End Boss", kColCyan, 0, 1);
-    } else {
-        draw_text_argb(buf, kSideW, kSideH, 14, 70, "BOSS HP METER STANDBY", kColTitle, 0, 1);
-    }
-
-    // Card 2: 7-Stage Progress & Per-Stage Personal Bests (y: 118..302)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 184, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 184, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 118, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 122, tr(StrId::GadStageLadder, lang), kColAccent, 0, 1);
-    {
-        char dtag[32];
-        std::snprintf(dtag, sizeof(dtag), "[%s:%s]",
-                      difficulty_mode_short(diff_mode), difficulty_short(diff));
-        const int tw = measure_text_argb(dtag, 1);
-        draw_text_argb(buf, kSideW, kSideH, std::max(130, kSideW - 12 - tw), 122, dtag, kColCyan, 0, 1);
-    }
-
-    for (int st = 1; st <= 7; ++st) {
-        const int ry = 138 + (st - 1) * 23;
-        const bool active = tel.ram_calibrated && tel.in_game && (st == tel.stage);
-        if (active) {
-            fill_rect_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColRowSel);
-            draw_outline_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColAccent);
-        } else if ((st & 1) == 0) {
-            fill_rect_argb(buf, kSideW, kSideH, 12, ry, kSideW - 24, 20, kColPanelAlt);
-        }
-        char slbl[48];
-        std::snprintf(slbl, sizeof(slbl), "%sS%d %.12s", active ? ">" : " ", st, ddp2_stage_name(st));
-        draw_text_argb(buf, kSideW, kSideH, 14, ry + 6, slbl, active ? kColTitle : kColText, 0, 1);
-
-        const uint64_t pb = rec.stage_best_score[static_cast<size_t>(st - 1)];
-        char pbl[24];
-        if (pb > 0) {
-            if (pb >= 10000000ull) {
-                std::snprintf(pbl, sizeof(pbl), "%llu.%lluM",
-                              static_cast<unsigned long long>(pb / 1000000ull),
-                              static_cast<unsigned long long>((pb / 100000ull) % 10ull));
-            } else if (pb >= 1000000ull) {
-                std::snprintf(pbl, sizeof(pbl), "%llu.%02lluM",
-                              static_cast<unsigned long long>(pb / 1000000ull),
-                              static_cast<unsigned long long>((pb / 10000ull) % 100ull));
-            } else if (pb >= 1000ull) {
-                std::snprintf(pbl, sizeof(pbl), "%lluK", static_cast<unsigned long long>(pb / 1000ull));
-            } else {
-                std::snprintf(pbl, sizeof(pbl), "%llu", static_cast<unsigned long long>(pb));
-            }
-        } else {
-            std::snprintf(pbl, sizeof(pbl), "---");
-        }
-        draw_text_argb(buf, kSideW, kSideH, 180, ry + 6, pbl, pb > 0 ? kColGreen : kColTextDim, 0, 1);
-    }
-
-    // Card 3: Live Arcade Input Monitor + Live "Now Playing" Soundtrack Ticker (y: 308..472)
-    fill_rect_argb(buf, kSideW, kSideH, 8, 308, kSideW - 16, 164, kColPanel);
-    draw_outline_argb(buf, kSideW, kSideH, 8, 308, kSideW - 16, 164, kColBorder);
-    fill_rect_argb(buf, kSideW, kSideH, 8, 308, kSideW - 16, 16, kColPanelAlt);
-    draw_text_argb(buf, kSideW, kSideH, 14, 312, tr(StrId::GadInputMonitor, lang), kColAccent, 0, 1);
-
-    // 8-Way Arcade Stick Gate
-    const int gx = 20, gy = 332;
-    fill_rect_argb(buf, kSideW, kSideH, gx, gy, 54, 54, 0xFF0E1420u);
-    draw_outline_argb(buf, kSideW, kSideH, gx, gy, 54, 54, kColBorder);
-    const uint32_t d_off = 0xFF232E42u;
-    fill_rect_argb(buf, kSideW, kSideH, gx + 20, gy + 4,  14, 14, in.p1_up    ? kColAccent : d_off);
-    fill_rect_argb(buf, kSideW, kSideH, gx + 20, gy + 36, 14, 14, in.p1_down  ? kColAccent : d_off);
-    fill_rect_argb(buf, kSideW, kSideH, gx + 4,  gy + 20, 14, 14, in.p1_left  ? kColAccent : d_off);
-    fill_rect_argb(buf, kSideW, kSideH, gx + 36, gy + 20, 14, 14, in.p1_right ? kColAccent : d_off);
-    const int dx = (in.p1_right ? 8 : 0) - (in.p1_left ? 8 : 0);
-    const int dy = (in.p1_down  ? 8 : 0) - (in.p1_up   ? 8 : 0);
-    fill_rect_argb(buf, kSideW, kSideH, gx + 21 + dx, gy + 21 + dy, 12, 12, kColRed);
-    draw_outline_argb(buf, kSideW, kSideH, gx + 21 + dx, gy + 21 + dy, 12, 12, 0xFFFFFFFFu);
-
-    auto draw_big_btn = [&](int bx, int by, const char* lbl, bool active, uint32_t col) {
-        fill_rect_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? col : 0xFF1A2233u);
-        draw_outline_argb(buf, kSideW, kSideH, bx, by, 58, 22, active ? 0xFFFFFFFFu : kColBorder);
-        draw_text_argb(buf, kSideW, kSideH, bx + 6, by + 7, lbl, active ? 0xFF0A0E17u : kColTextDim, 0, 1);
-    };
-    draw_big_btn(88,  332, "A: SHOT", in.p1_b1, kColRed);
-    draw_big_btn(156, 332, "B: BOMB", in.p1_b2, kColGreen);
-    draw_big_btn(88,  362, "C: ENRG", in.p1_b3, kColCyan);
-    draw_big_btn(156, 362, "R: AUTO", rapid_active, kColTitle);
-
-    // Live "NOW PLAYING" Official Soundtrack Ticker (SCDC-00126)
-    const auto& trk = soundtrack_catalog()[static_cast<size_t>(std::clamp(now_playing_track, 0, kSoundtrackCount - 1))];
-    fill_rect_argb(buf, kSideW, kSideH, 14, 394, kSideW - 28, 36, 0xFF131B2Cu);
-    draw_outline_argb(buf, kSideW, kSideH, 14, 394, kSideW - 28, 36, kColAccent);
-    char np_hdr[48];
-    std::snprintf(np_hdr, sizeof(np_hdr), "%s #%02d", tr(StrId::GadNowPlaying, lang), trk.track_num);
-    draw_text_argb(buf, kSideW, kSideH, 20, 399, np_hdr, kColAccent, 0, 1);
-    std::string np_title = soundtrack_display_title(now_playing_track, lang);
-    if (lang != UiLanguage::Japanese && np_title.size() > 32u) {
-        np_title = np_title.substr(0, 31) + ".";
-    }
-    draw_text_argb(buf, kSideW, kSideH, 20, 414, np_title, kColCyan, 0, 1);
-
-    // Clean compact FPS / Volume & Shortcut Footer
-    char ftxt[64];
-    std::snprintf(ftxt, sizeof(ftxt), "FPS:%4.1f     VOL:%s",
-                  tel.fps,
-                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
-    draw_text_argb(buf, kSideW, kSideH, 14, 439, ftxt, kColText, 0, 1);
-    draw_text_argb(buf, kSideW, kSideH, 14, 454, "ESC:Menu  U:HD  Alt+Ent:Full", kColTextDim, 0, 1);
-}
-
 constexpr int kOpActionCount = 10;
 
 // ============================================================================
@@ -607,25 +239,28 @@ constexpr int kOpActionCount = 10;
 void render_operator_menu(uint32_t* buf, int sel_idx, const LoadedRomSet& roms,
                           const hw::PgmInputState& inputs, int nv_snap_count,
                           const std::string& last_nv_snap) {
-    std::fill(buf, buf + static_cast<size_t>(kMenuW) * kMenuH, kColBg);
-    draw_outline_argb(buf, kMenuW, kMenuH, 0, 0, kMenuW, kMenuH, kColCyan);
-    draw_outline_argb(buf, kMenuW, kMenuH, 1, 1, kMenuW - 2, kMenuH - 2, kColCyan);
+    ui::fill_honeycomb_bg(buf, kMenuW, kMenuH);
 
-    // Header
-    fill_rect_argb(buf, kMenuW, kMenuH, 2, 2, kMenuW - 4, 38, kColPanel);
-    fill_rect_argb(buf, kMenuW, kMenuH, 2, 40, kMenuW - 4, 2, kColCyan);
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 10, "ARCADE OPERATOR MENU", kColTitle, 0, 2);
+    // Armored Header Bulkhead
+    ui::fill_vgrad(buf, kMenuW, kMenuH, 0, 0, kMenuW, 44, 0xFF2D3640u, 0xFF141A20u);
+    ui::fill_vgrad(buf, kMenuW, kMenuH, 5, 4, kMenuW - 10, 35, 0xFF151E25u, 0xFF0C1216u);
+    draw_outline_argb(buf, kMenuW, kMenuH, 5, 4, kMenuW - 10, 35, 0xFF42505Eu);
+    fill_rect_argb(buf, kMenuW, kMenuH, 0, 0, kMenuW, 2, 0xFF7B8A9Au);
+    fill_rect_argb(buf, kMenuW, kMenuH, 0, 42, kMenuW, 2, 0xFF0A0D10u);
+    ui::draw_wasp_emblem(buf, kMenuW, kMenuH, 24, 22, 13);
+    ui::draw_hi_text(buf, kMenuW, kMenuH, 46, 12, "ARCADE OPERATOR MENU",
+                     0xFFFFF8C4u, 0xFFE69618u, ui::HiFontSize::Large);
 
     char rbadge[48];
     std::snprintf(rbadge, sizeof(rbadge), "PGM %s  V%u %s",
                   roms.set_name.c_str(), game_version_number(roms.version),
                   region_to_short_code(roms.region));
-    draw_text_argb(buf, kMenuW, kMenuH, 420, 16, rbadge, kColCyan, 0, 1);
+    ui::draw_badge(buf, kMenuW, kMenuH, 444, 14, rbadge, 0xFF0E2923u, ui::Theme::kCyan, 1);
 
-    // Left Panel: DIP Switches + NVRAM Settings + Operator Tools (x: 14..364, y: 60..378)
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 48, "HARDWARE DIP SWITCHES & GAME SETUP", kColAccent, 0, 1);
-    fill_rect_argb(buf, kMenuW, kMenuH, 14, 60, 350, 318, kColPanel);
-    draw_outline_argb(buf, kMenuW, kMenuH, 14, 60, 350, 318, kColBorder);
+    // Left Panel: DIP Switches + NVRAM Settings + Operator Tools (x: 12..366, y: 52..382)
+    ui::draw_tactical_card(buf, kMenuW, kMenuH, 12, 52, 354, 330,
+                           ui::Theme::kBgPanel, ui::Theme::kBorderAmber, ui::Theme::kAmber);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 20, 60, "HARDWARE DIP SWITCHES & GAME SETUP", ui::Theme::kAmberBright, 1);
 
     struct OpRow {
         const char* name;
@@ -647,29 +282,29 @@ void render_operator_menu(uint32_t* buf, int sel_idx, const LoadedRomSet& roms,
     };
 
     for (int i = 0; i < kOpActionCount; ++i) {
-        const int ry = 68 + i * 30;
+        const int ry = 76 + i * 30;
         const bool sel = (i == sel_idx);
         if (sel) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 20, ry, 338, 25, kColRowSel);
-            draw_outline_argb(buf, kMenuW, kMenuH, 20, ry, 338, 25, kColAccent);
+            ui::fill_vgrad(buf, kMenuW, kMenuH, 18, ry, 342, 25, 0xFF423010u, 0xFF221808u);
+            draw_outline_argb(buf, kMenuW, kMenuH, 18, ry, 342, 25, ui::Theme::kAmberBright);
         } else if ((i & 1) == 1) {
-            fill_rect_argb(buf, kMenuW, kMenuH, 20, ry, 338, 25, kColPanelAlt);
+            fill_rect_argb(buf, kMenuW, kMenuH, 18, ry, 342, 25, 0xFF102822u);
         }
         if (rows[i].is_action) {
-            draw_text_argb(buf, kMenuW, kMenuH, 28, ry + 8, rows[i].name,
-                           sel ? kColTitle : rows[i].val_col, 0, 1);
+            ui::draw_text_shadow(buf, kMenuW, kMenuH, 26, ry + 8, rows[i].name,
+                                 sel ? ui::Theme::kAmberBright : rows[i].val_col, 1);
         } else {
-            draw_text_argb(buf, kMenuW, kMenuH, 28, ry + 8, rows[i].name,
-                           sel ? kColTitle : kColText, 0, 1);
-            draw_text_argb(buf, kMenuW, kMenuH, 206, ry + 8, rows[i].val,
-                           rows[i].val_col, 0, 1);
+            ui::draw_text_shadow(buf, kMenuW, kMenuH, 26, ry + 8, rows[i].name,
+                                 sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
+            ui::draw_text_shadow(buf, kMenuW, kMenuH, 206, ry + 8, rows[i].val,
+                                 rows[i].val_col, 1);
         }
     }
 
-    // Right Panel: Live Hardware DIP Status & NVRAM Calibration Guide (x: 374..586, y: 60..378)
-    draw_text_argb(buf, kMenuW, kMenuH, 376, 48, "PGM HARDWARE & NVRAM INFO", kColCyan, 0, 1);
-    fill_rect_argb(buf, kMenuW, kMenuH, 374, 60, 212, 318, kColPanel);
-    draw_outline_argb(buf, kMenuW, kMenuH, 374, 60, 212, 318, kColBorder);
+    // Right Panel: Live Hardware DIP Status & NVRAM Calibration Guide (x: 374..588, y: 52..382)
+    ui::draw_tactical_card(buf, kMenuW, kMenuH, 374, 52, 214, 330,
+                           ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kCyan);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 60, "PGM HARDWARE & NVRAM INFO", ui::Theme::kCyan, 1);
 
     uint16_t dsw = 0xFFFFu;
     if (inputs.dip_service)   dsw &= ~0x0001u;
@@ -680,37 +315,36 @@ void render_operator_menu(uint32_t* buf, int sel_idx, const LoadedRomSet& roms,
 
     char dsw_str[48];
     std::snprintf(dsw_str, sizeof(dsw_str), "PORT 0xC08006: 0x%04X", dsw);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 72, "LIVE PGM DIP SWITCHES", kColAccent, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 86, dsw_str, kColGreen, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 102, "Changes take effect on", kColTextDim, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 114, "hardware immediately &", kColTextDim, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 126, "save to ddp2_config.ini.", kColTextDim, 0, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 80, "LIVE PGM DIP SWITCHES", ui::Theme::kAmberBright, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 94, dsw_str, ui::Theme::kEmerald, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 110, "Changes take effect on", ui::Theme::kTextDim, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 122, "hardware immediately &", ui::Theme::kTextDim, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 134, "save to ddp2_config.ini.", ui::Theme::kTextDim, 1);
 
-    fill_rect_argb(buf, kMenuW, kMenuH, 384, 146, 192, 1, kColBorder);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 156, "DIFFICULTY / LIVES / 1UP", kColCyan, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 172, "Stored in PGM battery RAM", kColText, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 184, "(ddp2.nv) with checksum.", kColText, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 202, "To enable direct sliders:", kColAccent, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 216, "1. Save NVRAM Snapshot 0", kColTextDim, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 228, "2. Open Raw Test Menu &", kColTextDim, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 240, "   change Diff/Lives/1UP", kColTextDim, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 252, "3. Save NVRAM Snapshot 1", kColTextDim, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 266, "All changes in Raw Test", kColGreen, 0, 1);
-    draw_text_argb(buf, kMenuW, kMenuH, 384, 278, "Menu auto-save to .nv!", kColGreen, 0, 1);
+    fill_rect_argb(buf, kMenuW, kMenuH, 384, 154, 194, 1, ui::Theme::kBorderDim);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 164, "DIFFICULTY / LIVES / 1UP", ui::Theme::kCyan, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 180, "Stored in PGM battery RAM", ui::Theme::kTextHi, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 192, "(ddp2.nv) with checksum.", ui::Theme::kTextHi, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 210, "To enable direct sliders:", ui::Theme::kAmberBright, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 224, "1. Save NVRAM Snapshot 0", ui::Theme::kTextDim, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 236, "2. Open Raw Test Menu &", ui::Theme::kTextDim, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 248, "   change Diff/Lives/1UP", ui::Theme::kTextDim, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 260, "3. Save NVRAM Snapshot 1", ui::Theme::kTextDim, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 274, "All changes in Raw Test", ui::Theme::kEmerald, 1);
+    ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 286, "Menu auto-save to .nv!", ui::Theme::kEmerald, 1);
 
     if (nv_snap_count > 0 && !last_nv_snap.empty()) {
-        fill_rect_argb(buf, kMenuW, kMenuH, 384, 300, 192, 1, kColBorder);
+        fill_rect_argb(buf, kMenuW, kMenuH, 384, 306, 194, 1, ui::Theme::kBorderDim);
         char sinfo[48];
         std::snprintf(sinfo, sizeof(sinfo), "SNAPSHOTS SAVED: %d", nv_snap_count);
-        draw_text_argb(buf, kMenuW, kMenuH, 384, 310, sinfo, kColGreen, 0, 1);
-        draw_text_argb(buf, kMenuW, kMenuH, 384, 326, last_nv_snap.c_str(), kColCyan, 0, 1);
+        ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 316, sinfo, ui::Theme::kEmerald, 1);
+        ui::draw_text_shadow(buf, kMenuW, kMenuH, 384, 332, last_nv_snap.c_str(), ui::Theme::kCyan, 1);
     }
 
-    // Footer hints
-    fill_rect_argb(buf, kMenuW, kMenuH, 2, 388, kMenuW - 4, 30, kColPanel);
-    draw_text_argb(buf, kMenuW, kMenuH, 16, 398,
-                   "STICK/DPAD: Move   LEFT/RIGHT/A/ENTER: Toggle/Run   ESC/B/F2: Close",
-                   kColTextDim, 0, 1);
+    // Bottom Armored Footer Bar
+    ui::draw_steel_footer(buf, kMenuW, kMenuH,
+                          "STICK/DPAD: Move   LEFT/RIGHT/A/ENTER: Toggle/Run   ESC/B/F2: Close",
+                          ui::Theme::kTextMid);
 }
 
 struct MenuNavRepeater {
@@ -2467,18 +2101,18 @@ int ShellApp::run() {
         static uint32_t side_render_tick = 0;
         if (show_sidebars) {
             if ((side_render_tick++ % 3u) == 0u || paused_) {
-                render_left_gadget_panel(left_side_buf.data(), roms_,
-                                         tracker.telemetry(), tracker.records(),
-                                         state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
-                                         practice_speed_, autofire_rate_, hitbox_overlay_,
-                                         scanlines_, integer_scaling_,
-                                         difficulty_, difficulty_mode_, resolved_lang);
-                render_right_gadget_panel(right_side_buf.data(),
-                                          tracker.telemetry(), tracker.records(),
-                                          machine_.inputs(), rapid_fire_held,
-                                          volume_percent_, muted_,
-                                          now_playing_track, difficulty_mode_,
-                                          difficulty_, resolved_lang);
+                ui::render_left_gadget_panel(left_side_buf.data(), roms_,
+                                             tracker.telemetry(), tracker.records(),
+                                             state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
+                                             practice_speed_, autofire_rate_, hitbox_overlay_,
+                                             scanlines_, integer_scaling_,
+                                             difficulty_, difficulty_mode_, resolved_lang);
+                ui::render_right_gadget_panel(right_side_buf.data(),
+                                              tracker.telemetry(), tracker.records(),
+                                              machine_.inputs(), rapid_fire_held,
+                                              volume_percent_, muted_,
+                                              now_playing_track, difficulty_mode_,
+                                              difficulty_, resolved_lang);
 
                 SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
                 SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
