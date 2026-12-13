@@ -28,19 +28,19 @@ namespace ddp2 {
 
 namespace {
 
-// Palette matching the arcade cabinet Launcher UI (ARGB8888)
-constexpr uint32_t kColBg         = 0xFF0A0E17u;
-constexpr uint32_t kColPanel      = 0xFF121927u;
-constexpr uint32_t kColPanelAlt   = 0xFF182235u;
-constexpr uint32_t kColBorder     = 0xFF2B3B58u;
-constexpr uint32_t kColAccent     = 0xFFFFB300u; // Bee gold
-constexpr uint32_t kColTitle      = 0xFFFFD54Fu;
-constexpr uint32_t kColText       = 0xFFE6EDF7u;
-constexpr uint32_t kColTextDim    = 0xFF7D8DA8u;
-constexpr uint32_t kColGreen      = 0xFF3DDB6Eu;
-constexpr uint32_t kColCyan       = 0xFF4FC3F7u;
-constexpr uint32_t kColRed        = 0xFFFF5252u;
-constexpr uint32_t kColRowSel     = 0xFF23334Eu;
+// Palette matching the Armored Gunmetal + CRT Tactical Radar Launcher UI (ARGB8888)
+constexpr uint32_t kColBg         = 0xFF0B1014u;
+constexpr uint32_t kColPanel      = 0xFF0B1F1Bu;
+constexpr uint32_t kColPanelAlt   = 0xFF142E28u;
+constexpr uint32_t kColBorder     = 0xFF495664u;
+constexpr uint32_t kColAccent     = 0xFFFFB822u; // Bee gold
+constexpr uint32_t kColTitle      = 0xFFFFE57Cu;
+constexpr uint32_t kColText       = 0xFFF2F7F5u;
+constexpr uint32_t kColTextDim    = 0xFF729088u;
+constexpr uint32_t kColGreen      = 0xFF44F29Cu;
+constexpr uint32_t kColCyan       = 0xFF3CE6E0u;
+constexpr uint32_t kColRed        = 0xFFFF3A4Eu;
+constexpr uint32_t kColRowSel     = 0xFF2E220Du;
 
 constexpr int kSideW = 240;
 constexpr int kSideH = 480;

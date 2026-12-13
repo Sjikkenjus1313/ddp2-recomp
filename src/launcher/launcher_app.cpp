@@ -582,15 +582,7 @@ LauncherSelection LauncherApp::run_once() {
         // ====================================================================
         ui::fill_honeycomb_bg(canvas.data(), kCanvasW, kCanvasH);
 
-        // Header banner
-        ui::fill_vgrad(canvas.data(), kCanvasW, kCanvasH, 0, 3, kCanvasW, 56, 0xFF1A1610u, 0xFF0E121Cu);
-        ui::draw_wasp_emblem(canvas.data(), kCanvasW, kCanvasH, 34, 31, 20);
-        ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 66, 12,
-                             "DODONPACHI II : BEE STORM", ui::Theme::kAmberBright, 2);
-        ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 66, 36,
-                             "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.2", ui::Theme::kTextMid, 1);
-
-        // Ready counter badge on top right
+        // Armored Steel Header Bulkhead with Stylized Bee Storm Logo & LED Status Bay
         char rbuf[48];
         if (module_count_ > 0) {
             std::snprintf(rbuf, sizeof(rbuf), "%d READY (%d NATIVE)",
@@ -600,12 +592,11 @@ LauncherSelection LauncherApp::run_once() {
             std::snprintf(rbuf, sizeof(rbuf), "%d READY (PGM SHELL)",
                           catalog.ready_native_count + catalog.ready_shell_count);
         }
-        const int badge_x = kCanvasW - (measure_text_argb(rbuf, 1) + 28);
-        ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, badge_x, 20, rbuf,
-                       module_count_ > 0 ? 0xFF14281Eu : 0xFF102230u,
-                       module_count_ > 0 ? ui::Theme::kEmerald : ui::Theme::kCyan, 1);
+        ui::draw_beestorm_header(canvas.data(), kCanvasW, kCanvasH,
+                                 "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.2",
+                                 rbuf, module_count_ > 0, false);
 
-        // Top 4-Tab Localized Navigation Bar
+        // Top 4-Tab Localized Armored Navigation Bar
         const char* tab_labels[kTabCount] = {
             tr(StrId::TabPlay, ui_lang),
             tr(StrId::TabSettings, ui_lang),
@@ -616,7 +607,7 @@ LauncherSelection LauncherApp::run_once() {
                          tab_labels, kTabCount, active_tab);
 
         if (active_tab == kTabPlay) {
-            // 3x6 Version x Region Grid (Spacious, ultra-clear!)
+            // 3x6 Version x Region Grid (Armored Riveted Steel + CRT Radar Green + Corner LED Orbs!)
             static constexpr const char* kVerTitles[3] = {
                 "VER. 102  (RECOMMENDED - 4-BTN OPTION CYCLE)",
                 "VER. 101  (SUMMER 2001 REVISION)",
@@ -629,7 +620,7 @@ LauncherSelection LauncherApp::run_once() {
             for (int r = 0; r < 3; ++r) {
                 const int ry = 110 + r * 84;
                 ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, grid_x, ry,
-                                     kVerTitles[r], (r == 0) ? ui::Theme::kAmberBright : ui::Theme::kTextMid, 1);
+                                     kVerTitles[r], (r == 0) ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
 
                 for (int c = 0; c < 6; ++c) {
                     const int idx = r * 6 + c;
@@ -654,31 +645,49 @@ LauncherSelection LauncherApp::run_once() {
 
                     ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, cx, cy, cell_w, ch, bg, border, accent);
 
+                    // Signature glowing 3D machined corner LED orb (matching Nano Banana mockups!)
+                    if (is_sel) {
+                        ui::draw_led_orb(canvas.data(), kCanvasW, kCanvasH, cx + cell_w - 14, cy + 15, 5,
+                                         0xFFFFF4A8u, 0xFFFF9818u);
+                    } else if (e.status == SetAvailability::ReadyNative) {
+                        ui::draw_led_orb(canvas.data(), kCanvasW, kCanvasH, cx + cell_w - 14, cy + 15, 5,
+                                         0xFFFFE680u, 0xFFE68A14u);
+                    } else if (e.status == SetAvailability::ReadyShell) {
+                        ui::draw_led_orb(canvas.data(), kCanvasW, kCanvasH, cx + cell_w - 14, cy + 15, 5,
+                                         0xFF88FAFFu, 0xFF20A8C8u);
+                    } else {
+                        ui::draw_led_orb(canvas.data(), kCanvasW, kCanvasH, cx + cell_w - 14, cy + 15, 4,
+                                         0xFF88323Cu, 0xFF42141Au);
+                    }
+
                     const std::string reg_name = region_to_string(e.spec.region);
                     ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 10,
                                          reg_name, is_sel ? ui::Theme::kAmberBright : ui::Theme::kTextHi, 1);
                     ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 23,
-                                         e.spec.mame_set_name, ui::Theme::kTextDim, 1);
+                                         e.spec.mame_set_name, is_sel ? ui::Theme::kTextHi : ui::Theme::kTextMid, 1);
 
                     if (e.status == SetAvailability::ReadyNative) {
                         ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
-                                       "NATIVE C++", 0xFF102A1Du, ui::Theme::kEmerald, 1);
+                                       "NATIVE C++", 0xFF0A2A1Eu, ui::Theme::kEmerald, 1);
                     } else if (e.status == SetAvailability::ReadyShell) {
                         ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
-                                       tr(StrId::ValReady, ui_lang), 0xFF102230u, ui::Theme::kCyan, 1);
+                                       tr(StrId::ValReady, ui_lang), 0xFF0C282Eu, ui::Theme::kCyan, 1);
                     } else {
                         ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, cx + 10, cy + 38,
-                                       tr(StrId::ValMissing, ui_lang), 0xFF281216u, ui::Theme::kCrimson, 1);
+                                       tr(StrId::ValMissing, ui_lang), 0xFF2A1016u, ui::Theme::kCrimson, 1);
                     }
                 }
             }
 
-            // Bottom Selected Set Briefing Card + Big PLAY Button
+            // Bottom Selected Set Briefing CRT Panel + Type-A Fighter Emblem + Armored LAUNCH Plate
             const auto& sel = catalog.sets[static_cast<size_t>(selected_set)];
             const int bot_y = 374;
             const int bot_h = 114;
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, bot_y, 576, bot_h,
                                    ui::Theme::kBgPanel, ui::Theme::kBorderAmber, ui::Theme::kAmber);
+            // Glowing Type-A Delta Fighter tactical schematic inside right side of briefing CRT
+            ui::draw_briefing_fighter(canvas.data(), kCanvasW, kCanvasH, 552, bot_y + 56);
+
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 10,
                                  std::string(sel.spec.title), ui::Theme::kAmberBright, 1);
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 25,
@@ -700,8 +709,8 @@ LauncherSelection LauncherApp::run_once() {
 
             char disp_buf[144];
             std::snprintf(disp_buf, sizeof(disp_buf),
-                          "DISPLAY: %s | %s (%s) | Zoom %d%% | Filter: %s | Gadgets: %s",
-                          config_.fullscreen ? "Fullscreen" : "Windowed",
+                          "DISPLAY: %s | %s (%s) | %d%% | %s | Side:%s",
+                          config_.fullscreen ? "Full" : "Win",
                           config_.tate_mode ? "TATE" : "Land",
                           tate_rotation_short(config_.tate_rotation),
                           config_.display_zoom_percent,
@@ -711,24 +720,15 @@ LauncherSelection LauncherApp::run_once() {
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 38, bot_y + 93,
                                  "ROM DIR: " + rom_dir_.string(), ui::Theme::kTextDim, 1);
 
-            // Prominent LAUNCH button card
+            // Prominent Armored Hazard-Striped LAUNCH GAME Button Plate
             const bool can_play = (sel.status != SetAvailability::MissingRom);
-            ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 612, bot_y, 224, bot_h,
-                                   can_play ? 0xFF2E220Eu : 0xFF1E1418u,
-                                   can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson,
-                                   can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson);
             const std::string btn_lbl = can_play ? tr(StrId::LauncherLaunchGame, ui_lang)
                                                  : tr(StrId::ValMissing, ui_lang);
-            const int btn_scale = (measure_text_argb(btn_lbl, 2) <= 204) ? 2 : 1;
-            const int btn_w = measure_text_argb(btn_lbl, btn_scale);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH,
-                                 612 + (224 - btn_w) / 2, bot_y + (btn_scale == 2 ? 28 : 34),
-                                 btn_lbl, can_play ? ui::Theme::kAmberBright : ui::Theme::kCrimson, btn_scale);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 640, bot_y + 66,
-                                 can_play ? "[ENTER / A / START]" : "Add legal ROMs to roms/",
-                                 ui::Theme::kTextHi, 1);
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 652, bot_y + 84,
-                                 "[F5] Rescan ROM Folder", ui::Theme::kTextMid, 1);
+            ui::draw_launch_plate(canvas.data(), kCanvasW, kCanvasH, 612, bot_y, 224, bot_h,
+                                  btn_lbl,
+                                  can_play ? "[ENTER / A / START]" : "Add legal ROMs to roms/",
+                                  "[F5] Rescan ROM Folder",
+                                  can_play);
         } else if (active_tab == kTabSettings) {
             // Spacious scrollable Settings Tab (19 Gameplay, Language, Display & Audio options)
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376,
@@ -951,15 +951,13 @@ LauncherSelection LauncherApp::run_once() {
             ui::render_about_game_panel(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376, about_page);
         }
 
-        // Status banner or clean footer
-        fill_rect_argb(canvas.data(), kCanvasW, kCanvasH, 0, kCanvasH - 34, kCanvasW, 31, 0xFF0C101Au);
+        // Riveted armored steel footer bar
         if (!status_banner.empty() && static_cast<int32_t>(status_expire_ms - now) > 0) {
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 24, kCanvasH - 23,
-                                 status_banner, ui::Theme::kAmberBright, 1);
+            ui::draw_steel_footer(canvas.data(), kCanvasW, kCanvasH, status_banner, ui::Theme::kAmberBright);
         } else {
-            ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH, 24, kCanvasH - 23,
-                                 "LB/RB or Q/E: Switch Tab   ARROWS/STICK: Navigate   ENTER/A: Launch/Toggle   ESC/B: Exit",
-                                 ui::Theme::kTextMid, 1);
+            ui::draw_steel_footer(canvas.data(), kCanvasW, kCanvasH,
+                                  "LB/RB or Q/E: Switch Tab   ARROWS/STICK: Navigate   ENTER/A: Launch/Toggle   ESC/B: Exit",
+                                  ui::Theme::kTextMid);
         }
 
         // Aspect-fit letterboxed present into resizable window

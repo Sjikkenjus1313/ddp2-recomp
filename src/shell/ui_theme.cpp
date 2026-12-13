@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <vector>
 
 namespace ddp2::ui {
 
@@ -17,6 +19,14 @@ inline uint32_t lerp_color(uint32_t c0, uint32_t c1, float t) {
         return static_cast<uint32_t>(std::clamp(va + (vb - va) * t, 0.0f, 255.0f)) << shift;
     };
     return 0xFF000000u | ch(c0, c1, 16) | ch(c0, c1, 8) | ch(c0, c1, 0);
+}
+
+inline uint32_t add_glow(uint32_t base, uint32_t glow_rgb, float intensity) {
+    if (intensity <= 0.0f) return base;
+    const int r = std::min(255, static_cast<int>((base >> 16) & 0xFFu) + static_cast<int>(((glow_rgb >> 16) & 0xFFu) * intensity));
+    const int g = std::min(255, static_cast<int>((base >>  8) & 0xFFu) + static_cast<int>(((glow_rgb >>  8) & 0xFFu) * intensity));
+    const int b = std::min(255, static_cast<int>((base      ) & 0xFFu) + static_cast<int>(((glow_rgb      ) & 0xFFu) * intensity));
+    return 0xFF000000u | (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b);
 }
 
 inline void put_px(uint32_t* buf, int w, int h, int x, int y, uint32_t col) {
@@ -34,6 +44,25 @@ void draw_hex_outline(uint32_t* buf, int w, int h, int cx, int cy, int r, uint32
     }
     for (int i = 0; i < 6; ++i) {
         draw_line(buf, w, h, vx[i], vy[i], vx[(i + 1) % 6], vy[(i + 1) % 6], col);
+    }
+}
+
+void fill_hex(uint32_t* buf, int w, int h, int cx, int cy, int r, uint32_t top_col, uint32_t bot_col) {
+    const int y0 = std::max(0, cy - r);
+    const int y1 = std::min(h - 1, cy + r);
+    const float hr = static_cast<float>(std::max(1, r));
+    for (int y = y0; y <= y1; ++y) {
+        const float dy = std::abs(static_cast<float>(y - cy));
+        if (dy > hr) continue;
+        // Flat-side pointy-top hex half-width
+        const float half_w = (dy <= hr * 0.5f) ? (hr * 0.866f) : (hr * 0.866f * (1.0f - (dy - hr * 0.5f) / (hr * 0.5f)));
+        const int x0 = std::max(0, cx - static_cast<int>(half_w));
+        const int x1 = std::min(w - 1, cx + static_cast<int>(half_w));
+        const float t = (static_cast<float>(y - (cy - r))) / (2.0f * hr);
+        const uint32_t c = lerp_color(top_col, bot_col, t);
+        for (int x = x0; x <= x1; ++x) {
+            put_pixel_blend(buf, w, h, x, y, c);
+        }
     }
 }
 
@@ -59,6 +88,171 @@ void fill_triangle(uint32_t* buf, int w, int h,
             }
         }
     }
+}
+
+void draw_rivet(uint32_t* buf, int w, int h, int cx, int cy, bool golden) {
+    // Machined metallic rivet: dark recess ring + specular steel/gold center
+    const uint32_t ring = golden ? 0xFF3E2406u : 0xFF141A20u;
+    const uint32_t body = golden ? 0xFFD99B28u : 0xFF5D6A78u;
+    const uint32_t spec = golden ? 0xFFFFF2B0u : 0xFFAAB8C6u;
+    fill_rect_argb(buf, w, h, cx - 2, cy - 2, 5, 5, ring);
+    fill_rect_argb(buf, w, h, cx - 1, cy - 1, 3, 3, body);
+    put_px(buf, w, h, cx - 1, cy - 1, spec);
+}
+
+void fill_chamfered_rect_vgrad(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
+                               int chamfer, uint32_t top_col, uint32_t bot_col) {
+    if (rw <= 0 || rh <= 0) return;
+    const int c = std::clamp(chamfer, 0, std::min(rw, rh) / 3);
+    for (int dy = 0; dy < rh; ++dy) {
+        const int py = y + dy;
+        if (py < 0 || py >= h) continue;
+        int inset = 0;
+        if (dy < c) inset = c - dy;
+        else if (dy >= rh - c) inset = dy - (rh - c - 1);
+        const int x0 = std::max(0, x + inset);
+        const int x1 = std::min(w, x + rw - inset);
+        const float t = (rh > 1) ? static_cast<float>(dy) / static_cast<float>(rh - 1) : 0.0f;
+        const uint32_t col = lerp_color(top_col, bot_col, t);
+        uint32_t* row = buf + py * w;
+        for (int px = x0; px < x1; ++px) {
+            row[px] = col;
+        }
+    }
+}
+
+void draw_chamfered_outline(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
+                            int chamfer, uint32_t top_col, uint32_t bot_col) {
+    const int c = std::clamp(chamfer, 0, std::min(rw, rh) / 3);
+    const int x1 = x + rw - 1;
+    const int y1 = y + rh - 1;
+    // Top & left specular highlights
+    draw_line(buf, w, h, x + c, y, x1 - c, y, top_col);
+    draw_line(buf, w, h, x, y + c, x, y1 - c, top_col);
+    draw_line(buf, w, h, x, y + c, x + c, y, top_col);
+    draw_line(buf, w, h, x1 - c, y, x1, y + c, top_col);
+    // Bottom & right deep shadows
+    draw_line(buf, w, h, x + c, y1, x1 - c, y1, bot_col);
+    draw_line(buf, w, h, x1, y + c, x1, y1 - c, bot_col);
+    draw_line(buf, w, h, x, y1 - c, x + c, y1, bot_col);
+    draw_line(buf, w, h, x1 - c, y1, x1, y1 - c, bot_col);
+}
+
+// Fast deterministic PRNG for cached burning-city backdrop & embers
+inline uint32_t hash32(uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+
+void render_warzone_backdrop_uncached(uint32_t* buf, int w, int h) {
+    // 1. Smoky war-torn twilight sky + dramatic fiery inferno blooms (matching Nano Banana mockups!)
+    const float fw = static_cast<float>(std::max(1, w));
+    const float fh = static_cast<float>(std::max(1, h));
+
+    struct Bloom { float cx, cy, rx, ry, power; uint32_t col; };
+    const Bloom blooms[5] = {
+        { 0.72f * fw, 0.44f * fh, 0.34f * fw, 0.32f * fh, 0.85f, 0x00FF7B1Cu }, // Main right inferno fireball
+        { 0.86f * fw, 0.56f * fh, 0.28f * fw, 0.28f * fh, 0.70f, 0x00FF4A10u }, // Lower-right blazing city fire
+        { 0.50f * fw, 0.62f * fh, 0.32f * fw, 0.25f * fh, 0.48f, 0x00D8420Cu }, // Mid horizon embers
+        { 0.20f * fw, 0.72f * fh, 0.26f * fw, 0.26f * fh, 0.35f, 0x00B83410u }, // Left skyline glow
+        { 0.74f * fw, 0.14f * fh, 0.12f * fw, 0.12f * fh, 0.38f, 0x00FF9628u }, // High aerial explosion flash
+    };
+
+    for (int y = 0; y < h; ++y) {
+        const float ty = static_cast<float>(y) / fh;
+        // Base smoky dark-charcoal-to-ember gradient
+        const uint32_t row_base = lerp_color(0xFF141518u, 0xFF1E110Cu, ty);
+        uint32_t* row = buf + y * w;
+        for (int x = 0; x < w; ++x) {
+            uint32_t c = row_base;
+            for (const auto& b : blooms) {
+                const float dx = (static_cast<float>(x) - b.cx) / b.rx;
+                const float dy = (static_cast<float>(y) - b.cy) / b.ry;
+                const float d2 = dx * dx + dy * dy;
+                if (d2 < 1.35f) {
+                    const float falloff = std::max(0.0f, 1.0f - std::sqrt(d2) / 1.16f);
+                    const float k = falloff * falloff * b.power;
+                    c = add_glow(c, b.col, k);
+                }
+            }
+            // Subtle warm core flare inside main fireball
+            {
+                const float dx = (static_cast<float>(x) - 0.73f * fw) / (0.14f * fw);
+                const float dy = (static_cast<float>(y) - 0.46f * fh) / (0.13f * fh);
+                const float d2 = dx * dx + dy * dy;
+                if (d2 < 1.0f) {
+                    const float k = (1.0f - d2) * (1.0f - d2) * 0.55f;
+                    c = add_glow(c, 0x00FFE47Au, k);
+                }
+            }
+            // Subtle vignette toward extreme edges
+            const float ex = (static_cast<float>(x) / fw - 0.5f) * 2.0f;
+            const float ey = (static_cast<float>(y) / fh - 0.5f) * 2.0f;
+            const float vig = std::clamp(1.0f - (ex * ex * 0.20f + ey * ey * 0.22f), 0.55f, 1.0f);
+            const uint32_t r = static_cast<uint32_t>(((c >> 16) & 0xFFu) * vig);
+            const uint32_t g = static_cast<uint32_t>(((c >>  8) & 0xFFu) * vig);
+            const uint32_t bl = static_cast<uint32_t>((c & 0xFFu) * vig);
+            row[x] = 0xFF000000u | (r << 16) | (g << 8) | bl;
+        }
+    }
+
+    // 2. Dark silhouetted futuristic skyscrapers / bombed-out city skyline along lower half
+    int bx = 0;
+    uint32_t seed = 0xDD022001u;
+    while (bx < w) {
+        seed = hash32(seed + 17u);
+        const int bw = 18 + static_cast<int>(seed % 34u);
+        seed = hash32(seed + 31u);
+        const int bh = static_cast<int>(fh * (0.16f + static_cast<float>(seed % 36u) / 100.0f));
+        const int top_y = h - bh;
+        // Distant silhouette darker near bottom, warm rim on top edge
+        fill_vgrad(buf, w, h, bx, top_y, bw - 2, bh, 0xFF1A1210u, 0xFF0A0809u);
+        // Subtle lit window dots on buildings
+        for (int wy = top_y + 6; wy < h - 38; wy += 8) {
+            for (int wx = bx + 3; wx < bx + bw - 5; wx += 6) {
+                if ((hash32(static_cast<uint32_t>(wx * 73 + wy * 131)) & 7u) == 0u) {
+                    put_pixel_blend(buf, w, h, wx, wy, 0x66FF9E3Au);
+                    put_pixel_blend(buf, w, h, wx + 1, wy, 0x44FF7220u);
+                }
+            }
+        }
+        bx += bw;
+    }
+
+    // 3. Subtle translucent amber/emerald honeycomb tactical overlay mesh
+    constexpr int kR = 26;
+    const int dx = 45;
+    const int dy = 39;
+    const uint32_t hex_col = 0x2268D89Cu;
+    for (int row = -1; row * dy < h + kR * 2; ++row) {
+        const int offset_x = (row & 1) ? (dx / 2) : 0;
+        for (int col = -1; col * dx < w + kR * 2; ++col) {
+            draw_hex_outline(buf, w, h, col * dx + offset_x, row * dy, kR, hex_col);
+        }
+    }
+
+    // 4. Floating glowing fire sparks / rising battle embers
+    for (int i = 0; i < 64; ++i) {
+        const uint32_t h1 = hash32(0xBEE50000u + static_cast<uint32_t>(i) * 97u);
+        const uint32_t h2 = hash32(h1 ^ 0xA55A1234u);
+        const int sx = static_cast<int>(h1 % static_cast<uint32_t>(w));
+        const int sy = static_cast<int>(h2 % static_cast<uint32_t>(h));
+        const bool bright = ((h1 >> 20) & 3u) == 0u;
+        put_pixel_blend(buf, w, h, sx, sy, bright ? 0xDDFFE070u : 0x99FF8224u);
+        if (bright) {
+            put_pixel_blend(buf, w, h, sx + 1, sy, 0x77FF9020u);
+            put_pixel_blend(buf, w, h, sx, sy + 1, 0x77FF6014u);
+        }
+    }
+
+    // 5. Armored top & bottom steel rail accents
+    fill_rect_argb(buf, w, h, 0, 0, w, 3, Theme::kSteelLight);
+    fill_rect_argb(buf, w, h, 0, 3, w, 2, Theme::kSteelDark);
+    fill_rect_argb(buf, w, h, 0, h - 3, w, 3, Theme::kSteelDark);
 }
 
 } // namespace
@@ -110,54 +304,177 @@ void fill_vgrad(uint32_t* buf, int w, int h, int x, int y, int rw, int rh, uint3
     }
 }
 
-void fill_honeycomb_bg(uint32_t* buf, int w, int h, uint32_t base_top, uint32_t base_bot) {
-    fill_vgrad(buf, w, h, 0, 0, w, h, base_top, base_bot);
-
-    // Subtle Bee Storm amber-tinted hexagonal honeycomb grid
-    constexpr int kR = 24;
-    const int dx = 42;
-    const int dy = 36;
-    const uint32_t hex_col = 0x26FFB822u; // translucent warm amber
-    for (int row = -1; row * dy < h + kR * 2; ++row) {
-        const int offset_x = (row & 1) ? (dx / 2) : 0;
-        for (int col = -1; col * dx < w + kR * 2; ++col) {
-            draw_hex_outline(buf, w, h, col * dx + offset_x, row * dy, kR, hex_col);
+void draw_hazard_stripes(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
+                         uint32_t col_a, uint32_t col_b, int period) {
+    if (rw <= 0 || rh <= 0 || period < 2) return;
+    const int y0 = std::max(0, y);
+    const int y1 = std::min(h, y + rh);
+    const int x0 = std::max(0, x);
+    const int x1 = std::min(w, x + rw);
+    const int half = period / 2;
+    for (int py = y0; py < y1; ++py) {
+        uint32_t* row = buf + py * w;
+        for (int px = x0; px < x1; ++px) {
+            const int v = ((px + py) % period + period) % period;
+            row[px] = (v < half) ? col_a : col_b;
         }
     }
+}
 
-    // Subtle top & bottom amber glow trim bars
-    fill_rect_argb(buf, w, h, 0, 0, w, 3, Theme::kAmber);
-    fill_rect_argb(buf, w, h, 0, 3, w, 2, 0xFF4A330Cu);
-    fill_rect_argb(buf, w, h, 0, h - 3, w, 3, Theme::kAmberDim);
+void draw_led_orb(uint32_t* buf, int w, int h, int cx, int cy, int r,
+                  uint32_t core_col, uint32_t glow_col) {
+    if (r < 2) return;
+    const int outer = r + 3;
+    const float fr = static_cast<float>(r);
+    for (int dy = -outer; dy <= outer; ++dy) {
+        const int py = cy + dy;
+        if (py < 0 || py >= h) continue;
+        for (int dx = -outer; dx <= outer; ++dx) {
+            const int px = cx + dx;
+            if (px < 0 || px >= w) continue;
+            const float dist = std::sqrt(static_cast<float>(dx * dx + dy * dy));
+            if (dist <= fr - 0.5f) {
+                // Inner glowing 3D orb gradient
+                const float nx = static_cast<float>(dx) / fr;
+                const float ny = static_cast<float>(dy) / fr;
+                const float spec_d = std::sqrt((nx + 0.35f) * (nx + 0.35f) + (ny + 0.35f) * (ny + 0.35f));
+                const float shade = std::clamp(1.0f - (dist / fr) * 0.55f, 0.25f, 1.0f);
+                uint32_t c = lerp_color(glow_col, core_col, shade);
+                if (spec_d < 0.42f) {
+                    const float sp = (1.0f - spec_d / 0.42f);
+                    c = lerp_color(c, 0xFFFFFFFFu, sp * sp * 0.85f);
+                }
+                buf[py * w + px] = c;
+            } else if (dist <= fr + 1.4f) {
+                // Machined gunmetal bezel socket ring
+                const uint32_t rim = (dx + dy < 0) ? 0xFF707E8Cu : 0xFF1A2028u;
+                buf[py * w + px] = rim;
+            } else if (dist <= static_cast<float>(outer)) {
+                // Soft outer ambient LED glow halo
+                const float a = (1.0f - (dist - (fr + 1.4f)) / 2.2f);
+                const uint32_t alpha = static_cast<uint32_t>(std::clamp(a * 110.0f, 0.0f, 140.0f));
+                put_pixel_blend(buf, w, h, px, py, (alpha << 24) | (glow_col & 0x00FFFFFFu));
+            }
+        }
+    }
+}
+
+void fill_honeycomb_bg(uint32_t* buf, int w, int h, uint32_t /*base_top*/, uint32_t /*base_bot*/) {
+    static int cached_w = 0;
+    static int cached_h = 0;
+    static std::vector<uint32_t> cache;
+
+    if (cached_w != w || cached_h != h || cache.size() != static_cast<size_t>(w) * static_cast<size_t>(h)) {
+        cached_w = w;
+        cached_h = h;
+        cache.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+        render_warzone_backdrop_uncached(cache.data(), w, h);
+    }
+    std::memcpy(buf, cache.data(), cache.size() * sizeof(uint32_t));
 }
 
 void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
                         uint32_t bg_col, uint32_t border_col, uint32_t top_accent) {
-    if (rw < 8 || rh < 8) return;
-    fill_rect_argb(buf, w, h, x + 1, y + 1, rw - 2, rh - 2, bg_col);
-    draw_rect_outline_argb(buf, w, h, x, y, rw, rh, border_col);
+    if (rw < 12 || rh < 12) return;
 
-    // Tactical corner brackets (4px L-corners in brighter amber/border tint)
-    const uint32_t corner_col = (top_accent != 0) ? top_accent : Theme::kAmber;
-    const int cl = std::min(8, std::min(rw, rh) / 4);
-    fill_rect_argb(buf, w, h, x, y, cl, 2, corner_col);
-    fill_rect_argb(buf, w, h, x, y, 2, cl, corner_col);
-    fill_rect_argb(buf, w, h, x + rw - cl, y, cl, 2, corner_col);
-    fill_rect_argb(buf, w, h, x + rw - 2, y, 2, cl, corner_col);
-    fill_rect_argb(buf, w, h, x, y + rh - 2, cl, 2, corner_col);
-    fill_rect_argb(buf, w, h, x, y + rh - cl, 2, cl, corner_col);
-    fill_rect_argb(buf, w, h, x + rw - cl, y + rh - 2, cl, 2, corner_col);
-    fill_rect_argb(buf, w, h, x + rw - 2, y + rh - cl, 2, cl, corner_col);
+    const bool is_amber_sel = (border_col == Theme::kAmberBright || bg_col == Theme::kBgSelected);
+    const int ch = (rw >= 100 && rh >= 48) ? 5 : 3;
 
-    if (top_accent != 0) {
-        fill_rect_argb(buf, w, h, x + 2, y + 1, rw - 4, 2, top_accent);
+    // 1. Soft outer glow halo for active/selected golden card
+    if (is_amber_sel) {
+        draw_chamfered_outline(buf, w, h, x - 2, y - 2, rw + 4, rh + 4, ch + 1, 0x55FFB822u, 0x44FF8810u);
+        draw_chamfered_outline(buf, w, h, x - 1, y - 1, rw + 2, rh + 2, ch, 0xAAFFCC44u, 0x88D88214u);
+    }
+
+    // 2. Armored Gunmetal (or Heated Gold) Outer Bevel Frame (4px thick)
+    const uint32_t frame_top = is_amber_sel ? 0xFFE8A828u : 0xFF566270u;
+    const uint32_t frame_bot = is_amber_sel ? 0xFF7B4A0Eu : 0xFF28303Au;
+    const uint32_t hi_rim    = is_amber_sel ? 0xFFFFEE96u : 0xFF8392A2u;
+    const uint32_t lo_rim    = is_amber_sel ? 0xFF4A2A06u : 0xFF10151Au;
+
+    fill_chamfered_rect_vgrad(buf, w, h, x, y, rw, rh, ch, frame_top, frame_bot);
+    draw_chamfered_outline(buf, w, h, x, y, rw, rh, ch, hi_rim, lo_rim);
+    draw_chamfered_outline(buf, w, h, x + 1, y + 1, rw - 2, rh - 2, std::max(1, ch - 1),
+                           is_amber_sel ? 0xFFFFD866u : 0xFF647280u,
+                           is_amber_sel ? 0xFF5C3608u : 0xFF1B222Au);
+
+    // 3. Recessed Inner CRT Tactical Radar Screen
+    const int pad = (rw >= 80 && rh >= 42) ? 4 : 3;
+    const int ix = x + pad;
+    const int iy = y + pad;
+    const int iw = rw - pad * 2;
+    const int ih = rh - pad * 2;
+
+    if (iw > 4 && ih > 4) {
+        // Choose rich CRT emerald-teal gradient (or warm amber CRT when selected)
+        uint32_t crt_top = 0xFF0E2923u;
+        uint32_t crt_bot = 0xFF061613u;
+        uint32_t grid_col = 0x2642D89Cu;
+        if (is_amber_sel) {
+            crt_top = 0xFF36260Eu;
+            crt_bot = 0xFF1C1408u;
+            grid_col = 0x2AFFC844u;
+        } else if (bg_col == 0xFF1E1418u || border_col == Theme::kCrimson) {
+            crt_top = 0xFF281216u;
+            crt_bot = 0xFF14090Cu;
+            grid_col = 0x24FF4858u;
+        }
+
+        fill_vgrad(buf, w, h, ix, iy, iw, ih, crt_top, crt_bot);
+
+        // Crisp 12x12 CRT tactical radar grid lines
+        for (int gx = ix + 12; gx < ix + iw - 1; gx += 12) {
+            for (int gy = iy + 1; gy < iy + ih - 1; ++gy) {
+                put_pixel_blend(buf, w, h, gx, gy, grid_col);
+            }
+        }
+        for (int gy = iy + 12; gy < iy + ih - 1; gy += 12) {
+            for (int gx = ix + 1; gx < ix + iw - 1; ++gx) {
+                put_pixel_blend(buf, w, h, gx, gy, grid_col);
+            }
+        }
+        // Subtle horizontal CRT phosphor scanlines
+        for (int gy = iy + 2; gy < iy + ih - 1; gy += 3) {
+            for (int gx = ix + 1; gx < ix + iw - 1; ++gx) {
+                put_pixel_blend(buf, w, h, gx, gy, 0x16000000u);
+            }
+        }
+
+        // Recessed inner shadow & accent glow rim
+        const uint32_t inner_rim = is_amber_sel ? 0xFFFFCA44u
+                                 : (top_accent != 0 ? top_accent : 0xFF2E7866u);
+        draw_rect_outline_argb(buf, w, h, ix - 1, iy - 1, iw + 2, ih + 2, 0xFF0A0E12u);
+        draw_rect_outline_argb(buf, w, h, ix, iy, iw, ih, (0x88u << 24) | (inner_rim & 0x00FFFFFFu));
+        put_pixel_blend(buf, w, h, ix, iy, inner_rim);
+    }
+
+    // 4. Crisp 3x3 metallic corner rivets on bezel corners
+    if (rw >= 90 && rh >= 46) {
+        auto pin = [&](int rx, int ry) {
+            const uint32_t ring = is_amber_sel ? 0xFF4A2804u : 0xFF141A20u;
+            const uint32_t spec = is_amber_sel ? 0xFFFFF4B8u : 0xFFB8C6D4u;
+            fill_rect_argb(buf, w, h, rx - 1, ry - 1, 3, 3, ring);
+            put_px(buf, w, h, rx, ry, spec);
+        };
+        pin(x + 3, y + 3);
+        pin(x + rw - 4, y + 3);
+        pin(x + 3, y + rh - 4);
+        pin(x + rw - 4, y + rh - 4);
+    }
+
+    // Subtle top-bezel industrial caution ticks when top_accent is amber/gold
+    if (top_accent != 0 && rw >= 110) {
+        const int strip_w = std::min(34, rw / 5);
+        const int strip_x = x + rw - strip_w - 18;
+        draw_hazard_stripes(buf, w, h, strip_x, y + 1, strip_w, 3,
+                            is_amber_sel ? 0xFFFFE57Cu : top_accent, 0xFF1A2026u, 6);
     }
 }
 
 void draw_text_shadow(uint32_t* buf, int w, int h, int x, int y,
                       const std::string& text, uint32_t fg, int scale) {
     const int off = std::max(1, scale);
-    draw_text_argb(buf, w, h, x + off, y + off, text, 0xFF04060Au, 0, scale);
+    draw_text_argb(buf, w, h, x + off, y + off, text, 0xFF040808u, 0, scale);
     draw_text_argb(buf, w, h, x, y, text, fg, 0, scale);
 }
 
@@ -167,49 +484,271 @@ void draw_badge(uint32_t* buf, int w, int h, int x, int y,
     const int pad_y = 3 * scale;
     const int tw = measure_text_argb(text, scale);
     const int th = 7 * scale;
-    fill_rect_argb(buf, w, h, x, y, tw + pad_x * 2, th + pad_y * 2, bg_col);
-    draw_rect_outline_argb(buf, w, h, x, y, tw + pad_x * 2, th + pad_y * 2, fg_col);
+    const int bw = tw + pad_x * 2;
+    const int bh = th + pad_y * 2;
+    fill_vgrad(buf, w, h, x, y, bw, bh, bg_col, lerp_color(bg_col, 0xFF040A08u, 0.45f));
+    draw_rect_outline_argb(buf, w, h, x, y, bw, bh, fg_col);
+    draw_rect_outline_argb(buf, w, h, x + 1, y + 1, std::max(1, bw - 2), std::max(1, bh - 2), 0xFF081410u);
     draw_text_argb(buf, w, h, x + pad_x, y + pad_y, text, fg_col, 0, scale);
 }
 
 void draw_tab_bar(uint32_t* buf, int w, int h, int x, int y, int total_w, int tab_h,
                   const char* const* labels, int count, int active_idx) {
     if (count <= 0) return;
-    fill_rect_argb(buf, w, h, x, y, total_w, tab_h, 0xFF0B0F18u);
-    draw_rect_outline_argb(buf, w, h, x, y, total_w, tab_h, Theme::kBorderDim);
 
-    // Reserve left/right LB / RB indicator wings
+    // Armored horizontal rail behind tabs
+    fill_vgrad(buf, w, h, x + 2, y + tab_h / 2 - 4, total_w - 4, 8, 0xFF2A323Cu, 0xFF14181Eu);
+    draw_rect_outline_argb(buf, w, h, x + 2, y + tab_h / 2 - 4, total_w - 4, 8, 0xFF485462u);
+
+    // Rounded Gunmetal [LB] / [RB] Controller Bumper Caps
     const int wing = 36;
-    draw_text_argb(buf, w, h, x + 6, y + (tab_h - 7) / 2, "[LB]", Theme::kAmber, 0, 1);
-    draw_text_argb(buf, w, h, x + total_w - wing + 4, y + (tab_h - 7) / 2, "[RB]", Theme::kAmber, 0, 1);
+    auto draw_bumper = [&](int bx, const char* lbl) {
+        fill_chamfered_rect_vgrad(buf, w, h, bx, y + 4, wing - 4, tab_h - 8, 4, 0xFF3E4854u, 0xFF1C222Au);
+        draw_chamfered_outline(buf, w, h, bx, y + 4, wing - 4, tab_h - 8, 4, 0xFF7B8A9Au, 0xFF0E1216u);
+        const int lw = measure_text_argb(lbl, 1);
+        draw_text_shadow(buf, w, h, bx + ((wing - 4) - lw) / 2, y + (tab_h - 7) / 2, lbl, Theme::kAmberBright, 1);
+    };
+    draw_bumper(x, "LB");
+    draw_bumper(x + total_w - (wing - 4), "RB");
 
     const int inner_x = x + wing;
     const int inner_w = total_w - wing * 2;
-    const int tab_w = inner_w / count;
+    const int gap = 6;
+    const int tab_w = (inner_w - gap * (count - 1)) / count;
 
     for (int i = 0; i < count; ++i) {
-        const int tx = inner_x + i * tab_w;
+        const int tx = inner_x + i * (tab_w + gap);
         const int tw = (i == count - 1) ? (inner_x + inner_w - tx) : tab_w;
         const bool active = (i == active_idx);
 
         if (active) {
-            fill_vgrad(buf, w, h, tx + 1, y + 1, tw - 2, tab_h - 2, 0xFF3E2D0Eu, 0xFF221A0Cu);
-            fill_rect_argb(buf, w, h, tx + 1, y + 1, tw - 2, 3, Theme::kAmberBright);
-            fill_rect_argb(buf, w, h, tx + 1, y + tab_h - 3, tw - 2, 2, Theme::kAmber);
-            draw_rect_outline_argb(buf, w, h, tx, y, tw, tab_h, Theme::kAmber);
+            // Glowing Heated Amber Armored Tab Plate
+            draw_chamfered_outline(buf, w, h, tx - 1, y - 1, tw + 2, tab_h + 2, 5, 0x88FFCC44u, 0x66D88414u);
+            fill_chamfered_rect_vgrad(buf, w, h, tx, y, tw, tab_h, 5, 0xFFCF8A1Eu, 0xFF6B410Bu);
+            draw_chamfered_outline(buf, w, h, tx, y, tw, tab_h, 5, 0xFFFFEE90u, 0xFF3E2204u);
+            fill_chamfered_rect_vgrad(buf, w, h, tx + 3, y + 3, tw - 6, tab_h - 6, 3, 0xFF52380Eu, 0xFF2C1E08u);
+            draw_chamfered_outline(buf, w, h, tx + 3, y + 3, tw - 6, tab_h - 6, 3, 0xFFFFC844u, 0xFF8C5A12u);
+            // Small glowing amber indicator orb on right of wide active tabs (e.g. Launcher 4-tab bar)
+            if (tw >= 120) {
+                draw_led_orb(buf, w, h, tx + tw - 12, y + tab_h / 2, 3, 0xFFFFF2A0u, 0xFFFF9818u);
+            }
         } else {
-            fill_rect_argb(buf, w, h, tx + 1, y + 2, tw - 2, tab_h - 4, 0xFF121826u);
-            if (i > 0) {
-                fill_rect_argb(buf, w, h, tx, y + 4, 1, tab_h - 8, Theme::kBorderDim);
+            // Brushed Gunmetal Armored Inactive Tab Plate
+            fill_chamfered_rect_vgrad(buf, w, h, tx, y + 1, tw, tab_h - 2, 5, 0xFF4A5563u, 0xFF232A33u);
+            draw_chamfered_outline(buf, w, h, tx, y + 1, tw, tab_h - 2, 5, 0xFF7B8A9Au, 0xFF10151Au);
+            fill_chamfered_rect_vgrad(buf, w, h, tx + 3, y + 4, tw - 6, tab_h - 8, 3, 0xFF232C35u, 0xFF141A20u);
+            draw_chamfered_outline(buf, w, h, tx + 3, y + 4, tw - 6, tab_h - 8, 3, 0xFF12181Eu, 0xFF3E4A56u);
+            if (tw >= 80) {
+                put_px(buf, w, h, tx + 6, y + 6, 0xFF8695A4u);
+                put_px(buf, w, h, tx + tw - 7, y + 6, 0xFF8695A4u);
             }
         }
 
         const std::string lbl = labels[i];
         const int text_w = measure_text_argb(lbl, 1);
-        const int lx = tx + std::max(4, (tw - text_w) / 2);
+        const int lx = tx + std::max(6, (tw - text_w) / 2);
         const int ly = y + (tab_h - 7) / 2;
         draw_text_shadow(buf, w, h, lx, ly, lbl, active ? Theme::kAmberBright : Theme::kTextMid, 1);
     }
+}
+
+void draw_beestorm_header(uint32_t* buf, int w, int h,
+                          const std::string& subtitle,
+                          const std::string& status_badge,
+                          bool status_native,
+                          bool is_pause_header) {
+    // Full-width riveted steel bulkhead bar (y: 0..59)
+    fill_vgrad(buf, w, h, 0, 0, w, 58, 0xFF2B333Du, 0xFF151A20u);
+    // Darker recessed center telemetry bay behind logo
+    fill_vgrad(buf, w, h, 6, 5, w - 12, 48, 0xFF171E25u, 0xFF0E1318u);
+    draw_rect_outline_argb(buf, w, h, 6, 5, w - 12, 48, 0xFF424E5Cu);
+
+    // Top metallic highlight + industrial caution ticks on left/right bulkhead edges
+    fill_rect_argb(buf, w, h, 0, 0, w, 2, 0xFF7B8A9Au);
+    fill_rect_argb(buf, w, h, 0, 56, w, 2, 0xFF0A0D10u);
+    fill_rect_argb(buf, w, h, 0, 58, w, 1, 0xFF4C5A68u);
+    draw_hazard_stripes(buf, w, h, 76, 1, 34, 4, 0xFFD99A1Eu, 0xFF1A1E24u, 6);
+    draw_hazard_stripes(buf, w, h, w - 110, 1, 34, 4, 0xFFD99A1Eu, 0xFF1A1E24u, 6);
+
+    // Rivets at bulkhead corners
+    draw_rivet(buf, w, h, 10, 9, false);
+    draw_rivet(buf, w, h, 10, 49, false);
+    draw_rivet(buf, w, h, w - 11, 9, false);
+    draw_rivet(buf, w, h, w - 11, 49, false);
+
+    // Golden Hex-Wasp Medallion Emblem on left
+    draw_wasp_emblem(buf, w, h, 36, 29, 20);
+
+    if (!is_pause_header) {
+        // Stylized Arcade Title: Metallic Silver "DO DONPACHI" + Crimson "II" + Fiery Gold "BEE STORM"
+        const int tx = 68;
+        const int ty = 11;
+        // Soft warm fiery glow behind "BEE STORM"
+        for (int gy = ty - 3; gy < ty + 20; ++gy) {
+            for (int gx = tx + 178; gx < tx + 324; ++gx) {
+                const float dx = static_cast<float>(gx - (tx + 250)) / 74.0f;
+                const float dy = static_cast<float>(gy - (ty + 8)) / 13.0f;
+                const float d2 = dx * dx + dy * dy;
+                if (d2 < 1.0f) {
+                    const uint32_t a = static_cast<uint32_t>((1.0f - d2) * 58.0f);
+                    put_pixel_blend(buf, w, h, gx, gy, (a << 24) | 0x00FF8814u);
+                }
+            }
+        }
+        draw_text_shadow(buf, w, h, tx, ty, "DO DONPACHI", 0xFFEAF2F8u, 2);
+        // Glowing crimson "II" with golden drop bevel
+        draw_text_argb(buf, w, h, tx + 140, ty + 1, "II", 0xFF701018u, 0, 2);
+        draw_text_shadow(buf, w, h, tx + 139, ty, "II", 0xFFFF384Cu, 2);
+        // Fiery gold "BEE STORM"
+        draw_text_argb(buf, w, h, tx + 176, ty + 2, "BEE STORM", 0xFF7A3A08u, 0, 2);
+        draw_text_shadow(buf, w, h, tx + 175, ty, "BEE STORM", Theme::kAmberBright, 2);
+
+        draw_text_shadow(buf, w, h, tx, 36, subtitle, Theme::kTextMid, 1);
+    } else {
+        draw_text_shadow(buf, w, h, 66, 12, "PAUSED - BEE STORM TACTICAL MENU", Theme::kAmberBright, 2);
+        draw_text_shadow(buf, w, h, 66, 36, subtitle, Theme::kTextMid, 1);
+    }
+
+    // Right Armored Status Bay (Chamfered Teal-Cyan Steel Box + LED Dots + Bar, like image_2.png!)
+    if (!status_badge.empty()) {
+        const int tw = measure_text_argb(status_badge, 1);
+        const int bay_w = std::max(146, tw + 28);
+        const int bay_h = 38;
+        const int bx = w - bay_w - 18;
+        const int by = 10;
+        const uint32_t accent = status_native ? Theme::kEmerald : Theme::kCyan;
+
+        fill_chamfered_rect_vgrad(buf, w, h, bx, by, bay_w, bay_h, 5, 0xFF475763u, 0xFF1F2B32u);
+        draw_chamfered_outline(buf, w, h, bx, by, bay_w, bay_h, 5, accent, 0xFF10191Eu);
+        fill_vgrad(buf, w, h, bx + 4, by + 4, bay_w - 8, bay_h - 8, 0xFF0D2824u, 0xFF071715u);
+        draw_rect_outline_argb(buf, w, h, bx + 4, by + 4, bay_w - 8, bay_h - 8, (0xAAu << 24) | (accent & 0x00FFFFFFu));
+
+        // Centered status text + mini green LED dots + segmented bar below
+        draw_text_shadow(buf, w, h, bx + (bay_w - tw) / 2, by + 10, status_badge, accent, 1);
+        for (int d = 0; d < 4; ++d) {
+            fill_rect_argb(buf, w, h, bx + 12 + d * 8, by + 24, 4, 4, accent);
+        }
+        fill_rect_argb(buf, w, h, bx + 50, by + 24, bay_w - 64, 4, 0xFF102A24u);
+        fill_rect_argb(buf, w, h, bx + 50, by + 24, (bay_w - 64) * 3 / 4, 4, accent);
+    }
+}
+
+void draw_launch_plate(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
+                       const std::string& title, const std::string& sub1, const std::string& sub2,
+                       bool enabled) {
+    // 1. Heavy Chamfered Armored Gunmetal Outer Frame + 4 Rivets
+    const uint32_t glow_hi = enabled ? 0xAAFFD452u : 0x88FF384Cu;
+    const uint32_t glow_lo = enabled ? 0x66C87610u : 0x55981822u;
+    draw_chamfered_outline(buf, w, h, x - 2, y - 2, rw + 4, rh + 4, 7, glow_hi, glow_lo);
+    fill_chamfered_rect_vgrad(buf, w, h, x, y, rw, rh, 6, 0xFF5D6A78u, 0xFF28303Au);
+    draw_chamfered_outline(buf, w, h, x, y, rw, rh, 6, 0xFF8C9BA8u, 0xFF0E1216u);
+
+    draw_rivet(buf, w, h, x + 6, y + 6, false);
+    draw_rivet(buf, w, h, x + rw - 7, y + 6, false);
+    draw_rivet(buf, w, h, x + 6, y + rh - 7, false);
+    draw_rivet(buf, w, h, x + rw - 7, y + rh - 7, false);
+
+    // 2. Top & Bottom Diagonal Industrial Caution Hazard Strips (signature mockup detail!)
+    const uint32_t haz_col = enabled ? 0xFFE5A420u : 0xFFD03848u;
+    draw_hazard_stripes(buf, w, h, x + 16, y + 2, rw - 32, 6, haz_col, 0xFF191D22u, 10);
+    draw_hazard_stripes(buf, w, h, x + 16, y + rh - 8, rw - 32, 6, haz_col, 0xFF191D22u, 10);
+
+    // 3. Glowing Heated Amber-Gold (or Crimson) Inner Screen with Radar Grid
+    const int ix = x + 8;
+    const int iy = y + 11;
+    const int iw = rw - 16;
+    const int ih = rh - 22;
+
+    const uint32_t scr_top = enabled ? 0xFF5A3B0Cu : 0xFF3A141Au;
+    const uint32_t scr_bot = enabled ? 0xFF241606u : 0xFF1A080Cu;
+    const uint32_t rim_col = enabled ? Theme::kAmberBright : Theme::kCrimson;
+    const uint32_t grd_col = enabled ? 0x26FFC844u : 0x22FF4458u;
+
+    fill_vgrad(buf, w, h, ix, iy, iw, ih, scr_top, scr_bot);
+    for (int gx = ix + 12; gx < ix + iw; gx += 12) {
+        for (int gy = iy; gy < iy + ih; ++gy) put_pixel_blend(buf, w, h, gx, gy, grd_col);
+    }
+    for (int gy = iy + 12; gy < iy + ih; gy += 12) {
+        for (int gx = ix; gx < ix + iw; ++gx) put_pixel_blend(buf, w, h, gx, gy, grd_col);
+    }
+    draw_rect_outline_argb(buf, w, h, ix - 1, iy - 1, iw + 2, ih + 2, 0xFF100B04u);
+    draw_rect_outline_argb(buf, w, h, ix, iy, iw, ih, rim_col);
+    draw_rect_outline_argb(buf, w, h, ix + 1, iy + 1, iw - 2, ih - 2, enabled ? 0xFF9E6412u : 0xFF701824u);
+
+    // 4. Crisp Bold Title + Prompt Lines
+    const int btn_scale = (measure_text_argb(title, 2) <= iw - 12) ? 2 : 1;
+    const int bw = measure_text_argb(title, btn_scale);
+    draw_text_shadow(buf, w, h, ix + (iw - bw) / 2, iy + (btn_scale == 2 ? 16 : 22),
+                     title, enabled ? 0xFFFFF0A8u : Theme::kCrimson, btn_scale);
+
+    const int s1w = measure_text_argb(sub1, 1);
+    draw_text_shadow(buf, w, h, ix + std::max(4, (iw - s1w) / 2), iy + 52, sub1, Theme::kTextHi, 1);
+
+    const int s2w = measure_text_argb(sub2, 1);
+    draw_text_shadow(buf, w, h, ix + std::max(4, (iw - s2w) / 2), iy + 70, sub2,
+                     enabled ? Theme::kAmberBright : Theme::kTextMid, 1);
+}
+
+void draw_steel_footer(uint32_t* buf, int w, int h, const std::string& text, uint32_t fg_col) {
+    const int fy = h - 32;
+    fill_vgrad(buf, w, h, 0, fy, w, 32, 0xFF28303Au, 0xFF12161Cu);
+    fill_rect_argb(buf, w, h, 0, fy, w, 2, 0xFF667484u);
+    fill_rect_argb(buf, w, h, 0, fy + 2, w, 1, 0xFF0E1216u);
+    // Subtle industrial caution hazard stripes near right corner (like mockup!)
+    draw_hazard_stripes(buf, w, h, w - 120, fy + 2, 46, 5, 0xFFD99A1Eu, 0xFF181C22u, 8);
+    draw_rivet(buf, w, h, 10, fy + 16, false);
+    draw_rivet(buf, w, h, w - 11, fy + 16, false);
+    draw_text_shadow(buf, w, h, 24, fy + 12, text, fg_col, 1);
+}
+
+void draw_briefing_fighter(uint32_t* buf, int w, int h, int cx, int cy) {
+    // Glowing tactical radar targeting rings behind fighter (like image_2.png hologram!)
+    for (int deg = 0; deg < 360; deg += 4) {
+        const double rad = deg * 3.14159265358979323846 / 180.0;
+        put_pixel_blend(buf, w, h, cx + static_cast<int>(std::round(38.0 * std::cos(rad))),
+                        cy + static_cast<int>(std::round(38.0 * std::sin(rad))), 0x443CE6E0u);
+        if ((deg % 12) == 0) {
+            put_pixel_blend(buf, w, h, cx + static_cast<int>(std::round(24.0 * std::cos(rad))),
+                            cy + static_cast<int>(std::round(24.0 * std::sin(rad))), 0x55FFB822u);
+        }
+    }
+    draw_line(buf, w, h, cx - 44, cy, cx - 28, cy, 0x553CE6E0u);
+    draw_line(buf, w, h, cx + 28, cy, cx + 44, cy, 0x553CE6E0u);
+
+    // Thruster flame blooms at rear of Type-A Delta Fighter
+    fill_triangle(buf, w, h, cx - 10, cy + 28, cx - 5, cy + 44, cx - 1, cy + 28, 0xCCFF6A18u);
+    fill_triangle(buf, w, h, cx + 1,  cy + 28, cx + 5, cy + 44, cx + 10, cy + 28, 0xCCFF6A18u);
+    fill_triangle(buf, w, h, cx - 8,  cy + 28, cx - 5, cy + 38, cx - 3, cy + 28, 0xEEFFF090u);
+    fill_triangle(buf, w, h, cx + 3,  cy + 28, cx + 5, cy + 38, cx + 8, cy + 28, 0xEEFFF090u);
+
+    // Outer swept crimson/orange armored delta wings
+    fill_triangle(buf, w, h, cx, cy - 30, cx - 38, cy + 24, cx - 6, cy + 18, 0xFFB8242Cu);
+    fill_triangle(buf, w, h, cx, cy - 30, cx + 38, cy + 24, cx + 6, cy + 18, 0xFFD83038u);
+    // Wing golden trim & glowing wireframe highlight edges
+    draw_line(buf, w, h, cx, cy - 32, cx - 38, cy + 24, 0xFFFF9A38u);
+    draw_line(buf, w, h, cx, cy - 32, cx + 38, cy + 24, 0xFFFFC458u);
+    draw_line(buf, w, h, cx - 38, cy + 24, cx - 14, cy + 20, 0xFFFF7828u);
+    draw_line(buf, w, h, cx + 38, cy + 24, cx + 14, cy + 20, 0xFFFF7828u);
+
+    // Forward metallic canards + wingtip cannons
+    fill_triangle(buf, w, h, cx - 6, cy - 12, cx - 22, cy - 2, cx - 8, cy + 2, 0xFFD99824u);
+    fill_triangle(buf, w, h, cx + 6, cy - 12, cx + 22, cy - 2, cx + 8, cy + 2, 0xFFFFB834u);
+    fill_rect_argb(buf, w, h, cx - 36, cy + 14, 3, 14, 0xFF8C9BA8u);
+    fill_rect_argb(buf, w, h, cx + 34, cy + 14, 3, 14, 0xFF8C9BA8u);
+
+    // Central armored fuselage + nose cone + twin engine pods
+    fill_triangle(buf, w, h, cx, cy - 42, cx - 11, cy + 26, cx + 11, cy + 26, 0xFFE23842u);
+    fill_triangle(buf, w, h, cx, cy - 42, cx - 5,  cy + 26, cx + 5,  cy + 26, 0xFFFF7844u);
+    fill_triangle(buf, w, h, cx, cy - 42, cx - 4,  cy - 24, cx + 4,  cy - 24, 0xFFFFD858u);
+    fill_rect_argb(buf, w, h, cx - 12, cy + 16, 7, 13, 0xFF566270u);
+    fill_rect_argb(buf, w, h, cx + 6,  cy + 16, 7, 13, 0xFF566270u);
+    draw_rect_outline_argb(buf, w, h, cx - 12, cy + 16, 7, 13, 0xFFFFB834u);
+    draw_rect_outline_argb(buf, w, h, cx + 6,  cy + 16, 7, 13, 0xFFFFB834u);
+
+    // Glowing cyan/gold cockpit canopy
+    fill_triangle(buf, w, h, cx, cy - 22, cx - 4, cy - 4, cx + 4, cy - 4, 0xFF28C8E0u);
+    fill_triangle(buf, w, h, cx, cy - 20, cx - 2, cy - 8, cx + 2, cy - 8, 0xFFB8FAFFu);
+    draw_line(buf, w, h, cx, cy - 42, cx, cy + 26, 0x66FFE888u);
 }
 
 void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
@@ -220,40 +759,37 @@ void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
     const int inner = std::max(0, rw - 4);
     const int fill_w = static_cast<int>(std::round(static_cast<float>(inner) * frac));
     if (fill_w > 0) {
-        fill_rect_argb(buf, w, h, x + 2, y + 2, fill_w, std::max(1, rh - 4), fill_col);
+        fill_vgrad(buf, w, h, x + 2, y + 2, fill_w, std::max(1, rh - 4),
+                   lerp_color(fill_col, 0xFFFFFFFFu, 0.25f), fill_col);
         // Segmented tactical tick notches every 10 px
         for (int sx = x + 12; sx < x + 2 + fill_w; sx += 10) {
-            fill_rect_argb(buf, w, h, sx, y + 2, 1, std::max(1, rh - 4), 0xFF0A0D14u);
+            fill_rect_argb(buf, w, h, sx, y + 2, 1, std::max(1, rh - 4), 0xFF06100Eu);
         }
     }
 }
 
 void draw_wasp_emblem(uint32_t* buf, int w, int h, int cx, int cy, int radius) {
-    // Nested golden honeycomb rings
-    draw_hex_outline(buf, w, h, cx, cy, radius, Theme::kAmber);
-    draw_hex_outline(buf, w, h, cx, cy, radius - 2, Theme::kAmberBright);
-    draw_hex_outline(buf, w, h, cx, cy, (radius * 2) / 3, Theme::kAmberGlow);
+    // Golden armored hexagonal medallion (matching Nano Banana top-left Bee emblem!)
+    fill_hex(buf, w, h, cx, cy, radius, 0xFF56380Cu, 0xFF221506u);
+    draw_hex_outline(buf, w, h, cx, cy, radius, Theme::kAmberBright);
+    draw_hex_outline(buf, w, h, cx, cy, radius - 1, Theme::kAmber);
+    draw_hex_outline(buf, w, h, cx, cy, radius - 3, 0xFF7A4E10u);
 
-    // Stylized geometric wing/chevron icon inside hexagon
+    // Stylized geometric wasp wings + striped abdomen inside hexagon
     const int r2 = radius / 2;
-    fill_triangle(buf, w, h, cx, cy - r2 - 2, cx - r2, cy + 2, cx, cy - 2, 0xDDFFB822u);
-    fill_triangle(buf, w, h, cx, cy - r2 - 2, cx + r2, cy + 2, cx, cy - 2, 0xDDFFE27Au);
-    fill_triangle(buf, w, h, cx, cy + r2 + 2, cx - r2 / 2, cy, cx + r2 / 2, cy, 0xDDFF3A4Eu);
-    put_px(buf, w, h, cx, cy - 2, 0xFFFFFFFFu);
+    fill_triangle(buf, w, h, cx, cy - r2 - 2, cx - r2 - 2, cy + 1, cx, cy - 2, 0xEEFFC438u);
+    fill_triangle(buf, w, h, cx, cy - r2 - 2, cx + r2 + 2, cy + 1, cx, cy - 2, 0xEEFFE888u);
+    fill_triangle(buf, w, h, cx, cy + r2 + 3, cx - r2 / 2 - 1, cy - 1, cx + r2 / 2 + 1, cy - 1, 0xEEFF9820u);
+    fill_rect_argb(buf, w, h, cx - 3, cy + 2, 7, 2, 0xFF281606u);
+    fill_rect_argb(buf, w, h, cx - 2, cy + 6, 5, 2, 0xFF281606u);
+    put_px(buf, w, h, cx, cy - 3, 0xFFFFFFFFu);
 }
 
 void draw_ship_diagram(uint32_t* buf, int w, int h, int x, int y, int rw, int rh, int ship_idx) {
     const uint32_t ship_col = (ship_idx == 0) ? Theme::kCrimson : (ship_idx == 1 ? Theme::kCyan : Theme::kEmerald);
     const uint32_t glow_col = (ship_idx == 0) ? 0x55FF3A4Eu : (ship_idx == 1 ? 0x5532D8FFu : 0x553EE68Au);
 
-    draw_tactical_card(buf, w, h, x, y, rw, rh, 0xFF0E1420u, Theme::kBorderDim, ship_col);
-
-    // Blueprint grid inside diagram box
-    for (int gx = x + 12; gx < x + rw - 4; gx += 12) {
-        for (int gy = y + 6; gy < y + rh - 4; gy += 3) {
-            put_pixel_blend(buf, w, h, gx, gy, 0x18FFFFFFu);
-        }
-    }
+    draw_tactical_card(buf, w, h, x, y, rw, rh, Theme::kBgPanel, Theme::kBorderDim, ship_col);
 
     const int cx = x + rw / 2;
     const int cy = y + (rh * 2) / 3;
@@ -273,15 +809,12 @@ void draw_ship_diagram(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
 
     // Ship body silhouette
     if (ship_idx == 0) {
-        // Type-A: Heavy wide-wing delta
         fill_triangle(buf, w, h, cx, cy - 14, cx - 22, cy + 12, cx + 22, cy + 12, ship_col);
         fill_triangle(buf, w, h, cx, cy - 10, cx - 7, cy + 14, cx + 7, cy + 14, Theme::kAmberBright);
     } else if (ship_idx == 1) {
-        // Type-B: Sleek needle speed interceptor
         fill_triangle(buf, w, h, cx, cy - 18, cx - 12, cy + 12, cx + 12, cy + 12, ship_col);
         fill_triangle(buf, w, h, cx, cy - 16, cx - 4, cy + 14, cx + 4, cy + 14, 0xFFE6FAFFu);
     } else {
-        // Type-C: Twin-wing balanced striker + option pods
         fill_triangle(buf, w, h, cx, cy - 15, cx - 17, cy + 12, cx + 17, cy + 12, ship_col);
         fill_rect_argb(buf, w, h, cx - 22, cy - 2, 5, 9, Theme::kAmber);
         fill_rect_argb(buf, w, h, cx + 18, cy - 2, 5, 9, Theme::kAmber);
@@ -293,8 +826,8 @@ void draw_ship_diagram(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
 }
 
 void draw_pgm_architecture_diagram(uint32_t* buf, int w, int h, int x, int y, int rw, int rh) {
-    draw_tactical_card(buf, w, h, x, y, rw, rh, 0xFF0C111Cu, Theme::kBorderDim, Theme::kAmber);
-    draw_text_shadow(buf, w, h, x + 12, y + 10, "IGS PGM HARDWARE -> NATIVE PC STATIC RECOMPILATION", Theme::kAmberBright, 1);
+    draw_tactical_card(buf, w, h, x, y, rw, rh, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
+    draw_text_shadow(buf, w, h, x + 14, y + 10, "IGS PGM HARDWARE -> NATIVE PC STATIC RECOMPILATION", Theme::kAmberBright, 1);
 
     const int box_w = (rw - 60) / 3;
     const int box_h = 46;
@@ -304,36 +837,33 @@ void draw_pgm_architecture_diagram(uint32_t* buf, int w, int h, int x, int y, in
     const int c1 = c0 + box_w + 14;
     const int c2 = c1 + box_w + 14;
 
-    // Row 1: Main CPU -> Protection MCU -> Sound Subsystem
-    draw_tactical_card(buf, w, h, c0, row1_y, box_w, box_h, 0xFF1A2234u, Theme::kAmber, Theme::kAmber);
-    draw_text_shadow(buf, w, h, c0 + 8, row1_y + 8,  "MC68000 (20 MHz)", Theme::kAmberBright, 1);
-    draw_text_shadow(buf, w, h, c0 + 8, row1_y + 22, "Lifted -> Native C++20", Theme::kEmerald, 1);
+    draw_tactical_card(buf, w, h, c0, row1_y, box_w, box_h, Theme::kBgCard, Theme::kAmber, Theme::kAmber);
+    draw_text_shadow(buf, w, h, c0 + 10, row1_y + 10, "MC68000 (20 MHz)", Theme::kAmberBright, 1);
+    draw_text_shadow(buf, w, h, c0 + 10, row1_y + 24, "Lifted -> Native C++20", Theme::kEmerald, 1);
 
-    draw_tactical_card(buf, w, h, c1, row1_y, box_w, box_h, 0xFF1A2234u, Theme::kCyan, Theme::kCyan);
-    draw_text_shadow(buf, w, h, c1 + 8, row1_y + 8,  "IGS027A ARM7TDMI", Theme::kCyan, 1);
-    draw_text_shadow(buf, w, h, c1 + 8, row1_y + 22, "Region + Protection", Theme::kTextMid, 1);
+    draw_tactical_card(buf, w, h, c1, row1_y, box_w, box_h, Theme::kBgCard, Theme::kCyan, Theme::kCyan);
+    draw_text_shadow(buf, w, h, c1 + 10, row1_y + 10, "IGS027A ARM7TDMI", Theme::kCyan, 1);
+    draw_text_shadow(buf, w, h, c1 + 10, row1_y + 24, "Region + Protection", Theme::kTextMid, 1);
 
-    draw_tactical_card(buf, w, h, c2, row1_y, box_w, box_h, 0xFF1A2234u, Theme::kViolet, Theme::kViolet);
-    draw_text_shadow(buf, w, h, c2 + 8, row1_y + 8,  "Z80 + ICS2115", Theme::kViolet, 1);
-    draw_text_shadow(buf, w, h, c2 + 8, row1_y + 22, "32-Voice WaveFront", Theme::kTextMid, 1);
+    draw_tactical_card(buf, w, h, c2, row1_y, box_w, box_h, Theme::kBgCard, Theme::kViolet, Theme::kViolet);
+    draw_text_shadow(buf, w, h, c2 + 10, row1_y + 10, "Z80 + ICS2115", Theme::kViolet, 1);
+    draw_text_shadow(buf, w, h, c2 + 10, row1_y + 24, "32-Voice WaveFront", Theme::kTextMid, 1);
 
-    // Interconnect bus lines
     const int mid_y = row1_y + box_h + 10;
     draw_line(buf, w, h, c0 + box_w / 2, row1_y + box_h, c0 + box_w / 2, row2_y, Theme::kAmber);
     draw_line(buf, w, h, c1 + box_w / 2, row1_y + box_h, c1 + box_w / 2, mid_y, Theme::kCyan);
     draw_line(buf, w, h, c2 + box_w / 2, row1_y + box_h, c2 + box_w / 2, mid_y, Theme::kViolet);
     draw_line(buf, w, h, c0 + box_w / 2, mid_y, c2 + box_w / 2, mid_y, Theme::kAmberBright);
 
-    // Row 2: IGS023 Video + HD Filters -> SDL2 Native Host
     const int wide_w = (rw - 46) / 2;
-    draw_tactical_card(buf, w, h, c0, row2_y, wide_w, box_h, 0xFF16242Au, Theme::kEmerald, Theme::kEmerald);
-    draw_text_shadow(buf, w, h, c0 + 8, row2_y + 8,  "IGS023 VDP (448x224)", Theme::kEmerald, 1);
-    draw_text_shadow(buf, w, h, c0 + 8, row2_y + 22, "BG + Sprite DMA + xBR/CRT", Theme::kTextMid, 1);
+    draw_tactical_card(buf, w, h, c0, row2_y, wide_w, box_h, Theme::kBgCard, Theme::kEmerald, Theme::kEmerald);
+    draw_text_shadow(buf, w, h, c0 + 10, row2_y + 10, "IGS023 VDP (448x224)", Theme::kEmerald, 1);
+    draw_text_shadow(buf, w, h, c0 + 10, row2_y + 24, "BG + Sprite DMA + xBR/CRT", Theme::kTextMid, 1);
 
     const int c_right = c0 + wide_w + 14;
-    draw_tactical_card(buf, w, h, c_right, row2_y, wide_w, box_h, 0xFF261E14u, Theme::kAmberBright, Theme::kAmberBright);
-    draw_text_shadow(buf, w, h, c_right + 8, row2_y + 8,  "DDP2-RECOMP PC SHELL", Theme::kAmberBright, 1);
-    draw_text_shadow(buf, w, h, c_right + 8, row2_y + 22, "M2 Gadgets + States + Replay", Theme::kTextHi, 1);
+    draw_tactical_card(buf, w, h, c_right, row2_y, wide_w, box_h, Theme::kBgSelected, Theme::kAmberBright, Theme::kAmberBright);
+    draw_text_shadow(buf, w, h, c_right + 10, row2_y + 10, "DDP2-RECOMP PC SHELL", Theme::kAmberBright, 1);
+    draw_text_shadow(buf, w, h, c_right + 10, row2_y + 24, "M2 Gadgets + States + Replay", Theme::kTextHi, 1);
 
     draw_line(buf, w, h, c0 + wide_w, row2_y + box_h / 2, c_right, row2_y + box_h / 2, Theme::kAmberBright);
 }

@@ -54,12 +54,10 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
     constexpr int H = kPauseCanvasH;
     const UiLanguage L = v.resolved_lang;
 
-    fill_honeycomb_bg(buf, W, H, 0xFF0E131Fu, 0xFF070A10u);
+    fill_honeycomb_bg(buf, W, H);
 
-    // Header Bar
-    fill_vgrad(buf, W, H, 0, 3, W, 50, 0xFF1D170Eu, 0xFF0E131Fu);
-    draw_wasp_emblem(buf, W, H, 32, 28, 17);
-    draw_text_shadow(buf, W, H, 60, 11, "PAUSED - BEE STORM TACTICAL MENU", Theme::kAmberBright, 2);
+    // Armored Steel Header Bulkhead
+    std::string sub_str;
     if (v.roms) {
         char sub[160];
         std::snprintf(sub, sizeof(sub), "%s  |  %s  |  %s  |  %s",
@@ -67,26 +65,28 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                       v.native_mode ? "NATIVE C++20" : "PGM SHELL",
                       difficulty_short(v.difficulty),
                       graphics_filter_short(v.gfx_filter));
-        draw_text_shadow(buf, W, H, 60, 34, sub, Theme::kTextMid, 1);
+        sub_str = sub;
     }
-
-    // Live REC / PLAY / DIFF status pill on top right
+    std::string badge_str;
+    bool badge_ok = v.native_mode;
     if (v.replay_recording) {
         char rbuf[48];
         std::snprintf(rbuf, sizeof(rbuf), "REC %u F", v.replay_rec_frames);
-        draw_badge(buf, W, H, W - 120, 16, rbuf, 0xFF3A1018u, Theme::kCrimson, 1);
+        badge_str = rbuf;
+        badge_ok = false;
     } else if (v.replay_playing) {
         char pbuf[48];
         std::snprintf(pbuf, sizeof(pbuf), "PLAY %u/%u", v.replay_play_frame, v.replay_play_total);
-        draw_badge(buf, W, H, W - 140, 16, pbuf, 0xFF102834u, Theme::kCyan, 1);
+        badge_str = pbuf;
+        badge_ok = false;
     } else if (v.practice_mods.invincible_drill) {
-        draw_badge(buf, W, H, W - 146, 16, "PRACTICE DRILL", 0xFF2C220Cu, Theme::kAmberBright, 1);
+        badge_str = "PRACTICE DRILL";
+        badge_ok = true;
     } else {
-        std::string dbadge = std::string(difficulty_mode_short(v.difficulty_mode)) + ":" + difficulty_short(v.difficulty);
-        draw_badge(buf, W, H, W - measure_text_argb(dbadge, 1) - 34, 16, dbadge,
-                   (v.difficulty == GameDifficulty::VeryHard) ? 0xFF3A1018u : 0xFF242010u,
-                   (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson : Theme::kAmberBright, 1);
+        badge_str = std::string(difficulty_mode_short(v.difficulty_mode)) + ":" + difficulty_short(v.difficulty);
+        badge_ok = (v.difficulty != GameDifficulty::VeryHard);
     }
+    draw_beestorm_header(buf, W, H, sub_str, badge_str, badge_ok, true);
 
     // Top 7-Tab Localized Navigation Strip
     const char* tab_labels[kPauseTabCount] = {
@@ -523,15 +523,13 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         render_about_game_panel(buf, W, H, body_x, body_y, body_w, body_h, v.about_page);
     }
 
-    // Bottom Status / Navigation Footer Bar
-    fill_rect_argb(buf, W, H, 0, H - 32, W, 29, 0xFF0A0D15u);
-    fill_rect_argb(buf, W, H, 0, H - 33, W, 1, Theme::kBorderDim);
+    // Bottom Armored Steel Status / Navigation Footer Bar
     if (!v.status_banner.empty()) {
-        draw_text_shadow(buf, W, H, 20, H - 22, v.status_banner, Theme::kEmerald, 1);
+        draw_steel_footer(buf, W, H, v.status_banner, Theme::kEmerald);
     } else {
-        draw_text_shadow(buf, W, H, 20, H - 22,
-                         "UP/DN: Select   LEFT/RIGHT: Adjust   Q/E or LB/RB: Switch Tab   ENTER/A: Confirm   ESC/B: Resume",
-                         Theme::kTextMid, 1);
+        draw_steel_footer(buf, W, H,
+                          "UP/DN: Select   LEFT/RIGHT: Adjust   Q/E or LB/RB: Switch Tab   ENTER/A: Confirm   ESC/B: Resume",
+                          Theme::kTextMid);
     }
 }
 
