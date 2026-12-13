@@ -440,19 +440,60 @@ bool has_non_ascii(const std::string& s) {
     }
     return false;
 }
+struct HiFontAtlasView {
+    const HiGlyph* glyphs;
+    const uint8_t* alpha;
+    int cap_top;
+    int cap_h;
+};
+
+HiFontAtlasView get_hi_font_atlas(HiFontSize sz) {
+    switch (sz) {
+        case HiFontSize::Small:  return { kHiFontSmallGlyphs,  kHiFontSmallAlpha,  kHiFontSmallCapTop,  kHiFontSmallCapH };
+        case HiFontSize::Medium: return { kHiFontMedGlyphs,    kHiFontMedAlpha,    kHiFontMedCapTop,    kHiFontMedCapH };
+        case HiFontSize::XLarge: return { kHiFontXLargeGlyphs, kHiFontXLargeAlpha, kHiFontXLargeCapTop, kHiFontXLargeCapH };
+        case HiFontSize::Large:
+        default:                 return { kHiFontLargeGlyphs,  kHiFontLargeAlpha,  kHiFontLargeCapTop,  kHiFontLargeCapH };
+    }
+}
 } // namespace
 
 int measure_hi_text(const std::string& text, HiFontSize sz) {
     if (has_non_ascii(text)) {
-        return measure_text_argb(text, sz == HiFontSize::Large ? 2 : 1);
+        const int bm_scale = (sz == HiFontSize::XLarge || sz == HiFontSize::Large) ? 2 : 1;
+        return measure_text_argb(text, bm_scale);
     }
-    const HiGlyph* glyphs = (sz == HiFontSize::Large) ? kHiFontLargeGlyphs : kHiFontMedGlyphs;
+    const HiFontAtlasView f = get_hi_font_atlas(sz);
     int total = 0;
     for (unsigned char c : text) {
         if (c < 32u || c > 126u) c = '?';
-        total += glyphs[c - 32u].advance;
+        total += f.glyphs[c - 32u].advance;
     }
     return total;
+}
+
+int measure_ui_text(const std::string& text, int scale) {
+    if (has_non_ascii(text)) {
+        return measure_text_argb(text, scale);
+    }
+    return measure_hi_text(text, (scale >= 2) ? HiFontSize::Large : HiFontSize::Small);
+}
+
+void upscale_sharp_2x(const uint32_t* src, int sw, int sh, uint32_t* dst) {
+    if (!src || !dst || sw <= 0 || sh <= 0) return;
+    const int dw = sw * 2;
+    for (int y = 0; y < sh; ++y) {
+        const uint32_t* srow = src + y * sw;
+        uint32_t* drow0 = dst + (y * 2) * dw;
+        uint32_t* drow1 = drow0 + dw;
+        for (int x = 0; x < sw; ++x) {
+            const uint32_t px = srow[x];
+            drow0[x * 2]     = px;
+            drow0[x * 2 + 1] = px;
+            drow1[x * 2]     = px;
+            drow1[x * 2 + 1] = px;
+        }
+    }
 }
 
 void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
@@ -460,53 +501,49 @@ void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
                   HiFontSize sz) {
     if (!buf || text.empty()) return;
     if (has_non_ascii(text)) {
-        draw_text_shadow(buf, w, h, x, y, text, top_col, sz == HiFontSize::Large ? 2 : 1);
+        const int bm_scale = (sz == HiFontSize::XLarge || sz == HiFontSize::Large) ? 2 : 1;
+        draw_text_argb(buf, w, h, x + bm_scale, y + bm_scale, text, 0xFF040808u, 0, bm_scale);
+        draw_text_argb(buf, w, h, x, y, text, top_col, 0, bm_scale);
         return;
     }
 
-    const HiGlyph* glyphs = (sz == HiFontSize::Large) ? kHiFontLargeGlyphs : kHiFontMedGlyphs;
-    const uint8_t* alpha  = (sz == HiFontSize::Large) ? kHiFontLargeAlpha  : kHiFontMedAlpha;
-    const int cap_top     = (sz == HiFontSize::Large) ? kHiFontLargeCapTop : kHiFontMedCapTop;
-    const int cap_h       = std::max(1, (sz == HiFontSize::Large) ? kHiFontLargeCapH : kHiFontMedCapH);
+    const HiFontAtlasView f = get_hi_font_atlas(sz);
+    const int cap_h = std::max(1, f.cap_h);
+    const int base_y = y - f.cap_top;
+    const int sh_off = (sz == HiFontSize::XLarge) ? 2 : 1;
 
-    // Align cap-top of the TrueType font directly to 'y' so layout matches bitmap text coordinates!
-    const int base_y = y - cap_top;
-
-    // Pass 1: Crisp dark drop shadow for maximum contrast over CRT grids & metallic plates
+    // Pass 1: Single tight crisp dark drop shadow (zero blurry double-halo fog!)
     int pen_x = x;
     for (unsigned char c : text) {
         if (c < 32u || c > 126u) c = '?';
-        const HiGlyph& g = glyphs[c - 32u];
-        const uint8_t* src = alpha + g.alpha_offset;
+        const HiGlyph& g = f.glyphs[c - 32u];
+        const uint8_t* src = f.alpha + g.alpha_offset;
         const int gx0 = pen_x + g.x_off;
         const int gy0 = base_y + g.y_off;
         for (int row = 0; row < g.h; ++row) {
             for (int col = 0; col < g.w; ++col) {
                 const uint32_t a = src[row * g.w + col];
-                if (a == 0u) continue;
-                const uint32_t sa = (a * 210u) >> 8;
-                put_pixel_blend(buf, w, h, gx0 + col + 1, gy0 + row + 1, (sa << 24) | 0x0004080Au);
-                if (sz == HiFontSize::Large) {
-                    const uint32_t sa2 = (a * 110u) >> 8;
-                    put_pixel_blend(buf, w, h, gx0 + col + 2, gy0 + row + 2, (sa2 << 24) | 0x00020506u);
-                }
+                if (a < 48u) continue;
+                const uint32_t sa = (a * 225u) >> 8;
+                put_pixel_blend(buf, w, h, gx0 + col + sh_off, gy0 + row + sh_off, (sa << 24) | 0x00030608u);
             }
         }
         pen_x += g.advance;
     }
 
-    // Pass 2: Smooth anti-aliased metallic gradient foreground glyph
+    // Pass 2: Contrast-sharpened metallic gradient foreground glyph
     pen_x = x;
     for (unsigned char c : text) {
         if (c < 32u || c > 126u) c = '?';
-        const HiGlyph& g = glyphs[c - 32u];
-        const uint8_t* src = alpha + g.alpha_offset;
+        const HiGlyph& g = f.glyphs[c - 32u];
+        const uint8_t* src = f.alpha + g.alpha_offset;
         const int gx0 = pen_x + g.x_off;
         const int gy0 = base_y + g.y_off;
         for (int row = 0; row < g.h; ++row) {
             const int py = gy0 + row;
             const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
-            const uint32_t rgb = lerp_color(top_col, bot_col, t) & 0x00FFFFFFu;
+            const uint32_t rgb = (top_col == bot_col) ? (top_col & 0x00FFFFFFu)
+                                                      : (lerp_color(top_col, bot_col, t) & 0x00FFFFFFu);
             for (int col = 0; col < g.w; ++col) {
                 const uint32_t a = src[row * g.w + col];
                 if (a == 0u) continue;
@@ -566,13 +603,14 @@ void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int r
 
         fill_vgrad(buf, w, h, ix, iy, iw, ih, crt_top, crt_bot);
 
-        // Crisp 12x12 CRT tactical radar grid lines
-        for (int gx = ix + 12; gx < ix + iw - 1; gx += 12) {
+        // Crisp CRT tactical radar grid lines (auto-scales to 24px for HiDPI 480x960 panels!)
+        const int gstep = (w == 480 && h == 960) ? 24 : 12;
+        for (int gx = ix + gstep; gx < ix + iw - 1; gx += gstep) {
             for (int gy = iy + 1; gy < iy + ih - 1; ++gy) {
                 put_pixel_blend(buf, w, h, gx, gy, grid_col);
             }
         }
-        for (int gy = iy + 12; gy < iy + ih - 1; gy += 12) {
+        for (int gy = iy + gstep; gy < iy + ih - 1; gy += gstep) {
             for (int gx = ix + 1; gx < ix + iw - 1; ++gx) {
                 put_pixel_blend(buf, w, h, gx, gy, grid_col);
             }
@@ -608,7 +646,7 @@ void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int r
 
     // Subtle top-bezel industrial caution ticks when top_accent is amber/gold
     if (top_accent != 0 && rw >= 110) {
-        const int strip_w = std::min(34, rw / 5);
+        const int strip_w = std::min(56, rw / 5);
         const int strip_x = x + rw - strip_w - 18;
         draw_hazard_stripes(buf, w, h, strip_x, y + 1, strip_w, 3,
                             is_amber_sel ? 0xFFFFE57Cu : top_accent, 0xFF1A2026u, 6);
@@ -617,23 +655,29 @@ void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int r
 
 void draw_text_shadow(uint32_t* buf, int w, int h, int x, int y,
                       const std::string& text, uint32_t fg, int scale) {
-    const int off = std::max(1, scale);
-    draw_text_argb(buf, w, h, x + off, y + off, text, 0xFF040808u, 0, scale);
-    draw_text_argb(buf, w, h, x, y, text, fg, 0, scale);
+    if (!buf || text.empty()) return;
+    if (has_non_ascii(text)) {
+        const int off = std::max(1, scale);
+        draw_text_argb(buf, w, h, x + off, y + off, text, 0xFF040808u, 0, scale);
+        draw_text_argb(buf, w, h, x, y, text, fg, 0, scale);
+        return;
+    }
+    const HiFontSize fsz = (scale >= 2) ? HiFontSize::Large : HiFontSize::Small;
+    draw_hi_text(buf, w, h, x, y, text, fg, fg, fsz);
 }
 
 void draw_badge(uint32_t* buf, int w, int h, int x, int y,
                 const std::string& text, uint32_t bg_col, uint32_t fg_col, int scale) {
     const int pad_x = 5 * scale;
     const int pad_y = 3 * scale;
-    const int tw = measure_text_argb(text, scale);
-    const int th = 7 * scale;
+    const int tw = measure_ui_text(text, scale);
+    const int th = (scale >= 2) ? 14 : 8;
     const int bw = tw + pad_x * 2;
     const int bh = th + pad_y * 2;
     fill_vgrad(buf, w, h, x, y, bw, bh, bg_col, lerp_color(bg_col, 0xFF040A08u, 0.45f));
     draw_rect_outline_argb(buf, w, h, x, y, bw, bh, fg_col);
     draw_rect_outline_argb(buf, w, h, x + 1, y + 1, std::max(1, bw - 2), std::max(1, bh - 2), 0xFF081410u);
-    draw_text_argb(buf, w, h, x + pad_x, y + pad_y, text, fg_col, 0, scale);
+    draw_text_shadow(buf, w, h, x + pad_x, y + pad_y, text, fg_col, scale);
 }
 
 void draw_tab_bar(uint32_t* buf, int w, int h, int x, int y, int total_w, int tab_h,
@@ -649,8 +693,8 @@ void draw_tab_bar(uint32_t* buf, int w, int h, int x, int y, int total_w, int ta
     auto draw_bumper = [&](int bx, const char* lbl) {
         fill_chamfered_rect_vgrad(buf, w, h, bx, y + 4, wing - 4, tab_h - 8, 4, 0xFF3E4854u, 0xFF1C222Au);
         draw_chamfered_outline(buf, w, h, bx, y + 4, wing - 4, tab_h - 8, 4, 0xFF7B8A9Au, 0xFF0E1216u);
-        const int lw = measure_text_argb(lbl, 1);
-        draw_text_shadow(buf, w, h, bx + ((wing - 4) - lw) / 2, y + (tab_h - 7) / 2, lbl, Theme::kAmberBright, 1);
+        const int lw = measure_ui_text(lbl, 1);
+        draw_text_shadow(buf, w, h, bx + ((wing - 4) - lw) / 2, y + (tab_h - 8) / 2, lbl, Theme::kAmberBright, 1);
     };
     draw_bumper(x, "LB");
     draw_bumper(x + total_w - (wing - 4), "RB");
@@ -689,9 +733,9 @@ void draw_tab_bar(uint32_t* buf, int w, int h, int x, int y, int total_w, int ta
         }
 
         const std::string lbl = labels[i];
-        const int text_w = measure_text_argb(lbl, 1);
+        const int text_w = measure_ui_text(lbl, 1);
         const int lx = tx + std::max(6, (tw - text_w) / 2);
-        const int ly = y + (tab_h - 7) / 2;
+        const int ly = y + (tab_h - 8) / 2;
         draw_text_shadow(buf, w, h, lx, ly, lbl, active ? Theme::kAmberBright : Theme::kTextMid, 1);
     }
 }
@@ -760,7 +804,7 @@ void draw_beestorm_header(uint32_t* buf, int w, int h,
 
     // Right Armored Status Bay (Chamfered Teal-Cyan Steel Box + LED Dots + Bar, like mockup!)
     if (!status_badge.empty()) {
-        const int tw = measure_text_argb(status_badge, 1);
+        const int tw = measure_ui_text(status_badge, 1);
         const int bay_w = std::max(146, tw + 28);
         const int bay_h = 38;
         const int bx = w - bay_w - 18;
@@ -836,10 +880,10 @@ void draw_launch_plate(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
                  enabled ? 0xFFE69618u : 0xFFC81A2Eu,
                  fsz);
 
-    const int s1w = measure_text_argb(sub1, 1);
+    const int s1w = measure_ui_text(sub1, 1);
     draw_text_shadow(buf, w, h, ix + std::max(4, (iw - s1w) / 2), iy + 52, sub1, Theme::kTextHi, 1);
 
-    const int s2w = measure_text_argb(sub2, 1);
+    const int s2w = measure_ui_text(sub2, 1);
     draw_text_shadow(buf, w, h, ix + std::max(4, (iw - s2w) / 2), iy + 70, sub2,
                      enabled ? Theme::kAmberBright : Theme::kTextMid, 1);
 }

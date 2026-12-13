@@ -225,8 +225,9 @@ LauncherSelection LauncherApp::run_once() {
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     SDL_Texture* tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                         SDL_TEXTUREACCESS_STREAMING, kCanvasW, kCanvasH);
+                                         SDL_TEXTUREACCESS_STREAMING, kCanvasW * 2, kCanvasH * 2);
     std::vector<uint32_t> canvas(static_cast<size_t>(kCanvasW * kCanvasH), ui::Theme::kBgDeep);
+    std::vector<uint32_t> canvas_2x(static_cast<size_t>(kCanvasW * 2 * kCanvasH * 2), ui::Theme::kBgDeep);
 
     LauncherPad pad;
     pad.open_first();
@@ -741,8 +742,7 @@ LauncherSelection LauncherApp::run_once() {
                 { tr(StrId::LblDifficultyMode, ui_lang),
                   difficulty_mode_name(config_.difficulty_mode), -1.0f },
                 { tr(StrId::LblStartingLives, ui_lang),
-                  std::to_string(config_.starting_lives) + " SHIPS",
-                  static_cast<float>(config_.starting_lives - 1) / 4.0f },
+                  std::to_string(config_.starting_lives), -1.0f },
                 { tr(StrId::LblExtendBonus, ui_lang),
                   extend_mode_name(config_.extend_mode), -1.0f },
                 { tr(StrId::LblStage7Tlb, ui_lang),
@@ -969,7 +969,8 @@ LauncherSelection LauncherApp::run_once() {
         const int dh = std::max(1, static_cast<int>(kCanvasH * scale));
         dst_rect = { (win_w - dw) / 2, (win_h - dh) / 2, dw, dh };
 
-        SDL_UpdateTexture(tex, nullptr, canvas.data(), kCanvasW * static_cast<int>(sizeof(uint32_t)));
+        ui::upscale_sharp_2x(canvas.data(), kCanvasW, kCanvasH, canvas_2x.data());
+        SDL_UpdateTexture(tex, nullptr, canvas_2x.data(), (kCanvasW * 2) * static_cast<int>(sizeof(uint32_t)));
         SDL_SetRenderDrawColor(renderer, 7, 9, 15, 255);
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, tex, nullptr, &dst_rect);

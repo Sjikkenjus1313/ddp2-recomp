@@ -44,8 +44,8 @@ constexpr uint32_t kColCyan       = 0xFF3CE6E0u;
 constexpr uint32_t kColRed        = 0xFFFF3A4Eu;
 constexpr uint32_t kColRowSel     = 0xFF2E220Du;
 
-constexpr int kSideW = 240;
-constexpr int kSideH = 480;
+constexpr int kSideW = ui::kGadgetPanelW;
+constexpr int kSideH = ui::kGadgetPanelH;
 constexpr int kMenuW = 600;
 constexpr int kMenuH = 420;
 
@@ -752,7 +752,7 @@ int ShellApp::run() {
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
         hw::Igs023Video::kHeight * 2, hw::Igs023Video::kWidth * 2
     );
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     SDL_Texture* tex_left_side = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kSideW, kSideH
     );
@@ -760,11 +760,11 @@ int ShellApp::run() {
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kSideW, kSideH
     );
     SDL_Texture* tex_pause = SDL_CreateTexture(
-        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kMenuW, kMenuH
+        renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kMenuW * 2, kMenuH * 2
     );
     SDL_Texture* tex_pause_v2 = SDL_CreateTexture(
         renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
-        ui::kPauseCanvasW, ui::kPauseCanvasH
+        ui::kPauseCanvasW * 2, ui::kPauseCanvasH * 2
     );
 
     AudioRing audio_ring;
@@ -831,7 +831,9 @@ int ShellApp::run() {
     std::vector<uint32_t> left_side_buf(static_cast<size_t>(kSideW) * kSideH);
     std::vector<uint32_t> right_side_buf(static_cast<size_t>(kSideW) * kSideH);
     std::vector<uint32_t> pause_buf(static_cast<size_t>(kMenuW) * kMenuH);
+    std::vector<uint32_t> pause_buf_2x(static_cast<size_t>(kMenuW * 2) * (kMenuH * 2));
     std::vector<uint32_t> pause_v2_buf(static_cast<size_t>(ui::kPauseCanvasW) * ui::kPauseCanvasH);
+    std::vector<uint32_t> pause_v2_buf_2x(static_cast<size_t>(ui::kPauseCanvasW * 2) * (ui::kPauseCanvasH * 2));
 
     constexpr int kAudioSamplesPerFrame = static_cast<int>(hw::PgmSoundSystem::kOutputRateHz / hw::PgmMachine::kFrameRateHz + 0.5);
     std::vector<int16_t> frame_audio(static_cast<size_t>(kAudioSamplesPerFrame) * 2);
@@ -2150,7 +2152,8 @@ int ShellApp::run() {
             if (operator_menu_open_) {
                 render_operator_menu(pause_buf.data(), op_sel, roms_, machine_.inputs(),
                                      nv_snap_count, last_nv_snap);
-                SDL_UpdateTexture(tex_pause, nullptr, pause_buf.data(), kMenuW * 4);
+                ui::upscale_sharp_2x(pause_buf.data(), kMenuW, kMenuH, pause_buf_2x.data());
+                SDL_UpdateTexture(tex_pause, nullptr, pause_buf_2x.data(), (kMenuW * 2) * 4);
                 SDL_RenderCopy(renderer, tex_pause, nullptr, &pause_dst_rect);
             } else {
                 ui::PauseMenuView pv{};
@@ -2213,7 +2216,8 @@ int ShellApp::run() {
                 }
 
                 ui::render_pause_menu_v2(pause_v2_buf.data(), pv);
-                SDL_UpdateTexture(tex_pause_v2, nullptr, pause_v2_buf.data(), ui::kPauseCanvasW * 4);
+                ui::upscale_sharp_2x(pause_v2_buf.data(), ui::kPauseCanvasW, ui::kPauseCanvasH, pause_v2_buf_2x.data());
+                SDL_UpdateTexture(tex_pause_v2, nullptr, pause_v2_buf_2x.data(), (ui::kPauseCanvasW * 2) * 4);
                 SDL_RenderCopy(renderer, tex_pause_v2, nullptr, &pause_v2_dst_rect);
             }
         }

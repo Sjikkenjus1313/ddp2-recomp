@@ -55,20 +55,28 @@ void fill_honeycomb_bg(uint32_t* buf, int w, int h, uint32_t base_top = 0xFF1412
 void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
                         uint32_t bg_col, uint32_t border_col, uint32_t top_accent = 0);
 
-/// Size selector for the embedded anti-aliased TrueType big UI font.
+/// Size selector for the embedded crisp anti-aliased TrueType UI font family.
 enum class HiFontSize {
-    Large,  // ~19px bold (Launcher/Pause headers, LAUNCH GAME, modal titles)
-    Medium, // ~14px bold (M2 Sidebar header & big scores, Pause SLOT titles)
+    Small,  // ~11px bold (Menu body text, tabs, cards, badges, settings, About)
+    Medium, // ~15px bold (HiDPI 480x960 M2 Sidebar body text & Pause SLOT titles)
+    Large,  // ~19px bold (Launcher/Pause headers, LAUNCH GAME, HiDPI M2 Card headers)
+    XLarge, // ~28px bold (HiDPI 480x960 M2 Sidebar main title & live score)
 };
 
-/// Measure pixel width of text in the embedded anti-aliased big font (falls back cleanly for non-ASCII UTF-8).
+/// Measure pixel width of text in the embedded anti-aliased UI font (falls back cleanly for non-ASCII UTF-8).
 int measure_hi_text(const std::string& text, HiFontSize sz = HiFontSize::Large);
 
-/// Draw crisp, anti-aliased, vertically gradient-shaded metallic big text with drop shadow.
+/// Measure pixel width of text rendered via draw_text_shadow (unified TrueType ASCII + 12x12 CJK fallback).
+int measure_ui_text(const std::string& text, int scale = 1);
+
+/// Draw crisp, contrast-sharpened, vertically shaded metallic TrueType text with tight 1px drop shadow.
 /// Automatically falls back to the embedded CJK/bitmap font if text contains non-ASCII UTF-8 bytes.
 void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
                   const std::string& text, uint32_t top_col, uint32_t bot_col,
                   HiFontSize sz = HiFontSize::Large);
+
+/// Fast 2x integer prescale (sw*sh -> (2*sw)*(2*sh)) for razor-sharp Sharp-Bilinear fullscreen UI presentation.
+void upscale_sharp_2x(const uint32_t* src, int sw, int sh, uint32_t* dst);
 
 /// Blit an ARGB8888 sprite with smooth bilinear scaling and alpha blending.
 void blit_argb_scaled(uint32_t* buf, int w, int h,
@@ -78,7 +86,7 @@ void blit_argb_scaled(uint32_t* buf, int w, int h,
 /// Draw a machined metallic steel or golden rivet.
 void draw_steel_rivet(uint32_t* buf, int w, int h, int cx, int cy, bool golden = false);
 
-/// Draw crisp drop-shadowed text using the built-in 5x7 / embedded 12x12 CJK font.
+/// Draw crisp drop-shadowed UI text (unified TrueType ASCII + embedded 12x12 CJK font fallback).
 void draw_text_shadow(uint32_t* buf, int w, int h, int x, int y,
                       const std::string& text, uint32_t fg, int scale = 1);
 

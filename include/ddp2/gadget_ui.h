@@ -9,10 +9,10 @@
 
 namespace ddp2::ui {
 
-inline constexpr int kGadgetPanelW = 240;
-inline constexpr int kGadgetPanelH = 480;
+inline constexpr int kGadgetPanelW = 480;
+inline constexpr int kGadgetPanelH = 960;
 
-/// Render the Armored Steel + CRT Tactical Radar M2 Left Sidebar (240x480 ARGB8888):
+/// Render the HiDPI (480x960) Armored Steel + CRT Tactical Radar M2 Left Sidebar:
 /// 3D Golden Bee Medallion header, Score & Stage PB tracker, Shot Power / Lives / Bombs / Energy,
 /// and Active Savestate Slot & QoL controls.
 void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,

@@ -339,7 +339,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             { tr(StrId::LblDifficultyMode, L),  difficulty_mode_name(v.difficulty_mode),
               (v.difficulty_mode == DifficultyMode::ArcadeOperator) ? Theme::kCyan
               : (v.difficulty_mode == DifficultyMode::RecompOverdrive) ? Theme::kAmberBright : Theme::kEmerald },
-            { tr(StrId::LblStartingLives, L),   std::to_string(v.starting_lives) + " SHIPS", Theme::kCyan },
+            { tr(StrId::LblStartingLives, L),   std::to_string(v.starting_lives), Theme::kCyan },
             { tr(StrId::LblExtendBonus, L),     extend_mode_name(v.extend_mode), Theme::kEmerald },
             { tr(StrId::LblStage7Tlb, L),       v.unlock_stage7_tlb ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L),
               v.unlock_stage7_tlb ? Theme::kAmberBright : Theme::kTextDim },
