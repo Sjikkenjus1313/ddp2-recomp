@@ -601,7 +601,10 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     const auto map = ddp2::default_ddp2_ram_map(ddp2::GameVersion::V102);
     std::array<uint8_t, 0x20000> ram{};
     write_be16(ram, map.player_active_off, 1u);
-    ram[map.stage_off] = 1u; // Stage 2 (0-based 1)
+    write_be32(ram, map.score_off, 0x05000000u); // 5,000,000 BCD
+    ram[map.power_off] = 3u;                     // LV 4 MAX
+    ram[map.lives_off] = 2u;                     // 2 reserve lives
+    ram[map.stage_off] = 1u;                     // Stage 2 (0-based 1)
     write_be16(ram, map.boss_active_off, 1u);
 
     // Stage Boss Core at 0x80EFE2 (off 0xEFE2) + 2 destructible parts at 0xF100, 0xF200
@@ -618,6 +621,8 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     ddp2::Ddp2TelemetryTracker tracker;
     tracker.init(map, {});
     tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().in_game);
+    EXPECT(tracker.telemetry().power_level == 4);
     EXPECT(tracker.telemetry().boss_active);
     EXPECT(tracker.telemetry().boss_is_stage_boss);
     EXPECT(tracker.telemetry().boss_phase == 1);
@@ -625,39 +630,75 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     EXPECT(tracker.telemetry().boss_max_hp == 150000);
     EXPECT(tracker.telemetry().boss_hp_pct == 100);
 
-    // Simulate Energy Blast (Hyper Laser): flags flicker to 0 while core HP drops to 90,000!
-    // Meter MUST stay locked to core (60%), NEVER drop to empty or reset peak HP!
+    // 1. Simulate full Energy Blast (Hyper Laser) while boss is at 60% (90,000/150,000):
+    //    player_active_off (0x812602) drops to 0, power_off temporarily reads 0, boss flags drop to 0,
+    //    and boss HP is unreadable for 40 frames (~0.7s).
+    //    Power-Up MUST stay LV4 (not empty!), in_game MUST stay true, Boss bar MUST hold 60% (not 0%!)
+    //    and MUST NOT falsely reset to 100% when Energy Blast ends at 60,000 HP (40%)!
+    write_be16(ram, map.player_active_off, 0u);
+    ram[map.power_off] = 0u;
     write_be16(ram, 0xEFE2u, 0x0000u);
     write_be32(ram, 0xEFE2u + map.entity_hp_field, 90000u);
-    for (int f = 0; f < 10; ++f) {
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().in_game);
+    EXPECT(tracker.telemetry().power_level == 4);
+    EXPECT(tracker.telemetry().boss_hp_pct == 60);
+
+    // Boss HP temporarily unreadable (0) for 40 frames mid-Energy Blast while boss is still healthy (60%)
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 0u);
+    for (int f = 0; f < 40; ++f) {
         tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+        EXPECT(tracker.telemetry().in_game);
+        EXPECT(tracker.telemetry().power_level == 4);
         EXPECT(tracker.telemetry().boss_active);
-        EXPECT(tracker.telemetry().boss_hp == 90000);
-        EXPECT(tracker.telemetry().boss_max_hp == 150000);
         EXPECT(tracker.telemetry().boss_hp_pct == 60);
     }
 
-    // Even if 0x815A68 flickers to 0 for 1 frame during Energy Blast, restoring it preserves 150,000 peak!
-    write_be16(ram, map.boss_active_off, 0u);
-    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
-    write_be16(ram, map.boss_active_off, 1u);
+    // Energy Blast ends: player_active returns to 1, boss resumes at 60,000 HP -> MUST be 40% Phase 1!
+    write_be16(ram, map.player_active_off, 1u);
+    ram[map.power_off] = 3u;
     write_be16(ram, 0xEFE2u, 0x0004u);
-    write_be32(ram, 0xEFE2u + map.entity_hp_field, 75000u);
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 60000u);
     tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
     EXPECT(tracker.telemetry().boss_active);
+    EXPECT(tracker.telemetry().boss_phase == 1);
     EXPECT(tracker.telemetry().boss_max_hp == 150000);
-    EXPECT(tracker.telemetry().boss_hp_pct == 50);
+    EXPECT(tracker.telemetry().boss_hp == 60000);
+    EXPECT(tracker.telemetry().boss_hp_pct == 40);
 
-    // Phase 1 -> Phase 2 transition: core HP hits <= 0 while parts still have HP & 0x815A68 == 1.
-    // Frames 1..12 hold the previous HP (anti-flicker during Energy Blast), then frames 13+ enter
-    // 0% Phase Transition — NEVER jumping to parts HP (120,000)!
+    // 2. Simulate Player Death & Respawn mid-boss (0x812602 == 0 for 150 frames):
+    //    in_game stays true, Power-Up holds until respawn, Boss Peak HP stays 150,000!
+    write_be16(ram, map.player_active_off, 0u);
+    ram[map.power_off] = 0u;
+    for (int f = 0; f < 150; ++f) {
+        tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+        EXPECT(tracker.telemetry().in_game);
+        EXPECT(tracker.telemetry().power_level == 4);
+        EXPECT(tracker.telemetry().boss_max_hp == 150000);
+    }
+    // Player respawns: 0x812602 returns to 1 with authentic arcade post-death LV1 (raw=0)
+    write_be16(ram, map.player_active_off, 1u);
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().in_game);
+    EXPECT(tracker.telemetry().power_level == 1);
+    EXPECT(tracker.telemetry().boss_max_hp == 150000);
+    EXPECT(tracker.telemetry().boss_hp_pct == 40);
+
+    // 3. Genuine Phase 1 -> Phase 2 transition:
+    //    First boss drains down near death (15,000 / 150,000 = 10%), then core HP hits -10 for 15 frames
+    //    (frames 1..12 hold 10%, frames 13..15 enter 0% Phase Transition — NEVER jumping to parts HP!),
+    //    then Phase 2 refills to 180,000 -> boss_phase == 2, 100%!
+    write_be32(ram, 0xEFE2u + map.entity_hp_field, 15000u);
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(tracker.telemetry().boss_hp_pct == 10);
+
     write_be32(ram, 0xEFE2u + map.entity_hp_field, static_cast<uint32_t>(-10));
     for (int f = 1; f <= 15; ++f) {
         tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
         EXPECT(tracker.telemetry().boss_active);
         if (f <= 12) {
-            EXPECT(tracker.telemetry().boss_hp == 75000);
-            EXPECT(tracker.telemetry().boss_hp_pct == 50);
+            EXPECT(tracker.telemetry().boss_hp == 15000);
+            EXPECT(tracker.telemetry().boss_hp_pct == 10);
         } else {
             EXPECT(tracker.telemetry().boss_hp == 0);
             EXPECT(tracker.telemetry().boss_hp_pct == 0);
@@ -673,7 +714,7 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     EXPECT(tracker.telemetry().boss_max_hp == 180000);
     EXPECT(tracker.telemetry().boss_hp_pct == 100);
 
-    // True Boss Death: 0x815A68 clears to 0 and core HP <= 0
+    // 4. True Boss Death: 0x815A68 clears to 0 and core HP <= 0
     write_be16(ram, map.boss_active_off, 0u);
     write_be32(ram, 0xEFE2u + map.entity_hp_field, static_cast<uint32_t>(-36));
     write_be32(ram, 0xF100u + map.entity_hp_field, static_cast<uint32_t>(-49));
@@ -681,6 +722,12 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
     EXPECT(!tracker.telemetry().boss_active);
     EXPECT(tracker.telemetry().boss_hp == 0);
+
+    // 5. True Reset / Return to Title Screen (player_active == 0 and score cleared to 0)
+    write_be16(ram, map.player_active_off, 0u);
+    write_be32(ram, map.score_off, 0u);
+    tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+    EXPECT(!tracker.telemetry().in_game);
 }
 
 // ============================================================================

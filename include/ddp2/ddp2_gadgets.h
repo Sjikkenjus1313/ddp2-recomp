@@ -157,6 +157,7 @@ private:
     DifficultyMode        active_diff_mode_ = DifficultyMode::ArcadeOperator;
     GameDifficulty        active_diff_ = GameDifficulty::Normal;
     int                   observed_boss_peak_hp_ = 0;
+    int                   prev_valid_boss_hp_ = 0;
     int                   boss_phase_ = 1;
     bool                  prev_boss_is_stage_ = false;
     bool                  locked_stage_core_ = false;
@@ -165,6 +166,7 @@ private:
     int                   last_stage_boss_stage_ = 0;
     bool                  records_dirty_ = false;
     bool                  prev_in_game_ = false;
+    int                   inactive_grace_frames_ = 0;
     bool                  has_stage_start_baseline_ = false;
     int                   tracked_stage_ = 1;
     uint64_t              last_native_stage_start_ = 0;

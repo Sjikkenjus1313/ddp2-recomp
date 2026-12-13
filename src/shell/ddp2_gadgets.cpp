@@ -379,6 +379,7 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     rec_ = Ddp2StageRecords{};
     tel_ = Ddp2LiveTelemetry{};
     observed_boss_peak_hp_ = 0;
+    prev_valid_boss_hp_ = 0;
     boss_phase_ = 1;
     prev_boss_is_stage_ = false;
     locked_stage_core_ = false;
@@ -387,6 +388,7 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     last_stage_boss_stage_ = 0;
     records_dirty_ = false;
     prev_in_game_ = false;
+    inactive_grace_frames_ = 0;
     has_stage_start_baseline_ = false;
     tracked_stage_ = 1;
     last_native_stage_start_ = 0;
@@ -443,15 +445,56 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         return;
     }
 
-    // Check whether P1 is in active gameplay (prevents stale/zeroed values during title/attract)
-    bool in_game = true;
+    // Check whether P1 is in active gameplay.
+    // IMPORTANT: In DoDonPachi II, 0x812602 (player_active_off) can momentarily drop to 0
+    // while firing an Energy Blast (Hyper Laser) OR while the player ship is exploding/respawning.
+    // Once a run is underway (prev_in_game_ == true), we hold in_game across those transient windows
+    // so Power-Up status never empties, Boss Vitality never resets to 100%, and Stage never resets!
+    bool raw_player_active = true;
     if (map_.player_active_off) {
-        in_game = (ram_be16(ram, map_.player_active_off) != 0u);
+        raw_player_active = (ram_be16(ram, map_.player_active_off) != 0u);
+    }
+
+    const bool peek_stage_boss = (map_.boss_active_off != 0u) &&
+                                 (ram_be16(ram, map_.boss_active_off) != 0u);
+    uint64_t peek_score = tel_.score;
+    bool peek_score_valid = false;
+    if (map_.score_off) {
+        const uint32_t raw = ram_be32(ram, map_.score_off);
+        if (!map_.score_bcd || is_valid_bcd32(raw)) {
+            peek_score = map_.score_bcd ? decode_bcd32(raw) : static_cast<uint64_t>(raw);
+            peek_score_valid = true;
+        }
+    }
+
+    bool in_game = raw_player_active;
+    if (raw_player_active) {
+        inactive_grace_frames_ = 0;
+    } else if (prev_in_game_) {
+        if (peek_stage_boss) {
+            // Stage Boss encounter is still active (Energy Blast or mid-boss death/respawn)
+            inactive_grace_frames_ = 0;
+            in_game = true;
+        } else if (peek_score_valid && peek_score > rec_.prev_total_score) {
+            // Score is actively climbing (Energy Blast / active gameplay)
+            inactive_grace_frames_ = 0;
+            in_game = true;
+        } else if (peek_score_valid && peek_score == 0ull && rec_.prev_total_score > 0ull) {
+            // Score explicitly cleared to 0 (machine reset / title screen) -> exit immediately
+            inactive_grace_frames_ = 0;
+            in_game = false;
+        } else if (++inactive_grace_frames_ <= 420) {
+            // Hold up to ~7s across Energy Blast (~4s) or Death/Respawn (~3s) animations
+            in_game = true;
+        } else {
+            in_game = false;
+        }
     }
     tel_.in_game = in_game;
 
     if (!in_game) {
         prev_in_game_ = false;
+        inactive_grace_frames_ = 0;
         tel_.boss_active = false;
         tel_.boss_is_stage_boss = false;
         tel_.boss_phase = 1;
@@ -460,6 +503,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.boss_max_hp = 0;
         tel_.boss_hp_pct = 0;
         observed_boss_peak_hp_ = 0;
+        prev_valid_boss_hp_ = 0;
         boss_phase_ = 1;
         locked_stage_core_ = false;
         stage_boss_zero_frames_ = 0;
@@ -469,11 +513,8 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         return;
     }
 
-    if (map_.score_off) {
-        const uint32_t raw = ram_be32(ram, map_.score_off);
-        if (!map_.score_bcd || is_valid_bcd32(raw)) {
-            tel_.score = map_.score_bcd ? decode_bcd32(raw) : static_cast<uint64_t>(raw);
-        }
+    if (peek_score_valid) {
+        tel_.score = peek_score;
     }
     if (map_.hiscore_off) {
         const uint32_t raw = ram_be32(ram, map_.hiscore_off);
@@ -483,18 +524,21 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.hiscore = std::max(tel_.score, rec_.all_time_high_score);
     }
 
-    if (map_.power_off) {
-        // DDP2 uses a 4-level shot/laser power system (0..3 -> Lv 1..4)
-        const int p = std::clamp(static_cast<int>(ram_u8(ram, map_.power_off)) + 1, 1, 4);
-        tel_.power_level = p;
-        tel_.power_to_max = 4 - p;
-    }
-
-    if (map_.lives_off) {
-        tel_.lives = std::clamp(static_cast<int>(ram_u8(ram, map_.lives_off)), 0, 9);
-    }
-    if (map_.bombs_off) {
-        tel_.bombs = std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
+    // Hold Shot Power / Lives / Bombs during transient Energy Blast or explosion frames
+    // when raw_player_active drops to 0 so the Power-Up indicator never flashes empty!
+    if (raw_player_active) {
+        if (map_.power_off) {
+            // DDP2 uses a 4-level shot/laser power system (0..3 -> Lv 1..4)
+            const int p = std::clamp(static_cast<int>(ram_u8(ram, map_.power_off)) + 1, 1, 4);
+            tel_.power_level = p;
+            tel_.power_to_max = 4 - p;
+        }
+        if (map_.lives_off) {
+            tel_.lives = std::clamp(static_cast<int>(ram_u8(ram, map_.lives_off)), 0, 9);
+        }
+        if (map_.bombs_off) {
+            tel_.bombs = std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
+        }
     }
     if (map_.energy_off) {
         const uint32_t e = map_.energy_32bit ? ram_be32(ram, map_.energy_off)
@@ -599,14 +643,18 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
                 observed_boss_peak_hp_ = boss_hp;
                 boss_phase_ = 1;
             }
-        } else if (is_stage_boss && stage_boss_zero_frames_ >= 12 && boss_hp > observed_boss_peak_hp_ / 3) {
-            // Genuine multi-phase Stage Boss form transition (e.g., Phase 1 -> Phase 2)
+        } else if (is_stage_boss && stage_boss_zero_frames_ >= 12 &&
+                   boss_hp > prev_valid_boss_hp_ + std::max(1, observed_boss_peak_hp_ / 5)) {
+            // Genuine multi-phase Stage Boss form transition: HP refilled significantly UPWARD
+            // above what it was before the transition (NEVER triggers on an Energy Blast blip
+            // where the boss comes back at equal or lower HP!).
             ++boss_phase_;
             observed_boss_peak_hp_ = boss_hp;
         } else if (boss_hp > observed_boss_peak_hp_) {
             // Higher peak observed (e.g., savestate load into earlier part of fight or Phase 2 refill)
             observed_boss_peak_hp_ = boss_hp;
         }
+        prev_valid_boss_hp_ = boss_hp;
         stage_boss_zero_frames_ = 0;
         prev_boss_is_stage_ = is_stage_boss;
         if (is_stage_boss) {
@@ -628,16 +676,17 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             1, 100);
     } else if (stage_boss_flag && observed_boss_peak_hp_ > 0) {
         // Stage boss flag (0x815A68) is STILL active while HP is momentarily 0/unreadable
-        // (Energy Blast invulnerability window or Phase 1 -> Phase 2 transformation).
-        // Hold peak HP instead of dropping to empty or falsely resetting to 100%!
+        // (Energy Blast invulnerability/beam window or Phase 1 -> Phase 2 transformation).
+        // Hold last valid HP across the entire Energy Blast (~5s) if boss was still healthy,
+        // and only drop to 0% ("PHASE TRANSITION...") quickly if boss was already near death (<= 25%)!
         ++stage_boss_zero_frames_;
         tel_.boss_active = true;
         tel_.boss_is_stage_boss = true;
         tel_.boss_phase = boss_phase_;
         tel_.boss_parts_alive = boss_parts;
         tel_.boss_max_hp = std::max(1, observed_boss_peak_hp_);
-        if (stage_boss_zero_frames_ > 12) {
-            // Prolonged zero-HP while boss flag still set -> real phase transformation in progress
+        const bool was_near_phase_end = (prev_valid_boss_hp_ <= observed_boss_peak_hp_ / 4);
+        if ((was_near_phase_end && stage_boss_zero_frames_ > 12) || stage_boss_zero_frames_ > 300) {
             tel_.boss_hp = 0;
             tel_.boss_hp_pct = 0;
         }
@@ -650,6 +699,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.boss_max_hp = 0;
         tel_.boss_hp_pct = 0;
         observed_boss_peak_hp_ = 0;
+        prev_valid_boss_hp_ = 0;
         boss_phase_ = 1;
         locked_stage_core_ = false;
         stage_boss_zero_frames_ = 0;
