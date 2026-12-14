@@ -212,10 +212,13 @@ def rasterize_font(ttf_path: str, px_size: int):
 
 
 def write_font_header(ttf_path: str, path: str) -> None:
-    small  = rasterize_font(ttf_path, 11)
-    med    = rasterize_font(ttf_path, 15)
-    large  = rasterize_font(ttf_path, 19)
-    xlarge = rasterize_font(ttf_path, 28)
+    small   = rasterize_font(ttf_path, 11)
+    med     = rasterize_font(ttf_path, 15)
+    large   = rasterize_font(ttf_path, 19)
+    xlarge  = rasterize_font(ttf_path, 28)
+    small2x = rasterize_font(ttf_path, 22)
+    med2x   = rasterize_font(ttf_path, 30)
+    large2x = rasterize_font(ttf_path, 38)
 
     def emit_font(f, prefix: str, data: dict) -> None:
         f.write(f"inline constexpr int k{prefix}CapTop = {data['cap_top']};\n")
@@ -251,6 +254,9 @@ def write_font_header(ttf_path: str, path: str) -> None:
         emit_font(f, "HiFontMed", med)
         emit_font(f, "HiFontLarge", large)
         emit_font(f, "HiFontXLarge", xlarge)
+        emit_font(f, "HiFontSmall2x", small2x)
+        emit_font(f, "HiFontMed2x", med2x)
+        emit_font(f, "HiFontLarge2x", large2x)
         f.write("} // namespace ddp2::ui\n")
 
 

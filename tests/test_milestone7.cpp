@@ -696,7 +696,7 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     for (int f = 1; f <= 15; ++f) {
         tracker.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
         EXPECT(tracker.telemetry().boss_active);
-        if (f <= 12) {
+        if (f < 2) {
             EXPECT(tracker.telemetry().boss_hp == 15000);
             EXPECT(tracker.telemetry().boss_hp_pct == 10);
         } else {
@@ -843,6 +843,81 @@ void test_per_difficulty_stage_bests_and_reset() {
     std::filesystem::remove(tmp, ec);
 }
 
+void test_live_lives_decrement_and_boss_subparts_milking() {
+    const auto map = ddp2::default_ddp2_ram_map(ddp2::GameVersion::V102);
+    EXPECT(map.lives_off == 0x15A74u);
+
+    ddp2::Ddp2TelemetryTracker tracker;
+    tracker.init(map, {});
+
+    std::array<uint8_t, 0x20000> ram{};
+    auto wr16 = [&](uint32_t off, uint16_t v) {
+        ram[off]     = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        ram[off + 1] = static_cast<uint8_t>(v & 0xFFu);
+    };
+    auto wr32 = [&](uint32_t off, uint32_t v) {
+        ram[off]     = static_cast<uint8_t>((v >> 24) & 0xFFu);
+        ram[off + 1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        ram[off + 2] = static_cast<uint8_t>((v >>  8) & 0xFFu);
+        ram[off + 3] = static_cast<uint8_t>(v & 0xFFu);
+    };
+
+    // Active gameplay, static initial reserve 0x815A72 = 2, live reserve 0x815A74 = 2
+    wr16(map.player_active_off, 0x0101u);
+    ram[0x15A72u] = 2u;
+    ram[0x15A74u] = 2u;
+    tracker.update_from_ram(ram, 10, 4, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().in_game);
+    EXPECT(tracker.telemetry().lives == 2); // 3 total ships
+
+    // Player dies once -> 0x815A72 stays 2, 0x815A74 drops to 1
+    ram[0x15A74u] = 1u;
+    tracker.update_from_ram(ram, 10, 4, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().lives == 1); // 2 total ships
+
+    // Player dies again -> 0x815A74 drops to 0 (LAST LIFE!)
+    ram[0x15A74u] = 0u;
+    tracker.update_from_ram(ram, 10, 4, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().lives == 0); // 1 total ship
+
+    // Stage Boss with Core (150,000 HP) + 2 Destructible Wings (50,000 HP each)
+    const uint32_t core_off  = 0x0EFE2u;
+    const uint32_t wing1_off = 0x0EFE2u + 0x192u;
+    const uint32_t wing2_off = 0x0EFE2u + 2u * 0x192u;
+    wr16(map.boss_active_off, 1u);
+    wr32(map.boss_ptr_table_off + 0u, 0x800000u + core_off);
+    wr32(map.boss_ptr_table_off + 4u, 0x800000u + wing1_off);
+    wr32(map.boss_ptr_table_off + 8u, 0x800000u + wing2_off);
+    wr16(core_off,  4u); wr32(core_off  + map.entity_hp_field, 150000u);
+    wr16(wing1_off, 4u); wr32(wing1_off + map.entity_hp_field,  50000u);
+    wr16(wing2_off, 4u); wr32(wing2_off + map.entity_hp_field,  50000u);
+
+    tracker.update_from_ram(ram, 40, 8, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().boss_active);
+    EXPECT(tracker.telemetry().boss_hp_pct == 100);
+    EXPECT(tracker.telemetry().boss_parts_alive == 2);
+    EXPECT(tracker.telemetry().boss_parts_pct == 100);
+
+    // Player milks wing 1 down to 0 HP (Core still 100%)
+    wr32(wing1_off + map.entity_hp_field, static_cast<uint32_t>(-10));
+    tracker.update_from_ram(ram, 40, 8, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().boss_hp_pct == 100);
+    EXPECT(tracker.telemetry().boss_parts_alive == 1);
+    EXPECT(tracker.telemetry().boss_parts_pct == 50);
+
+    // Player destroys Core directly from 50% HP (even while wing 2 is still alive!) -> MUST hit 0% within 2 frames!
+    wr32(core_off + map.entity_hp_field, 75000u);
+    tracker.update_from_ram(ram, 40, 8, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().boss_hp_pct == 50);
+
+    wr32(core_off + map.entity_hp_field, static_cast<uint32_t>(-36));
+    tracker.update_from_ram(ram, 40, 8, 59.2, true, 100.0);
+    tracker.update_from_ram(ram, 40, 8, 59.2, true, 100.0);
+    EXPECT(tracker.telemetry().boss_hp == 0);
+    EXPECT(tracker.telemetry().boss_hp_pct == 0);
+    EXPECT(tracker.telemetry().boss_parts_pct == 0);
+}
+
 } // namespace
 
 int main() {
@@ -855,6 +930,7 @@ int main() {
     test_v12_config_persistence_and_ui_smoke();
     test_boss_vitality_energy_blast_and_phase_transition();
     test_per_difficulty_stage_bests_and_reset();
+    test_live_lives_decrement_and_boss_subparts_milking();
 
     if (g_failures == 0) {
         std::cout << "[PASS] All Milestone 7 (v1.2) tests passed!\n";

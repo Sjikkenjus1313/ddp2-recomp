@@ -85,6 +85,9 @@ struct Ddp2LiveTelemetry {
     bool     boss_is_stage_boss = false;
     int      boss_phase = 1;       // 1 = Phase 1, 2+ = multi-phase boss form
     int      boss_parts_alive = 0;
+    int      boss_parts_hp = 0;    // Combined HP of destructible boss sub-parts (wings/turrets)
+    int      boss_parts_max_hp = 0;
+    int      boss_parts_pct = 0;   // 0..100%
     int      boss_hp = 0;
     int      boss_max_hp = 0;
     int      boss_hp_pct = 0;      // 0..100%
@@ -158,6 +161,7 @@ private:
     DifficultyMode        active_diff_mode_ = DifficultyMode::ArcadeOperator;
     GameDifficulty        active_diff_ = GameDifficulty::Normal;
     int                   observed_boss_peak_hp_ = 0;
+    int                   observed_parts_peak_hp_ = 0;
     int                   prev_valid_boss_hp_ = 0;
     int                   boss_phase_ = 1;
     bool                  prev_boss_is_stage_ = false;

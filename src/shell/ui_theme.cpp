@@ -447,7 +447,16 @@ struct HiFontAtlasView {
     int cap_h;
 };
 
-HiFontAtlasView get_hi_font_atlas(HiFontSize sz) {
+HiFontAtlasView get_hi_font_atlas(HiFontSize sz, bool hidpi_2x = false) {
+    if (hidpi_2x) {
+        switch (sz) {
+            case HiFontSize::Small:  return { kHiFontSmall2xGlyphs, kHiFontSmall2xAlpha, kHiFontSmall2xCapTop, kHiFontSmall2xCapH };
+            case HiFontSize::Medium: return { kHiFontMed2xGlyphs,   kHiFontMed2xAlpha,   kHiFontMed2xCapTop,   kHiFontMed2xCapH };
+            case HiFontSize::Large:
+            case HiFontSize::XLarge:
+            default:                 return { kHiFontLarge2xGlyphs, kHiFontLarge2xAlpha, kHiFontLarge2xCapTop, kHiFontLarge2xCapH };
+        }
+    }
     switch (sz) {
         case HiFontSize::Small:  return { kHiFontSmallGlyphs,  kHiFontSmallAlpha,  kHiFontSmallCapTop,  kHiFontSmallCapH };
         case HiFontSize::Medium: return { kHiFontMedGlyphs,    kHiFontMedAlpha,    kHiFontMedCapTop,    kHiFontMedCapH };
@@ -456,14 +465,118 @@ HiFontAtlasView get_hi_font_atlas(HiFontSize sz) {
         default:                 return { kHiFontLargeGlyphs,  kHiFontLargeAlpha,  kHiFontLargeCapTop,  kHiFontLargeCapH };
     }
 }
+
+struct HiDpiCmd {
+    enum class Kind : uint8_t { Text, Bee, Fighter };
+    Kind        kind = Kind::Text;
+    int         x = 0;
+    int         y = 0;
+    int         radius = 0;
+    uint32_t    top_col = 0;
+    uint32_t    bot_col = 0;
+    HiFontSize  sz = HiFontSize::Small;
+    std::string text;
+};
+
+bool g_hidpi_overlay_active = false;
+std::vector<HiDpiCmd> g_hidpi_cmds;
+
+void rasterize_hi_text_direct(uint32_t* buf, int w, int h, int x, int y,
+                              const std::string& text, uint32_t top_col, uint32_t bot_col,
+                              const HiFontAtlasView& f, int sh_off) {
+    const int cap_h = std::max(1, f.cap_h);
+    const int base_y = y - f.cap_top;
+
+    // Pass 1: Single tight crisp dark drop shadow
+    int pen_x = x;
+    for (unsigned char c : text) {
+        if (c < 32u || c > 126u) c = '?';
+        const HiGlyph& g = f.glyphs[c - 32u];
+        const uint8_t* src = f.alpha + g.alpha_offset;
+        const int gx0 = pen_x + g.x_off;
+        const int gy0 = base_y + g.y_off;
+        for (int row = 0; row < g.h; ++row) {
+            for (int col = 0; col < g.w; ++col) {
+                const uint32_t a = src[row * g.w + col];
+                if (a < 48u) continue;
+                const uint32_t sa = (a * 225u) >> 8;
+                put_pixel_blend(buf, w, h, gx0 + col + sh_off, gy0 + row + sh_off, (sa << 24) | 0x00030608u);
+            }
+        }
+        pen_x += g.advance;
+    }
+
+    // Pass 2: Contrast-sharpened metallic gradient foreground glyph
+    pen_x = x;
+    for (unsigned char c : text) {
+        if (c < 32u || c > 126u) c = '?';
+        const HiGlyph& g = f.glyphs[c - 32u];
+        const uint8_t* src = f.alpha + g.alpha_offset;
+        const int gx0 = pen_x + g.x_off;
+        const int gy0 = base_y + g.y_off;
+        for (int row = 0; row < g.h; ++row) {
+            const int py = gy0 + row;
+            const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
+            const uint32_t rgb = (top_col == bot_col) ? (top_col & 0x00FFFFFFu)
+                                                      : (lerp_color(top_col, bot_col, t) & 0x00FFFFFFu);
+            for (int col = 0; col < g.w; ++col) {
+                const uint32_t a = src[row * g.w + col];
+                if (a == 0u) continue;
+                put_pixel_blend(buf, w, h, gx0 + col, py, (a << 24) | rgb);
+            }
+        }
+        pen_x += g.advance;
+    }
+}
 } // namespace
+
+void begin_hidpi_overlay() {
+    g_hidpi_overlay_active = true;
+    g_hidpi_cmds.clear();
+}
+
+void clear_hidpi_overlay_rect(int x, int y, int rw, int rh) {
+    if (!g_hidpi_overlay_active) return;
+    const int x1 = x + rw;
+    const int y1 = y + rh;
+    g_hidpi_cmds.erase(
+        std::remove_if(g_hidpi_cmds.begin(), g_hidpi_cmds.end(), [&](const HiDpiCmd& cmd) {
+            return cmd.x >= x && cmd.x < x1 && cmd.y >= y && cmd.y < y1;
+        }),
+        g_hidpi_cmds.end());
+}
+
+void flush_hidpi_overlay(uint32_t* buf_2x, int w2, int h2) {
+    g_hidpi_overlay_active = false;
+    if (!buf_2x || w2 <= 0 || h2 <= 0) {
+        g_hidpi_cmds.clear();
+        return;
+    }
+    for (const auto& cmd : g_hidpi_cmds) {
+        if (cmd.kind == HiDpiCmd::Kind::Text) {
+            const HiFontAtlasView f = get_hi_font_atlas(cmd.sz, true);
+            rasterize_hi_text_direct(buf_2x, w2, h2, cmd.x * 2, cmd.y * 2,
+                                     cmd.text, cmd.top_col, cmd.bot_col, f, 2);
+        } else if (cmd.kind == HiDpiCmd::Kind::Bee) {
+            const int dst_sz = std::max(32, (cmd.radius * 2 + 8) * 2);
+            blit_argb_scaled(buf_2x, w2, h2, cmd.x * 2 - dst_sz / 2, cmd.y * 2 - dst_sz / 2,
+                             dst_sz, dst_sz, kBeeMedallionArgb, kBeeMedallionW, kBeeMedallionH);
+        } else if (cmd.kind == HiDpiCmd::Kind::Fighter) {
+            constexpr int kDstW = 168;
+            constexpr int kDstH = 192;
+            blit_argb_scaled(buf_2x, w2, h2, cmd.x * 2 - kDstW / 2, cmd.y * 2 - kDstH / 2,
+                             kDstW, kDstH, kFighter3DArgb, kFighter3DW, kFighter3DH);
+        }
+    }
+    g_hidpi_cmds.clear();
+}
 
 int measure_hi_text(const std::string& text, HiFontSize sz) {
     if (has_non_ascii(text)) {
         const int bm_scale = (sz == HiFontSize::XLarge || sz == HiFontSize::Large) ? 2 : 1;
         return measure_text_argb(text, bm_scale);
     }
-    const HiFontAtlasView f = get_hi_font_atlas(sz);
+    const HiFontAtlasView f = get_hi_font_atlas(sz, false);
     int total = 0;
     for (unsigned char c : text) {
         if (c < 32u || c > 126u) c = '?';
@@ -507,51 +620,22 @@ void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
         return;
     }
 
-    const HiFontAtlasView f = get_hi_font_atlas(sz);
-    const int cap_h = std::max(1, f.cap_h);
-    const int base_y = y - f.cap_top;
+    if (g_hidpi_overlay_active) {
+        HiDpiCmd cmd{};
+        cmd.kind = HiDpiCmd::Kind::Text;
+        cmd.x = x;
+        cmd.y = y;
+        cmd.top_col = top_col;
+        cmd.bot_col = bot_col;
+        cmd.sz = sz;
+        cmd.text = text;
+        g_hidpi_cmds.push_back(std::move(cmd));
+        return;
+    }
+
+    const HiFontAtlasView f = get_hi_font_atlas(sz, false);
     const int sh_off = (sz == HiFontSize::XLarge) ? 2 : 1;
-
-    // Pass 1: Single tight crisp dark drop shadow (zero blurry double-halo fog!)
-    int pen_x = x;
-    for (unsigned char c : text) {
-        if (c < 32u || c > 126u) c = '?';
-        const HiGlyph& g = f.glyphs[c - 32u];
-        const uint8_t* src = f.alpha + g.alpha_offset;
-        const int gx0 = pen_x + g.x_off;
-        const int gy0 = base_y + g.y_off;
-        for (int row = 0; row < g.h; ++row) {
-            for (int col = 0; col < g.w; ++col) {
-                const uint32_t a = src[row * g.w + col];
-                if (a < 48u) continue;
-                const uint32_t sa = (a * 225u) >> 8;
-                put_pixel_blend(buf, w, h, gx0 + col + sh_off, gy0 + row + sh_off, (sa << 24) | 0x00030608u);
-            }
-        }
-        pen_x += g.advance;
-    }
-
-    // Pass 2: Contrast-sharpened metallic gradient foreground glyph
-    pen_x = x;
-    for (unsigned char c : text) {
-        if (c < 32u || c > 126u) c = '?';
-        const HiGlyph& g = f.glyphs[c - 32u];
-        const uint8_t* src = f.alpha + g.alpha_offset;
-        const int gx0 = pen_x + g.x_off;
-        const int gy0 = base_y + g.y_off;
-        for (int row = 0; row < g.h; ++row) {
-            const int py = gy0 + row;
-            const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
-            const uint32_t rgb = (top_col == bot_col) ? (top_col & 0x00FFFFFFu)
-                                                      : (lerp_color(top_col, bot_col, t) & 0x00FFFFFFu);
-            for (int col = 0; col < g.w; ++col) {
-                const uint32_t a = src[row * g.w + col];
-                if (a == 0u) continue;
-                put_pixel_blend(buf, w, h, gx0 + col, py, (a << 24) | rgb);
-            }
-        }
-        pen_x += g.advance;
-    }
+    rasterize_hi_text_direct(buf, w, h, x, y, text, top_col, bot_col, f, sh_off);
 }
 
 void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
@@ -901,6 +985,14 @@ void draw_steel_footer(uint32_t* buf, int w, int h, const std::string& text, uin
 }
 
 void draw_briefing_fighter(uint32_t* buf, int w, int h, int cx, int cy) {
+    if (g_hidpi_overlay_active) {
+        HiDpiCmd cmd{};
+        cmd.kind = HiDpiCmd::Kind::Fighter;
+        cmd.x = cx;
+        cmd.y = cy;
+        g_hidpi_cmds.push_back(std::move(cmd));
+        return;
+    }
     // Blit true 3D glowing holographic Bee Storm fighter centered inside the CRT briefing bay
     constexpr int kDstW = 84;
     constexpr int kDstH = 96;
@@ -926,6 +1018,15 @@ void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
 }
 
 void draw_wasp_emblem(uint32_t* buf, int w, int h, int cx, int cy, int radius) {
+    if (g_hidpi_overlay_active) {
+        HiDpiCmd cmd{};
+        cmd.kind = HiDpiCmd::Kind::Bee;
+        cmd.x = cx;
+        cmd.y = cy;
+        cmd.radius = radius;
+        g_hidpi_cmds.push_back(std::move(cmd));
+        return;
+    }
     // True 3D Golden Hex-Wasp Medallion scaled smoothly with bilinear filtering
     const int dst_sz = std::max(16, radius * 2 + 8);
     blit_argb_scaled(buf, w, h, cx - dst_sz / 2, cy - dst_sz / 2, dst_sz, dst_sz,

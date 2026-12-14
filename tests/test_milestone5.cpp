@@ -384,7 +384,7 @@ void test_calibrated_ddp2_v102_telemetry() {
     ram_set32(ram, 0x15A7Eu, 0x05456500u);
     ram[0x15A71u] = 2u; // Stage 2
     ram[0x1260Bu] = 2u; // Power raw=2 -> LV 3/4 (+1 to MAX)
-    ram[0x15A72u] = 2u; // 2 reserve lives
+    ram[0x15A74u] = 2u; // 2 live reserve lives
     ram[0x1260Fu] = 5u; // 5 bombs
     ram_set32(ram, 0x15A20u, 0x00010000u); // 100% energy
     ram_set16(ram, 0x15A4Cu, 0x0146u);     // 146 HIT

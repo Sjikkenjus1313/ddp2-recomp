@@ -514,6 +514,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         if (v.remapping_active) {
             const int mw = 540, mh = 124;
             const int mx = (W - mw) / 2, my = (H - mh) / 2;
+            clear_hidpi_overlay_rect(mx, my, mw, mh);
             draw_tactical_card(buf, W, H, mx, my, mw, mh, 0xFF1A140Cu, Theme::kAmberBright, Theme::kAmberBright);
             const auto act = static_cast<BindableAction>(std::clamp(v.remapping_action, 0, static_cast<int>(kBindableActionCount) - 1));
             draw_hi_text(buf, W, H, mx + 26, my + 20, "REBINDING: " + std::string(bindable_action_name(act)),

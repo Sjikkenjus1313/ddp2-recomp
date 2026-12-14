@@ -2150,9 +2150,11 @@ int ShellApp::run() {
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 
             if (operator_menu_open_) {
+                ui::begin_hidpi_overlay();
                 render_operator_menu(pause_buf.data(), op_sel, roms_, machine_.inputs(),
                                      nv_snap_count, last_nv_snap);
                 ui::upscale_sharp_2x(pause_buf.data(), kMenuW, kMenuH, pause_buf_2x.data());
+                ui::flush_hidpi_overlay(pause_buf_2x.data(), kMenuW * 2, kMenuH * 2);
                 SDL_UpdateTexture(tex_pause, nullptr, pause_buf_2x.data(), (kMenuW * 2) * 4);
                 SDL_RenderCopy(renderer, tex_pause, nullptr, &pause_dst_rect);
             } else {
@@ -2215,8 +2217,10 @@ int ShellApp::run() {
                     pv.status_banner = toast_msg;
                 }
 
+                ui::begin_hidpi_overlay();
                 ui::render_pause_menu_v2(pause_v2_buf.data(), pv);
                 ui::upscale_sharp_2x(pause_v2_buf.data(), ui::kPauseCanvasW, ui::kPauseCanvasH, pause_v2_buf_2x.data());
+                ui::flush_hidpi_overlay(pause_v2_buf_2x.data(), ui::kPauseCanvasW * 2, ui::kPauseCanvasH * 2);
                 SDL_UpdateTexture(tex_pause_v2, nullptr, pause_v2_buf_2x.data(), (ui::kPauseCanvasW * 2) * 4);
                 SDL_RenderCopy(renderer, tex_pause_v2, nullptr, &pause_v2_dst_rect);
             }

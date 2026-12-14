@@ -346,24 +346,38 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
 
     if (tel.boss_active) {
         char btxt[64];
-        std::snprintf(btxt, sizeof(btxt), "VITALITY: %3d%%  (%d / %d)",
+        std::snprintf(btxt, sizeof(btxt), "CORE: %3d%%  (%d / %d)",
                       tel.boss_hp_pct, tel.boss_hp, tel.boss_max_hp);
-        gad_text(buf, W, H, 28, 136, btxt,
-                 (tel.boss_hp_pct <= 25) ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Large);
-        char stxt[64];
-        uint32_t scol = Theme::kEmerald;
+        gad_text(buf, W, H, 28, 130, btxt,
+                 (tel.boss_hp_pct <= 25) ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Medium);
+
         if (tel.boss_hp <= 0) {
-            std::snprintf(stxt, sizeof(stxt), "PHASE TRANSITION...");
-            scol = Theme::kAmberBright;
-        } else if (tel.boss_hp_pct <= 20) {
-            std::snprintf(stxt, sizeof(stxt), "WARNING: ALMOST DESTROYED!");
-            scol = Theme::kCrimson;
-        } else if (tel.boss_parts_alive > 0) {
-            std::snprintf(stxt, sizeof(stxt), "CORE LOCKED  (PARTS: %d)", tel.boss_parts_alive);
+            gad_text(buf, W, H, 28, 168, "TARGET DESTROYED!", Theme::kEmerald, HiFontSize::Large);
+        } else if (tel.boss_parts_max_hp > 0) {
+            // Live Destructible Sub-Parts (Wings / Turrets) Armor Gauge!
+            char ptxt[64];
+            if (tel.boss_parts_alive > 0 && tel.boss_parts_pct > 0) {
+                std::snprintf(ptxt, sizeof(ptxt), "PARTS (%d): %3d%%",
+                              tel.boss_parts_alive, tel.boss_parts_pct);
+                gad_text(buf, W, H, 28, 160, ptxt, Theme::kCyan, HiFontSize::Medium);
+                draw_slider_bar(buf, W, H, 28, 184, W - 56, 20,
+                                static_cast<float>(tel.boss_parts_pct) / 100.0f,
+                                (tel.boss_parts_pct <= 25) ? Theme::kAmberBright : Theme::kCyan);
+            } else {
+                gad_text(buf, W, H, 28, 162, "ALL SUB-PARTS DESTROYED!", Theme::kEmerald, HiFontSize::Medium);
+                draw_slider_bar(buf, W, H, 28, 186, W - 56, 18, 0.0f, Theme::kEmerald);
+            }
         } else {
-            std::snprintf(stxt, sizeof(stxt), "ENGAGING TARGET...");
+            char stxt[64];
+            uint32_t scol = Theme::kEmerald;
+            if (tel.boss_hp_pct <= 20) {
+                std::snprintf(stxt, sizeof(stxt), "WARNING: ALMOST DESTROYED!");
+                scol = Theme::kCrimson;
+            } else {
+                std::snprintf(stxt, sizeof(stxt), "ENGAGING TARGET...");
+            }
+            gad_text(buf, W, H, 28, 170, stxt, scol, HiFontSize::Medium);
         }
-        gad_text(buf, W, H, 28, 174, stxt, scol, HiFontSize::Medium);
     } else if (tel.ram_calibrated) {
         gad_text(buf, W, H, 28, 140, "STANDBY - NO BOSS ACTIVE", Theme::kTextDim, HiFontSize::Medium);
         gad_text(buf, W, H, 28, 174, "Auto-locks on Mid / End Boss", Theme::kCyan, HiFontSize::Medium);

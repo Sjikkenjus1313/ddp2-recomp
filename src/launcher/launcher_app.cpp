@@ -579,8 +579,9 @@ LauncherSelection LauncherApp::run_once() {
         }
 
         // ====================================================================
-        // Render Bee Storm Tactical Launcher UI (v1.2)
+        // Render Bee Storm Tactical Launcher UI (Native 1720x1080 HiDPI Pass)
         // ====================================================================
+        ui::begin_hidpi_overlay();
         ui::fill_honeycomb_bg(canvas.data(), kCanvasW, kCanvasH);
 
         // Armored Steel Header Bulkhead with Stylized Bee Storm Logo & LED Status Bay
@@ -970,6 +971,7 @@ LauncherSelection LauncherApp::run_once() {
         dst_rect = { (win_w - dw) / 2, (win_h - dh) / 2, dw, dh };
 
         ui::upscale_sharp_2x(canvas.data(), kCanvasW, kCanvasH, canvas_2x.data());
+        ui::flush_hidpi_overlay(canvas_2x.data(), kCanvasW * 2, kCanvasH * 2);
         SDL_UpdateTexture(tex, nullptr, canvas_2x.data(), (kCanvasW * 2) * static_cast<int>(sizeof(uint32_t)));
         SDL_SetRenderDrawColor(renderer, 7, 9, 15, 255);
         SDL_RenderClear(renderer);

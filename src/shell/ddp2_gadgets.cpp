@@ -188,7 +188,7 @@ Ddp2RamMap default_ddp2_ram_map(GameVersion /*ver*/) {
     map.stage_off             = 0u;       // Auto-tracked via verified 0x815A7E stage-start score transitions (overridable via ddp2_rammap.ini)
     map.stage_base            = 0;
     map.power_off             = 0x1260Bu; // 0x81260A low byte (0..3 -> Shot Power Lv 1..4)
-    map.lives_off             = 0x15A72u; // 0x815A72 (u8 reserve ships shown on HUD)
+    map.lives_off             = 0x15A74u; // 0x815A74 (u8 live remaining reserve ships; 0x815A72 is static initial reserve)
     map.bombs_off             = 0x1260Fu; // 0x81260E low byte (0..5 bomb stock in Bomb Style; 0x40 in Energy Style)
     map.style_flag_off        = 0x12602u; // 0x812602 (u16 BE: 0 = Energy Style, 1 = Bomb Style)
     map.energy_off            = 0x15A20u; // 0x815A20 (u32 BE fixed-point 0..0x10000 gauge)
@@ -380,6 +380,7 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     rec_ = Ddp2StageRecords{};
     tel_ = Ddp2LiveTelemetry{};
     observed_boss_peak_hp_ = 0;
+    observed_parts_peak_hp_ = 0;
     prev_valid_boss_hp_ = 0;
     boss_phase_ = 1;
     prev_boss_is_stage_ = false;
@@ -552,13 +553,15 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.chain_hits = map_.chain_bcd ? decode_bcd16(raw_c) : static_cast<int>(raw_c);
     }
 
-    // ---- Boss / Midboss HP Tracking ----
+    // ---- Boss / Midboss HP & Destructible Sub-Parts Tracking ----
     bool boss_found = false;
     bool is_stage_boss = false;
     bool stage_boss_flag = false;
     int  boss_hp = 0;
     int  boss_parts = 0;
+    int  parts_hp_sum = 0;
     bool stage_boss_core_dead = false;
+    bool stage_boss_core_overkilled = false;
 
     if (map_.boss_hp_off) {
         // Direct 16-bit override from ddp2_rammap.ini
@@ -575,13 +578,13 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             if (core_ptr >= 0x800000u && core_ptr + map_.entity_hp_field + 4u <= 0x820000u) {
                 const int32_t chp = ram_s32(ram, (core_ptr - 0x800000u) + map_.entity_hp_field);
                 if (chp <= 0) stage_boss_core_dead = true;
+                if (chp < 0)  stage_boss_core_overkilled = true;
             }
         }
 
         if (stage_boss_flag && map_.boss_ptr_table_off != 0u) {
             is_stage_boss = true;
             int core_hp = 0;
-            int parts_hp_sum = 0;
 
             for (uint32_t i = 0; i < 12u; ++i) {
                 const uint32_t ptr = ram_be32(ram, map_.boss_ptr_table_off + i * 4u);
@@ -642,6 +645,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
                 observed_boss_peak_hp_ = last_stage_boss_peak_;
             } else {
                 observed_boss_peak_hp_ = boss_hp;
+                observed_parts_peak_hp_ = parts_hp_sum;
                 boss_phase_ = 1;
             }
         } else if (is_stage_boss && stage_boss_zero_frames_ >= 12 &&
@@ -651,9 +655,13 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             // where the boss comes back at equal or lower HP!).
             ++boss_phase_;
             observed_boss_peak_hp_ = boss_hp;
+            observed_parts_peak_hp_ = parts_hp_sum;
         } else if (boss_hp > observed_boss_peak_hp_) {
             // Higher peak observed (e.g., savestate load into earlier part of fight or Phase 2 refill)
             observed_boss_peak_hp_ = boss_hp;
+        }
+        if (parts_hp_sum > observed_parts_peak_hp_) {
+            observed_parts_peak_hp_ = parts_hp_sum;
         }
         prev_valid_boss_hp_ = boss_hp;
         stage_boss_zero_frames_ = 0;
@@ -666,6 +674,14 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.boss_is_stage_boss = is_stage_boss;
         tel_.boss_phase = boss_phase_;
         tel_.boss_parts_alive = boss_parts;
+        tel_.boss_parts_hp = parts_hp_sum;
+        tel_.boss_parts_max_hp = observed_parts_peak_hp_;
+        tel_.boss_parts_pct = (observed_parts_peak_hp_ > 0 && parts_hp_sum > 0)
+                                  ? std::clamp(static_cast<int>((static_cast<int64_t>(parts_hp_sum) * 100 +
+                                                                 observed_parts_peak_hp_ - 1) /
+                                                                observed_parts_peak_hp_),
+                                               1, 100)
+                                  : 0;
         tel_.boss_hp = boss_hp;
         if (map_.boss_max_hp_off) {
             tel_.boss_max_hp = std::max(boss_hp, static_cast<int>(ram_be16(ram, map_.boss_max_hp_off)));
@@ -676,30 +692,39 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             static_cast<int>((static_cast<int64_t>(boss_hp) * 100 + tel_.boss_max_hp - 1) / tel_.boss_max_hp),
             1, 100);
     } else if (stage_boss_flag && observed_boss_peak_hp_ > 0) {
-        // Stage boss flag (0x815A68) is STILL active while HP is momentarily 0/unreadable
-        // (Energy Blast invulnerability/beam window or Phase 1 -> Phase 2 transformation).
-        // Hold last valid HP across the entire Energy Blast (~5s) if boss was still healthy,
-        // and only drop to 0% ("PHASE TRANSITION...") quickly if boss was already near death (<= 25%)!
+        // Stage boss flag (0x815A68) is still set while boss core HP is <= 0 or unreadable.
+        // In DDP2, a defeated boss Core ALWAYS overkills to strictly negative HP (e.g. -36);
+        // drain the bar cleanly to 0% right away (2-frame debounce) so it NEVER stays stuck
+        // partially filled during death explosions! Meanwhile, a transient chp == 0 unreadable
+        // during an Energy Blast holds the last valid HP smoothly without flickering.
         ++stage_boss_zero_frames_;
         tel_.boss_active = true;
         tel_.boss_is_stage_boss = true;
         tel_.boss_phase = boss_phase_;
-        tel_.boss_parts_alive = boss_parts;
+        tel_.boss_parts_alive = stage_boss_core_overkilled ? 0 : boss_parts;
         tel_.boss_max_hp = std::max(1, observed_boss_peak_hp_);
         const bool was_near_phase_end = (prev_valid_boss_hp_ <= observed_boss_peak_hp_ / 4);
-        if ((was_near_phase_end && stage_boss_zero_frames_ > 12) || stage_boss_zero_frames_ > 300) {
+        if ((stage_boss_core_overkilled && stage_boss_zero_frames_ >= 2) ||
+            (was_near_phase_end && stage_boss_zero_frames_ > 12) ||
+            stage_boss_zero_frames_ > 300) {
             tel_.boss_hp = 0;
             tel_.boss_hp_pct = 0;
+            tel_.boss_parts_hp = 0;
+            tel_.boss_parts_pct = 0;
         }
     } else {
         tel_.boss_active = false;
         tel_.boss_is_stage_boss = false;
         tel_.boss_phase = 1;
         tel_.boss_parts_alive = 0;
+        tel_.boss_parts_hp = 0;
+        tel_.boss_parts_max_hp = 0;
+        tel_.boss_parts_pct = 0;
         tel_.boss_hp = 0;
         tel_.boss_max_hp = 0;
         tel_.boss_hp_pct = 0;
         observed_boss_peak_hp_ = 0;
+        observed_parts_peak_hp_ = 0;
         prev_valid_boss_hp_ = 0;
         boss_phase_ = 1;
         locked_stage_core_ = false;
@@ -910,6 +935,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         if (map.lives_off != 0u && tel.score < 50000ull && cfg.starting_lives != 3) {
             const uint8_t target_reserve = static_cast<uint8_t>(std::clamp(cfg.starting_lives - 1, 0, 8));
             machine.bus_write8(0x800000u + map.lives_off, target_reserve);
+            if (map.lives_off == 0x15A74u) {
+                machine.bus_write8(0x800000u + 0x15A72u, target_reserve);
+            }
         }
 
         // Recomp Overdrive Novice perk: start fresh run at Power LV 2

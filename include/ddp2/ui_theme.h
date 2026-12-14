@@ -78,6 +78,15 @@ void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
 /// Fast 2x integer prescale (sw*sh -> (2*sw)*(2*sh)) for razor-sharp Sharp-Bilinear fullscreen UI presentation.
 void upscale_sharp_2x(const uint32_t* src, int sw, int sh, uint32_t* dst);
 
+/// Begin recording 2x native HiDPI text (22px/30px/38px) & 3D sprite commands while rendering a 1x menu canvas.
+void begin_hidpi_overlay();
+
+/// Discard previously queued HiDPI overlay commands inside a 1x logical rectangle (for popup modals).
+void clear_hidpi_overlay_rect(int x, int y, int rw, int rh);
+
+/// Render all queued 2x native HiDPI text & 3D sprites directly onto the 2x upscaled framebuffer, then end the pass.
+void flush_hidpi_overlay(uint32_t* buf_2x, int w2, int h2);
+
 /// Blit an ARGB8888 sprite with smooth bilinear scaling and alpha blending.
 void blit_argb_scaled(uint32_t* buf, int w, int h,
                       int dst_x, int dst_y, int dst_w, int dst_h,
