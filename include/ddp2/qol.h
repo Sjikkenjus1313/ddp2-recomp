@@ -59,6 +59,22 @@ enum class ExtendMode : uint8_t {
     Every50M = 5, // 1UP every 50,000,000 pts (50M, 100M, 150M, ...)
 };
 
+/// High-level Game Mode (works across all 18 ROM versions & 6 regions).
+enum class GameMode : uint8_t {
+    Arcade     = 0, // Authentic 2001 IGS Arcade ruleset (Operator / Overdrive / Combined)
+    Arrange    = 1, // Arrange Mode: LV4 MAX Start, 2x Energy, Stage Bomb Refill, +40% Boss HP, Custom WAV OST
+    BlackLabel = 2, // Black Label: CAVE-style Maniac Remix, +35% HP, 1.5x Hyper, TLB Unlocked, Auto CAVE Slowdown
+    DeathLabel = 3, // Death Label: Extreme Maniac Tier, +65% HP, 2x Hyper, 2-Bomb Start, TLB, Heavy CAVE Slowdown
+};
+
+/// Authentic CAVE-style sprite-density Dynamic Slowdown engine (audio-decoupled!).
+enum class SlowdownMode : uint8_t {
+    AutoCave = 0, // Active automatically in Black Label (medium) & Death Label (heavy); off in pure Arcade
+    Light    = 1, // Gentle CAVE slowdown in any mode (down to ~80% speed under dense bullet curtains)
+    Heavy    = 2, // Deep DDP DOJ / Futari Black Label slowdown in any mode (down to ~64% speed)
+    Off      = 3, // Strictly locked 100% 59.1856 Hz (no dynamic slowdown)
+};
+
 /// Vertical monitor (TATE) rotation direction.
 enum class TateRotation : uint8_t {
     Ccw270 = 0, // Standard arcade TATE (270 deg CCW / top-left)
@@ -230,6 +246,125 @@ inline const char* ui_language_short(UiLanguage lang) {
     }
     return "EN";
 }
+
+inline const char* game_mode_name(GameMode m) {
+    switch (m) {
+        case GameMode::Arcade:     return "ARCADE (Original 2001)";
+        case GameMode::Arrange:    return "ARRANGE (Max Power / Remix)";
+        case GameMode::BlackLabel: return "BLACK LABEL (CAVE Maniac)";
+        case GameMode::DeathLabel: return "DEATH LABEL (Ultra Hell)";
+    }
+    return "ARCADE (Original 2001)";
+}
+
+inline const char* game_mode_short(GameMode m) {
+    switch (m) {
+        case GameMode::Arcade:     return "ARC";
+        case GameMode::Arrange:    return "ARR";
+        case GameMode::BlackLabel: return "BL";
+        case GameMode::DeathLabel: return "DL";
+    }
+    return "ARC";
+}
+
+inline const char* slowdown_mode_name(SlowdownMode s) {
+    switch (s) {
+        case SlowdownMode::AutoCave: return "AUTO (Black/Death Label)";
+        case SlowdownMode::Light:    return "LIGHT (80% Floor)";
+        case SlowdownMode::Heavy:    return "HEAVY (64% CAVE DOJ)";
+        case SlowdownMode::Off:      return "OFF (100% Locked)";
+    }
+    return "AUTO (Black/Death Label)";
+}
+
+inline const char* slowdown_mode_short(SlowdownMode s) {
+    switch (s) {
+        case SlowdownMode::AutoCave: return "AUTO";
+        case SlowdownMode::Light:    return "LIGHT";
+        case SlowdownMode::Heavy:    return "HEAVY";
+        case SlowdownMode::Off:      return "OFF";
+    }
+    return "AUTO";
+}
+
+/// Authentic CAVE-style sprite-density Dynamic Slowdown controller (audio-decoupled).
+/// Monitors live IGS023 hardware sprite count per frame and outputs a smooth speed factor
+/// in [0.64, 1.00] with fast attack (dense curtains) and gentle recovery (cleared screen).
+class CaveSlowdownController {
+public:
+    void reset() { smoothed_speed_ = 1.0; }
+
+    double update(int sprite_count, bool in_game, bool boss_active,
+                  GameMode game_mode, SlowdownMode slow_mode,
+                  GameDifficulty diff = GameDifficulty::Normal) {
+        if (!in_game || slow_mode == SlowdownMode::Off) {
+            smoothed_speed_ += (1.0 - smoothed_speed_) * 0.25;
+            if (smoothed_speed_ > 0.995) smoothed_speed_ = 1.0;
+            return smoothed_speed_;
+        }
+
+        // Resolve effective slowdown profile
+        int profile = 0; // 0 = off, 1 = light, 2 = medium (Black Label), 3 = heavy (Death Label)
+        if (slow_mode == SlowdownMode::Light) {
+            profile = 1;
+        } else if (slow_mode == SlowdownMode::Heavy) {
+            profile = 3;
+        } else { // AutoCave
+            if (game_mode == GameMode::BlackLabel) profile = 2;
+            else if (game_mode == GameMode::DeathLabel) profile = 3;
+            else profile = 0;
+        }
+
+        if (profile == 0) {
+            smoothed_speed_ += (1.0 - smoothed_speed_) * 0.25;
+            if (smoothed_speed_ > 0.995) smoothed_speed_ = 1.0;
+            return smoothed_speed_;
+        }
+
+        // Effective visual bullet/sprite load (boss patterns add subtle extra weight)
+        const int eff_sprites = sprite_count + (boss_active ? 14 : 0);
+
+        double start_spr = 72.0;
+        double full_spr  = 190.0;
+        double min_speed = 0.80;
+        if (profile == 2) { // Black Label CAVE curve
+            start_spr = 62.0;
+            full_spr  = 180.0;
+            min_speed = (diff == GameDifficulty::VeryHard) ? 0.70 : 0.74;
+        } else if (profile == 3) { // Death Label / Heavy DDP DOJ curve
+            start_spr = 48.0;
+            full_spr  = 170.0;
+            min_speed = (diff == GameDifficulty::VeryHard) ? 0.62 : 0.65;
+        }
+
+        double target = 1.0;
+        if (static_cast<double>(eff_sprites) > start_spr) {
+            double t = (static_cast<double>(eff_sprites) - start_spr) / (full_spr - start_spr);
+            if (t > 1.0) t = 1.0;
+            if (t < 0.0) t = 0.0;
+            // Smoothstep curve for organic arcade feel
+            t = t * t * (3.0 - 2.0 * t);
+            target = 1.0 - t * (1.0 - min_speed);
+        }
+
+        // Asymmetric EMA: fast entry into bullet curtains, smooth release as bullets clear
+        const double alpha = (target < smoothed_speed_) ? 0.28 : 0.10;
+        smoothed_speed_ += (target - smoothed_speed_) * alpha;
+        if (smoothed_speed_ > 0.995) smoothed_speed_ = 1.0;
+        if (smoothed_speed_ < min_speed) smoothed_speed_ = min_speed;
+        return smoothed_speed_;
+    }
+
+    double speed_factor() const { return smoothed_speed_; }
+    bool   active() const { return smoothed_speed_ < 0.985; }
+    int    slowdown_percent() const {
+        const int pct = static_cast<int>((1.0 - smoothed_speed_) * 100.0 + 0.5);
+        return (pct < 0) ? 0 : (pct > 50 ? 50 : pct);
+    }
+
+private:
+    double smoothed_speed_ = 1.0;
+};
 
 /// Deterministic per-frame autofire pulse generator (zero OS timer jitter).
 class AutofireGenerator {

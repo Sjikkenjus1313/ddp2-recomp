@@ -77,6 +77,10 @@ bool LocalScoreboard::load(const std::filesystem::path& path) {
                 e.extend_mode    = static_cast<ExtendMode>(em);
                 e.max_chain      = std::max(0, std::atoi(cols[7].c_str()));
                 e.date_str       = cols[8];
+                if (cols.size() >= 10u) {
+                    const int gm = std::clamp(std::atoi(cols[9].c_str()), 0, 3);
+                    e.game_mode  = static_cast<GameMode>(gm);
+                }
                 if (e.score > 0) entries_.push_back(std::move(e));
             }
         }
@@ -107,7 +111,8 @@ bool LocalScoreboard::save(const std::filesystem::path& path) const {
           << e.starting_lives << "|"
           << static_cast<int>(e.extend_mode) << "|"
           << e.max_chain << "|"
-          << (e.date_str.empty() ? current_date_ymd() : e.date_str) << "\n";
+          << (e.date_str.empty() ? current_date_ymd() : e.date_str) << "|"
+          << static_cast<int>(e.game_mode) << "\n";
     }
     return f.good();
 }

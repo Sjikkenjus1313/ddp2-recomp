@@ -14,6 +14,7 @@ struct ScoreboardEntry {
     int            stage_reached = 1;       // 1..7
     bool           cleared_1cc = false;     // Cleared Stage 6/7 without continuing
     bool           cleared_tlb = false;     // Reached/cleared Stage 7 Hibachi
+    GameMode       game_mode = GameMode::Arcade;
     GameDifficulty difficulty = GameDifficulty::Normal;
     int            starting_lives = 3;
     ExtendMode     extend_mode = ExtendMode::Off;

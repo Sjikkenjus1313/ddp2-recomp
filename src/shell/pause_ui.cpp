@@ -82,6 +82,9 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
     } else if (v.practice_mods.invincible_drill) {
         badge_str = "PRACTICE DRILL";
         badge_ok = true;
+    } else if (v.game_mode != GameMode::Arcade) {
+        badge_str = std::string(game_mode_short(v.game_mode)) + ":" + difficulty_short(v.difficulty);
+        badge_ok = (v.game_mode != GameMode::DeathLabel);
     } else {
         badge_str = std::string(difficulty_mode_short(v.difficulty_mode)) + ":" + difficulty_short(v.difficulty);
         badge_ok = (v.difficulty != GameDifficulty::VeryHard);
@@ -112,7 +115,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
 
         std::string qs_lbl = std::string(tr(StrId::ActQuickSave, L)) + " (" + std::to_string(v.active_slot) + ") [F1]";
         std::string ql_lbl = std::string(tr(StrId::ActQuickLoad, L)) + " (" + std::to_string(v.active_slot) + ") [F9]";
-        std::string sp_lbl = std::string("Practice Speed:  < ") + practice_speed_short(v.practice_speed) + " >";
+        std::string sp_lbl = std::string(tr(StrId::PracSpeed, L)) + ":  < " + practice_speed_short(v.practice_speed) + " >";
 
         const std::string labels[8] = {
             tr(StrId::ActResumeGame, L),
@@ -151,13 +154,15 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
 
         kv("STATUS",       v.telemetry.in_game ? "IN COMBAT" : "ATTRACT / MENU",
                            v.telemetry.in_game ? Theme::kEmerald : Theme::kTextMid);
+        kv("MODE",         std::string(game_mode_short(v.game_mode)) + " / " +
+                               difficulty_short(v.difficulty) + " / SLOW:" + slowdown_mode_short(v.slowdown_mode),
+                           (v.game_mode == GameMode::DeathLabel) ? Theme::kCrimson
+                           : (v.game_mode == GameMode::BlackLabel) ? Theme::kAmberBright
+                           : (v.game_mode == GameMode::Arrange) ? Theme::kEmerald : Theme::kCyan);
         kv("STAGE",        v.telemetry.stage > 0
                                ? ("STAGE " + std::to_string(v.telemetry.stage) + " - " + ddp2_stage_name(v.telemetry.stage)).substr(0, 22)
                                : "---", Theme::kAmberBright);
         kv("SCORE",        fmt_score(v.telemetry.score), Theme::kTextHi);
-        kv("DIFFICULTY",   std::string(difficulty_mode_short(v.difficulty_mode)) + ":" + difficulty_short(v.difficulty) +
-                               " / " + std::to_string(v.starting_lives) + "P / " + extend_mode_short(v.extend_mode),
-                           Theme::kAmber);
         kv("LIVES / BOMBS", std::to_string(v.telemetry.lives + 1) + " SHIPS  /  " + std::to_string(v.telemetry.bombs) + " BOMBS",
                            Theme::kCyan);
         kv("ACTIVE SLOT",  "SLOT " + std::to_string(v.active_slot) +
@@ -229,7 +234,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel,
                            v.practice_pane == 0 ? Theme::kAmber : Theme::kBorderDim, Theme::kAmber);
         draw_text_shadow(buf, W, H, body_x + 12, body_y + 8,
-                         "STAGE & BOSS BOOKMARKS  [S/X: Save Spot] [A/ENT: Warp]",
+                         tr(StrId::PracBookmarksHdr, L),
                          v.practice_pane == 0 ? Theme::kAmberBright : Theme::kTextMid, 1);
         draw_text_shadow(buf, W, H, body_x + 12, body_y + 22,
                          "SAVED = Ready to warp   PINNED = Retry with [R / LB] in-game", Theme::kCyan, 1);
@@ -258,25 +263,25 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         draw_tactical_card(buf, W, H, right_x, body_y, right_w, body_h, Theme::kBgPanel,
                            v.practice_pane == 1 ? Theme::kCyan : Theme::kBorderDim, Theme::kCyan);
         draw_text_shadow(buf, W, H, right_x + 12, body_y + 10,
-                         "TRAINING TOOLS & REPLAYS (.ddp2rep)",
+                         tr(StrId::PracToolsHdr, L),
                          v.practice_pane == 1 ? Theme::kCyan : Theme::kTextMid, 1);
 
         std::string rec_lbl = v.replay_recording
-            ? ("STOP & SAVE REPLAY  (" + std::to_string(v.replay_rec_frames) + " frames)")
-            : "Start Recording Deterministic Replay";
-        std::string inv_lbl = std::string("Invincible Drill Mode:  ") +
-            (v.practice_mods.invincible_drill ? "[ON - PRACTICE]" : "[OFF]");
+            ? (std::string(tr(StrId::PracStopRec, L)) + " (" + std::to_string(v.replay_rec_frames) + "f)")
+            : std::string(tr(StrId::PracStartRec, L));
+        std::string inv_lbl = std::string(tr(StrId::PracInvincible, L)) + ":  " +
+            (v.practice_mods.invincible_drill ? std::string("[") + tr(StrId::ValOn, L) + "]" : std::string("[") + tr(StrId::ValOff, L) + "]");
         std::string play_lbl = v.replay_playing
-            ? ("Stop Replay Playback (" + std::to_string(v.replay_play_frame) + "/" + std::to_string(v.replay_play_total) + ")")
-            : "Grant MAX Shot Power (LV 4)";
+            ? ("Stop Replay (" + std::to_string(v.replay_play_frame) + "/" + std::to_string(v.replay_play_total) + ")")
+            : std::string(tr(StrId::PracGrantMaxPow, L));
 
         const std::string tool_labels[6] = {
             rec_lbl,
             play_lbl,
-            "Refill Bombs (5) & Full Energy Bar",
-            "Grant 5 Lives (Training Room)",
+            tr(StrId::PracRefillBombs, L),
+            tr(StrId::PracGrantLives, L),
             inv_lbl,
-            "Practice Speed: < " + std::string(practice_speed_short(v.practice_speed)) + " >"
+            std::string(tr(StrId::PracSpeed, L)) + ": < " + std::string(practice_speed_short(v.practice_speed)) + " >"
         };
 
         for (int i = 0; i < 6; ++i) {
@@ -290,7 +295,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         }
 
         const int rep_hdr_y = body_y + 230;
-        draw_text_shadow(buf, W, H, right_x + 12, rep_hdr_y, "SAVED REPLAYS (SELECT & PRESS ENTER/A TO WATCH):", Theme::kAmber, 1);
+        draw_text_shadow(buf, W, H, right_x + 12, rep_hdr_y, tr(StrId::PracSavedReplays, L), Theme::kAmber, 1);
         if (v.replays.empty()) {
             draw_text_shadow(buf, W, H, right_x + 16, rep_hdr_y + 22,
                              "No replays yet. Start recording above!", Theme::kTextDim, 1);
@@ -310,14 +315,14 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             }
         }
     } else if (v.active_tab == kPauseTabGame) {
-        // NEW v1.2 GAMEPLAY, DIFFICULTY, EXTENDS, LANGUAGE, JUKEBOX & SCOREBOARD TAB
-        const int left_w = 468;
+        // V1.3 GAMEPLAY, GAME MODES (ARRANGE / BLACK LABEL / DEATH LABEL), CAVE SLOWDOWN & SCOREBOARD TAB
+        const int left_w = 478;
         const int right_x = body_x + left_w + 12;
         const int right_w = body_w - left_w - 12;
 
-        // Left Card: 9 Gameplay, Localization & Stage PB Reset Controls
+        // Left Card: 11 Gameplay, Game Mode, Slowdown, Localization & Stage PB Reset Controls
         draw_tactical_card(buf, W, H, body_x, body_y, left_w, body_h, Theme::kBgPanel, Theme::kBorderAmber, Theme::kAmber);
-        draw_text_shadow(buf, W, H, body_x + 14, body_y + 10, tr(StrId::LauncherSettingsGameplay, L), Theme::kAmberBright, 1);
+        draw_text_shadow(buf, W, H, body_x + 14, body_y + 8, tr(StrId::LauncherSettingsGameplay, L), Theme::kAmberBright, 1);
 
         const auto& jtk = soundtrack_catalog()[static_cast<size_t>(std::clamp(v.jukebox_track, 0, kSoundtrackCount - 1))];
         char jb_val[64];
@@ -326,13 +331,22 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         char rst_val[64];
         if (v.confirm_reset_bests) {
             std::snprintf(rst_val, sizeof(rst_val), "PRESS AGAIN TO CONFIRM!");
-        } else {
+        } else if (v.game_mode == GameMode::Arcade) {
             std::snprintf(rst_val, sizeof(rst_val), "[%s:%s] [ENTER/A]",
                           difficulty_mode_short(v.difficulty_mode), difficulty_short(v.difficulty));
+        } else {
+            std::snprintf(rst_val, sizeof(rst_val), "[%s:%s] [ENTER/A]",
+                          game_mode_short(v.game_mode), difficulty_short(v.difficulty));
         }
 
+        const uint32_t gm_col = (v.game_mode == GameMode::DeathLabel) ? Theme::kCrimson
+                              : (v.game_mode == GameMode::BlackLabel) ? Theme::kAmberBright
+                              : (v.game_mode == GameMode::Arrange)    ? Theme::kEmerald : Theme::kCyan;
+
         struct GameRow { const char* lbl; std::string val; uint32_t col; };
-        const GameRow rows[9] = {
+        const GameRow rows[11] = {
+            { tr(StrId::LblGameMode, L),        tr_game_mode(v.game_mode, L), gm_col },
+            { tr(StrId::LblCaveSlowdown, L),    tr_slowdown_mode(v.slowdown_mode, L), Theme::kCyan },
             { tr(StrId::LblDifficulty, L),      localized_diff(v.difficulty, L),
               (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson
               : (v.difficulty == GameDifficulty::Hard) ? Theme::kAmberBright : Theme::kEmerald },
@@ -341,35 +355,46 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
               : (v.difficulty_mode == DifficultyMode::RecompOverdrive) ? Theme::kAmberBright : Theme::kEmerald },
             { tr(StrId::LblStartingLives, L),   std::to_string(v.starting_lives), Theme::kCyan },
             { tr(StrId::LblExtendBonus, L),     extend_mode_name(v.extend_mode), Theme::kEmerald },
-            { tr(StrId::LblStage7Tlb, L),       v.unlock_stage7_tlb ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L),
-              v.unlock_stage7_tlb ? Theme::kAmberBright : Theme::kTextDim },
+            { tr(StrId::LblStage7Tlb, L),       (v.unlock_stage7_tlb || v.game_mode == GameMode::BlackLabel || v.game_mode == GameMode::DeathLabel)
+                                                    ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L),
+              (v.unlock_stage7_tlb || v.game_mode == GameMode::BlackLabel || v.game_mode == GameMode::DeathLabel)
+                  ? Theme::kAmberBright : Theme::kTextDim },
             { tr(StrId::LblLanguage, L),        ui_language_name(v.language_pref), Theme::kCyan },
             { tr(StrId::LblSoundtrack, L),      jb_val, Theme::kAmber },
             { tr(StrId::LblJukeboxPlay, L),     "SEND Z80 CMD [ENTER/A]", Theme::kEmerald },
             { tr(StrId::LblResetStageBests, L), rst_val, v.confirm_reset_bests ? Theme::kCrimson : Theme::kAmber },
         };
 
-        for (int i = 0; i < 9; ++i) {
-            const int ry = body_y + 30 + i * 35;
+        for (int i = 0; i < 11; ++i) {
+            const int ry = body_y + 26 + i * 30;
             const bool sel = (v.cursor == i);
-            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 30, sel);
-            draw_text_shadow(buf, W, H, body_x + 20, ry + 11,
+            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 26, sel);
+            draw_text_shadow(buf, W, H, body_x + 18, ry + 8,
                              (sel ? "> " : "  ") + std::string(rows[i].lbl),
                              sel ? Theme::kAmberBright : Theme::kTextHi, 1);
-            const bool is_action = (i >= 7);
-            const uint32_t vcol = (i == 8 && v.confirm_reset_bests)
+            const bool is_action = (i >= 9);
+            const uint32_t vcol = (i == 10 && v.confirm_reset_bests)
                                       ? Theme::kCrimson
                                       : (sel ? Theme::kAmberBright : rows[i].col);
-            draw_text_shadow(buf, W, H, body_x + 198, ry + 11,
+            draw_text_shadow(buf, W, H, body_x + 196, ry + 8,
                              (is_action ? "" : "< ") + rows[i].val + (is_action ? "" : " >"),
                              vcol, 1);
         }
 
         // Bottom note inside left card
-        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 32,
-                         "ARCADE writes native IGS ROM (0x803807); RECOMP adds HP/Energy rules.", Theme::kTextDim, 1);
-        draw_text_shadow(buf, W, H, body_x + 16, body_y + body_h - 16,
-                         "Stage PBs are saved separately per Difficulty Mode & Level!", Theme::kCyan, 1);
+        if (v.game_mode == GameMode::Arrange) {
+            char arr_note[96];
+            std::snprintf(arr_note, sizeof(arr_note),
+                          "ARRANGE: LV4 Start, 2x Energy, +40%% Boss HP | Custom WAVs: %d/20",
+                          v.arrange_wav_count);
+            draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18, arr_note, Theme::kEmerald, 1);
+        } else if (v.game_mode == GameMode::BlackLabel || v.game_mode == GameMode::DeathLabel) {
+            draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18,
+                             "BL/DL: TLB Auto-Unlocked + Audio-Decoupled CAVE Dynamic Slowdown!", Theme::kAmberBright, 1);
+        } else {
+            draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18,
+                             "Stage PBs are saved separately per Game Mode & Difficulty!", Theme::kCyan, 1);
+        }
 
         // Right Top Card: Soundtrack Info (SCDC-00126)
         const int top_h = 136;
@@ -405,8 +430,9 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                 fill_rect_argb(buf, W, H, right_x + 10, ey, right_w - 20, 29, (i == 0) ? 0xFF231D10u : Theme::kBgCard);
                 draw_rect_outline_argb(buf, W, H, right_x + 10, ey, right_w - 20, 29, (i == 0) ? Theme::kAmber : Theme::kBorderDim);
                 char line[96];
-                std::snprintf(line, sizeof(line), "#%d  %-11s S%d %s",
-                              i + 1, fmt_score(e.score).c_str(), e.stage_reached, difficulty_short(e.difficulty));
+                std::snprintf(line, sizeof(line), "#%d  %-10s S%d %s:%s",
+                              i + 1, fmt_score(e.score).c_str(), e.stage_reached,
+                              game_mode_short(e.game_mode), difficulty_short(e.difficulty));
                 draw_text_shadow(buf, W, H, right_x + 16, ey + 5, line, (i == 0) ? Theme::kAmberBright : Theme::kTextHi, 1);
                 std::string tags = e.date_str;
                 if (e.cleared_1cc) tags += " [1CC]";
@@ -462,15 +488,15 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         draw_tactical_card(buf, W, H, body_x, body_y, body_w, body_h, Theme::kBgPanel, Theme::kBorderDim, Theme::kAmber);
 
         draw_text_shadow(buf, W, H, body_x + 16, body_y + 10,
-                         "IN-MENU CONTROLS REMAPPER  -  [ENTER/A] Rebind Key or Controller Button   [DEL/Y] Clear",
+                         tr(StrId::CtrlHeaderHint, L),
                          Theme::kAmberBright, 1);
 
         const int hdr_y = body_y + 28;
         fill_rect_argb(buf, W, H, body_x + 14, hdr_y, body_w - 28, 20, 0xFF141B2Au);
-        draw_text_shadow(buf, W, H, body_x + 26,  hdr_y + 6, "ACTION",         Theme::kTextDim, 1);
-        draw_text_shadow(buf, W, H, body_x + 310, hdr_y + 6, "KEYBOARD",       Theme::kTextDim, 1);
-        draw_text_shadow(buf, W, H, body_x + 510, hdr_y + 6, "GAMEPAD",        Theme::kTextDim, 1);
-        draw_text_shadow(buf, W, H, body_x + 670, hdr_y + 6, "ARCADE STICK",   Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 26,  hdr_y + 6, tr(StrId::CtrlColAction, L),      Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 310, hdr_y + 6, tr(StrId::CtrlColKeyboard, L),    Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 510, hdr_y + 6, tr(StrId::CtrlColGamepad, L),     Theme::kTextDim, 1);
+        draw_text_shadow(buf, W, H, body_x + 670, hdr_y + 6, tr(StrId::CtrlColArcadeStick, L), Theme::kTextDim, 1);
 
         constexpr int kTotalCtrlRows = 16;
         constexpr int kVisibleRows = 12;
@@ -486,7 +512,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
 
             if (row == 0) {
                 draw_text_shadow(buf, W, H, body_x + 26, ry + 8,
-                                 (sel ? "> " : "  ") + std::string("Rapid-Fire Autofire Cadence"),
+                                 (sel ? "> " : "  ") + std::string(tr(StrId::LblAutofireRate, L)),
                                  sel ? Theme::kAmberBright : Theme::kTextHi, 1);
                 draw_text_shadow(buf, W, H, body_x + 310, ry + 8,
                                  "< " + std::string(autofire_rate_name(v.autofire_rate)) + " >",
@@ -506,7 +532,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                 }
             } else {
                 draw_text_shadow(buf, W, H, body_x + 26, ry + 8,
-                                 (sel ? "> " : "  ") + std::string("Reset All Controls to Default"),
+                                 (sel ? "> " : "  ") + std::string(tr(StrId::CtrlResetDefaults, L)),
                                  Theme::kCrimson, 1);
             }
         }
@@ -523,17 +549,15 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             draw_text_shadow(buf, W, H, mx + 26, my + 84, "Press [ESC] to cancel without changing.", Theme::kTextMid, 1);
         }
     } else {
-        // ABOUT THIS GAME (7 Illustrated Encyclopedia Pages)
-        render_about_game_panel(buf, W, H, body_x, body_y, body_w, body_h, v.about_page);
+        // ABOUT THIS GAME (10 Illustrated Localized Encyclopedia Pages!)
+        render_about_game_panel(buf, W, H, body_x, body_y, body_w, body_h, v.about_page, L);
     }
 
     // Bottom Armored Steel Status / Navigation Footer Bar
     if (!v.status_banner.empty()) {
         draw_steel_footer(buf, W, H, v.status_banner, Theme::kEmerald);
     } else {
-        draw_steel_footer(buf, W, H,
-                          "UP/DN: Select   LEFT/RIGHT: Adjust   Q/E or LB/RB: Switch Tab   ENTER/A: Confirm   ESC/B: Resume",
-                          Theme::kTextMid);
+        draw_steel_footer(buf, W, H, tr(StrId::PauseFooterHint, L), Theme::kTextMid);
     }
 }
 

@@ -29,6 +29,8 @@ struct LauncherConfig {
     GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode   scanlines = ScanlineMode::Off;
     AutofireRate   autofire_rate = AutofireRate::Hz30;
+    GameMode       game_mode = GameMode::Arcade;
+    SlowdownMode   slowdown_mode = SlowdownMode::AutoCave;
     GameDifficulty difficulty = GameDifficulty::Normal;
     DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int            starting_lives = 3;         // 1..5 starting ships

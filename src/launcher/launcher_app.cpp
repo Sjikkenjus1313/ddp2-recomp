@@ -237,13 +237,14 @@ LauncherSelection LauncherApp::run_once() {
     int setting_idx = 0;
     int setting_scroll = 0;
     int about_page = 0;
-    constexpr int kSettingCount = 19;
+    constexpr int kSettingCount = 21;
     constexpr int kVisibleSettings = 12;
 
-    // Cached scoreboard & per-difficulty stage records for the currently selected ROM set
+    // Cached scoreboard & per-mode/difficulty stage records for the currently selected ROM set
     std::string loaded_records_key;
     LocalScoreboard cached_scoreboard;
     Ddp2StageRecords cached_stage_records{};
+    GameMode records_game_mode = config_.game_mode;
     DifficultyMode records_diff_mode = config_.difficulty_mode;
     GameDifficulty records_diff = config_.difficulty;
     bool records_confirm_reset = false;
@@ -251,14 +252,14 @@ LauncherSelection LauncherApp::run_once() {
     auto refresh_records_for_selected = [&]() {
         if (selected_set < 0 || selected_set >= static_cast<int>(catalog.sets.size())) return;
         const std::string set_name(catalog.sets[static_cast<size_t>(selected_set)].spec.mame_set_name);
-        const std::string key = set_name + ":" + stage_records_bucket_key(records_diff_mode, records_diff);
+        const std::string key = set_name + ":" + stage_records_bucket_key(records_game_mode, records_diff_mode, records_diff);
         if (key == loaded_records_key) return;
         loaded_records_key = key;
         cached_scoreboard = LocalScoreboard{};
         cached_scoreboard.load(rom_dir_ / (set_name + "_scoreboard.ini"));
         cached_stage_records = Ddp2StageRecords{};
         load_stage_records_for(rom_dir_ / (set_name + "_records.ini"),
-                               records_diff_mode, records_diff, cached_stage_records);
+                               records_diff_mode, records_diff, cached_stage_records, records_game_mode);
     };
 
     std::string status_banner;
@@ -288,60 +289,70 @@ LauncherSelection LauncherApp::run_once() {
     auto adjust_setting = [&](int delta) {
         switch (setting_idx) {
             case 0: {
+                int gm = (static_cast<int>(config_.game_mode) + delta + 4) % 4;
+                config_.game_mode = static_cast<GameMode>(gm);
+                break;
+            }
+            case 1: {
+                int sd = (static_cast<int>(config_.slowdown_mode) + delta + 4) % 4;
+                config_.slowdown_mode = static_cast<SlowdownMode>(sd);
+                break;
+            }
+            case 2: {
                 int d = (static_cast<int>(config_.difficulty) + delta + 4) % 4;
                 config_.difficulty = static_cast<GameDifficulty>(d);
                 break;
             }
-            case 1: {
+            case 3: {
                 int dm = (static_cast<int>(config_.difficulty_mode) + delta + 3) % 3;
                 config_.difficulty_mode = static_cast<DifficultyMode>(dm);
                 break;
             }
-            case 2:
+            case 4:
                 config_.starting_lives = std::clamp(config_.starting_lives + delta, 1, 5);
                 break;
-            case 3: {
+            case 5: {
                 int em = (static_cast<int>(config_.extend_mode) + delta + 6) % 6;
                 config_.extend_mode = static_cast<ExtendMode>(em);
                 break;
             }
-            case 4:
+            case 6:
                 config_.unlock_stage7_tlb = !config_.unlock_stage7_tlb;
                 break;
-            case 5: {
+            case 7: {
                 int lg = (static_cast<int>(config_.language) + delta + 6) % 6;
                 config_.language = static_cast<UiLanguage>(lg);
                 break;
             }
-            case 6: config_.fullscreen = !config_.fullscreen; break;
-            case 7: config_.tate_mode = !config_.tate_mode; break;
-            case 8:
+            case 8: config_.fullscreen = !config_.fullscreen; break;
+            case 9: config_.tate_mode = !config_.tate_mode; break;
+            case 10:
                 config_.tate_rotation = (config_.tate_rotation == TateRotation::Ccw270)
                                             ? TateRotation::Cw90
                                             : TateRotation::Ccw270;
                 break;
-            case 9: config_.arcade_aspect = !config_.arcade_aspect; break;
-            case 10: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
-            case 11: {
+            case 11: config_.arcade_aspect = !config_.arcade_aspect; break;
+            case 12: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
+            case 13: {
                 int gf = (static_cast<int>(config_.gfx_filter) + delta + 5) % 5;
                 config_.gfx_filter = static_cast<GraphicsFilter>(gf);
                 break;
             }
-            case 12: {
+            case 14: {
                 int sm = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
                 config_.scanlines = static_cast<ScanlineMode>(sm);
                 break;
             }
-            case 13: config_.side_gadgets = !config_.side_gadgets; break;
-            case 14: {
+            case 15: config_.side_gadgets = !config_.side_gadgets; break;
+            case 16: {
                 int af = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
                 config_.autofire_rate = static_cast<AutofireRate>(af);
                 break;
             }
-            case 15: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
-            case 16: config_.freeplay = !config_.freeplay; break;
-            case 17: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
-            case 18: config_.prefer_native = !config_.prefer_native; break;
+            case 17: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
+            case 18: config_.freeplay = !config_.freeplay; break;
+            case 19: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
+            case 20: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
         save_launcher_config(config_path_, config_);
@@ -542,24 +553,41 @@ LauncherSelection LauncherApp::run_once() {
                     records_confirm_reset = false;
                 }
                 if (rec_cycle_mode) {
-                    records_diff_mode = static_cast<DifficultyMode>((static_cast<int>(records_diff_mode) + 1) % 3);
+                    // Cycle across Arcade (OP/RC/COMB) -> Arrange -> Black Label -> Death Label
+                    if (records_game_mode == GameMode::Arcade) {
+                        const int next_dm = static_cast<int>(records_diff_mode) + 1;
+                        if (next_dm < 3) {
+                            records_diff_mode = static_cast<DifficultyMode>(next_dm);
+                        } else {
+                            records_game_mode = GameMode::Arrange;
+                            records_diff_mode = DifficultyMode::ArcadeOperator;
+                        }
+                    } else if (records_game_mode == GameMode::Arrange) {
+                        records_game_mode = GameMode::BlackLabel;
+                    } else if (records_game_mode == GameMode::BlackLabel) {
+                        records_game_mode = GameMode::DeathLabel;
+                    } else {
+                        records_game_mode = GameMode::Arcade;
+                        records_diff_mode = DifficultyMode::ArcadeOperator;
+                    }
                     records_confirm_reset = false;
                 }
                 if (rec_reset_press) {
                     if (!records_confirm_reset) {
                         records_confirm_reset = true;
-                        set_status("PRESS DEL / X OR CLICK AGAIN TO RESET STAGE BESTS FOR THIS DIFFICULTY!");
+                        set_status("PRESS DEL / X OR CLICK AGAIN TO RESET STAGE BESTS FOR THIS MODE!");
                     } else {
                         records_confirm_reset = false;
                         const std::string set_name(catalog.sets[static_cast<size_t>(selected_set)].spec.mame_set_name);
                         reset_stage_records_for(rom_dir_ / (set_name + "_records.ini"),
-                                                records_diff_mode, records_diff);
+                                                records_diff_mode, records_diff, records_game_mode);
                         loaded_records_key.clear();
                         char msg[96];
+                        const char* mtag = (records_game_mode == GameMode::Arcade)
+                                               ? difficulty_mode_short(records_diff_mode)
+                                               : game_mode_short(records_game_mode);
                         std::snprintf(msg, sizeof(msg), "STAGE BESTS RESET FOR %s [%s:%s]!",
-                                      set_name.c_str(),
-                                      difficulty_mode_short(records_diff_mode),
-                                      difficulty_short(records_diff));
+                                      set_name.c_str(), mtag, difficulty_short(records_diff));
                         set_status(msg);
                     }
                 }
@@ -732,12 +760,16 @@ LauncherSelection LauncherApp::run_once() {
                                   "[F5] Rescan ROM Folder",
                                   can_play);
         } else if (active_tab == kTabSettings) {
-            // Spacious scrollable Settings Tab (19 Gameplay, Language, Display & Audio options)
+            // Spacious scrollable Settings Tab (21 Game Mode, Slowdown, Gameplay, Language, Display & Audio options)
             ui::draw_tactical_card(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376,
                                    ui::Theme::kBgPanel, ui::Theme::kBorderDim, ui::Theme::kAmber);
 
             struct SettingRow { std::string label; std::string value; float slider; };
             std::vector<SettingRow> rows = {
+                { tr(StrId::LblGameMode, ui_lang),
+                  tr_game_mode(config_.game_mode, ui_lang), -1.0f },
+                { tr(StrId::LblCaveSlowdown, ui_lang),
+                  tr_slowdown_mode(config_.slowdown_mode, ui_lang), -1.0f },
                 { tr(StrId::LblDifficulty, ui_lang),
                   localized_difficulty_label(config_.difficulty, ui_lang), -1.0f },
                 { tr(StrId::LblDifficultyMode, ui_lang),
@@ -747,7 +779,8 @@ LauncherSelection LauncherApp::run_once() {
                 { tr(StrId::LblExtendBonus, ui_lang),
                   extend_mode_name(config_.extend_mode), -1.0f },
                 { tr(StrId::LblStage7Tlb, ui_lang),
-                  config_.unlock_stage7_tlb ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
+                  (config_.unlock_stage7_tlb || config_.game_mode == GameMode::BlackLabel || config_.game_mode == GameMode::DeathLabel)
+                      ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
                 { tr(StrId::LblLanguage, ui_lang),
                   std::string(ui_language_name(config_.language)) +
                       (config_.language == UiLanguage::Auto
@@ -770,17 +803,17 @@ LauncherSelection LauncherApp::run_once() {
                 { tr(StrId::LblCrtScanlines, ui_lang),
                   scanline_mode_name(config_.scanlines), -1.0f },
                 { tr(StrId::LblM2Sidebars, ui_lang),
-                  config_.side_gadgets ? "ON (Widescreen)" : "OFF", -1.0f },
-                { "Rapid-Fire Autofire Rate",
+                  config_.side_gadgets ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
+                { tr(StrId::LblAutofireRate, ui_lang),
                   autofire_rate_name(config_.autofire_rate), -1.0f },
                 { tr(StrId::LblMasterVolume, ui_lang),
                   std::to_string(config_.volume_percent) + "%",
                   static_cast<float>(config_.volume_percent) / 100.0f },
                 { tr(StrId::LblFreePlay, ui_lang),
-                  config_.freeplay ? "ON (Free Play)" : "OFF (Coin)", -1.0f },
-                { "PGM System BIOS",
+                  config_.freeplay ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
+                { tr(StrId::LblPgmBios, ui_lang),
                   config_.bios == PgmBiosVersion::V2 ? "BIOS V2 (Default)" : "BIOS V1", -1.0f },
-                { "CPU Execution Engine",
+                { tr(StrId::LblCpuEngine, ui_lang),
                   config_.prefer_native ? "Native C++20 (When Linked)" : "Reference Shell", -1.0f },
             };
 
@@ -899,8 +932,10 @@ LauncherSelection LauncherApp::run_once() {
                                  tr(StrId::GadStageLadder, ui_lang), ui::Theme::kCyan, 1);
             {
                 char dbadge[32];
-                std::snprintf(dbadge, sizeof(dbadge), "%s:%s",
-                              difficulty_mode_short(records_diff_mode), difficulty_short(records_diff));
+                const char* mtag = (records_game_mode == GameMode::Arcade)
+                                       ? difficulty_mode_short(records_diff_mode)
+                                       : game_mode_short(records_game_mode);
+                std::snprintf(dbadge, sizeof(dbadge), "%s:%s", mtag, difficulty_short(records_diff));
                 const int bw = measure_text_argb(dbadge, 1) + 14;
                 ui::draw_badge(canvas.data(), kCanvasW, kCanvasH, 826 - bw, 164,
                                dbadge, 0xFF142434u, ui::Theme::kAmberBright, 1);
@@ -940,16 +975,19 @@ LauncherSelection LauncherApp::run_once() {
             if (records_confirm_reset) {
                 btn_txt = "CLICK / PRESS AGAIN TO RESET!";
             } else {
+                const char* mtag = (records_game_mode == GameMode::Arcade)
+                                       ? difficulty_mode_short(records_diff_mode)
+                                       : game_mode_short(records_game_mode);
                 btn_txt = std::string(tr(StrId::LblResetStageBests, ui_lang)) + " [" +
-                          difficulty_mode_short(records_diff_mode) + ":" + difficulty_short(records_diff) + "]";
+                          mtag + ":" + difficulty_short(records_diff) + "]";
             }
             const int btw = measure_text_argb(btn_txt, 1);
             ui::draw_text_shadow(canvas.data(), kCanvasW, kCanvasH,
                                  566 + std::max(6, (258 - btw) / 2), 462,
                                  btn_txt, records_confirm_reset ? ui::Theme::kCrimson : ui::Theme::kAmberBright, 1);
         } else {
-            // Illustrated 7-page About This Game Encyclopedia (includes Practice Guide & Secrets/OST)!
-            ui::render_about_game_panel(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376, about_page);
+            // Illustrated 10-page Localized About This Game Encyclopedia (includes Arrange & Black/Death Label)!
+            ui::render_about_game_panel(canvas.data(), kCanvasW, kCanvasH, 24, 112, kCanvasW - 48, 376, about_page, ui_lang);
         }
 
         // Riveted armored steel footer bar
@@ -1024,6 +1062,8 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.gfx_filter = config_.gfx_filter;
         scfg.scanlines = config_.scanlines;
         scfg.autofire_rate = config_.autofire_rate;
+        scfg.game_mode = config_.game_mode;
+        scfg.slowdown_mode = config_.slowdown_mode;
         scfg.hitbox_overlay = config_.hitbox_overlay;
         scfg.enable_audio = config_.enable_audio;
         scfg.volume_percent = config_.volume_percent;

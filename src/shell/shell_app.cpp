@@ -1,6 +1,7 @@
 #include "ddp2/shell_app.h"
 #include "ddp2/about_ui.h"
 #include "ddp2/app_icon_rgba.h"
+#include "ddp2/arrange_audio.h"
 #include "ddp2/ddp2_gadgets.h"
 #include "ddp2/gadget_ui.h"
 #include "ddp2/gfx_filter.h"
@@ -566,6 +567,8 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       gfx_filter_(config.gfx_filter),
       scanlines_(config.scanlines),
       autofire_rate_(config.autofire_rate),
+      game_mode_(config.game_mode),
+      slowdown_mode_(config.slowdown_mode),
       difficulty_(config.difficulty),
       difficulty_mode_(config.difficulty_mode),
       starting_lives_(std::clamp(config.starting_lives, 1, 5)),
@@ -612,6 +615,8 @@ void ShellApp::save_live_config() const {
     lc.gfx_filter = gfx_filter_;
     lc.scanlines = scanlines_;
     lc.autofire_rate = autofire_rate_;
+    lc.game_mode = game_mode_;
+    lc.slowdown_mode = slowdown_mode_;
     lc.difficulty = difficulty_;
     lc.difficulty_mode = difficulty_mode_;
     lc.starting_lives = std::clamp(starting_lives_, 1, 5);
@@ -623,7 +628,7 @@ void ShellApp::save_live_config() const {
     lc.volume_percent = volume_percent_;
     lc.show_hud = show_hud_;
     lc.freeplay = machine_.inputs().dip_freeplay;
-    lc.dip_music_on = !machine_.inputs().dip_music_off;
+    lc.dip_music_on = config_.dip_music_on;
     lc.dip_voice_on = !machine_.inputs().dip_voice_off;
     lc.input_remap = input_remap_;
     save_launcher_config(config_.config_ini_path, lc);
@@ -798,9 +803,18 @@ int ShellApp::run() {
     Ddp2TelemetryTracker tracker;
     tracker.init(load_ddp2_ram_map(data_dir, roms_.version),
                  data_dir / (roms_.set_name + "_records.ini"),
-                 difficulty_mode_, difficulty_);
+                 difficulty_mode_, difficulty_, game_mode_);
     Ddp2GameplayRulesEngine rules_engine;
     rules_engine.reset();
+    CaveSlowdownController cave_slowdown;
+    cave_slowdown.reset();
+    ArrangeAudioPlayer arrange_audio;
+    const int arrange_wav_count = arrange_audio.scan_directory(data_dir);
+    if (arrange_wav_count > 0) {
+        std::printf("[Arrange OST] Found %d custom WAV tracks in music/arrange/\n", arrange_wav_count);
+    }
+    double slowdown_audio_carry = 0.0;
+    std::vector<int16_t> extra_audio;
     LocalScoreboard scoreboard;
     scoreboard.load(scoreboard_path);
     int jukebox_track = 3; // Default to Track 04: Awakening ~ NIGHTMARE
@@ -1024,7 +1038,7 @@ int ShellApp::run() {
             case ui::kPauseTabPractice: return (practice_pane == 0)
                                                  ? kPracticePresetCount
                                                  : (6 + std::min<int>(5, static_cast<int>(saved_replays.size())));
-            case ui::kPauseTabGame:     return 9; // Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track, Reset Stage Bests
+            case ui::kPauseTabGame:     return 11; // Game Mode, Slowdown, Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track, Reset Stage Bests
             case ui::kPauseTabDisplay:  return 11;
             case ui::kPauseTabControls: return 16; // Autofire + 14 actions + Reset Defaults
             default:                    return 1;
@@ -1131,48 +1145,64 @@ int ShellApp::run() {
                 }
             }
         } else if (pause_tab == ui::kPauseTabGame) {
-            if (pause_cursor != 8) {
+            if (pause_cursor != 10) {
                 confirm_reset_bests = false;
             }
             switch (pause_cursor) {
                 case 0:
-                    difficulty_ = static_cast<GameDifficulty>((static_cast<int>(difficulty_) + delta + 4) % 4);
-                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_);
-                    show_toast(std::string("DIFFICULTY: ") + difficulty_name(difficulty_), kColAccent);
+                    game_mode_ = static_cast<GameMode>((static_cast<int>(game_mode_) + delta + 4) % 4);
+                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_, game_mode_);
+                    cave_slowdown.reset();
+                    if (game_mode_ != GameMode::Arrange) {
+                        arrange_audio.stop();
+                        machine_.inputs().dip_music_off = !config_.dip_music_on;
+                    }
+                    show_toast(std::string("GAME MODE: ") + game_mode_name(game_mode_),
+                               (game_mode_ == GameMode::DeathLabel) ? kColRed : kColGreen);
                     break;
                 case 1:
-                    difficulty_mode_ = static_cast<DifficultyMode>((static_cast<int>(difficulty_mode_) + delta + 3) % 3);
-                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_);
-                    show_toast(std::string("DIFFICULTY MODE: ") + difficulty_mode_name(difficulty_mode_), kColCyan);
+                    slowdown_mode_ = static_cast<SlowdownMode>((static_cast<int>(slowdown_mode_) + delta + 4) % 4);
+                    cave_slowdown.reset();
+                    show_toast(std::string("CAVE SLOWDOWN: ") + slowdown_mode_name(slowdown_mode_), kColCyan);
                     break;
                 case 2:
+                    difficulty_ = static_cast<GameDifficulty>((static_cast<int>(difficulty_) + delta + 4) % 4);
+                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_, game_mode_);
+                    show_toast(std::string("DIFFICULTY: ") + difficulty_name(difficulty_), kColAccent);
+                    break;
+                case 3:
+                    difficulty_mode_ = static_cast<DifficultyMode>((static_cast<int>(difficulty_mode_) + delta + 3) % 3);
+                    tracker.set_difficulty_bucket(difficulty_mode_, difficulty_, game_mode_);
+                    show_toast(std::string("DIFFICULTY MODE: ") + difficulty_mode_name(difficulty_mode_), kColCyan);
+                    break;
+                case 4:
                     starting_lives_ = ((starting_lives_ - 1 + delta + 5) % 5) + 1;
                     show_toast("STARTING LIVES: " + std::to_string(starting_lives_) + " SHIPS", kColCyan);
                     break;
-                case 3:
+                case 5:
                     extend_mode_ = static_cast<ExtendMode>((static_cast<int>(extend_mode_) + delta + 6) % 6);
                     show_toast(std::string("BONUS EXTEND: ") + extend_mode_name(extend_mode_), kColGreen);
                     break;
-                case 4:
+                case 6:
                     unlock_stage7_tlb_ = !unlock_stage7_tlb_;
                     show_toast(unlock_stage7_tlb_ ? "STAGE 7 HIBACHI UNLOCK: ON" : "STAGE 7 HIBACHI UNLOCK: OFF",
                                unlock_stage7_tlb_ ? kColAccent : kColTitle);
                     break;
-                case 5:
+                case 7:
                     language_ = static_cast<UiLanguage>((static_cast<int>(language_) + delta + 6) % 6);
                     show_toast(std::string("LANGUAGE: ") + ui_language_name(language_), kColCyan);
                     break;
-                case 6:
+                case 8:
                     jukebox_track = (jukebox_track + delta + kSoundtrackCount) % kSoundtrackCount;
                     break;
-                case 7: {
+                case 9: {
                     const auto& trk = soundtrack_catalog()[static_cast<size_t>(jukebox_track)];
                     machine_.sound().m68k_latch_write(0, trk.pgm_cmd_hint);
                     machine_.sound().run_z80_cycles(512);
                     show_toast("JUKEBOX TRIGGER: TRK " + std::to_string(trk.track_num) + " - " + trk.title_en, kColCyan);
                     break;
                 }
-                case 8: {
+                case 10: {
                     if (!confirm_reset_bests) {
                         confirm_reset_bests = true;
                         show_toast("PRESS AGAIN TO RESET STAGE BESTS!", kColRed);
@@ -1180,8 +1210,11 @@ int ShellApp::run() {
                         confirm_reset_bests = false;
                         tracker.reset_current_records();
                         char rmsg[64];
+                        const char* mtag = (game_mode_ == GameMode::Arcade)
+                                               ? difficulty_mode_short(difficulty_mode_)
+                                               : game_mode_short(game_mode_);
                         std::snprintf(rmsg, sizeof(rmsg), "STAGE BESTS RESET [%s:%s]!",
-                                      difficulty_mode_short(difficulty_mode_), difficulty_short(difficulty_));
+                                      mtag, difficulty_short(difficulty_));
                         show_toast(rmsg, kColGreen);
                     }
                     break;
@@ -1343,7 +1376,7 @@ int ShellApp::run() {
             confirm_reset_bests = false;
         } else if (dx != 0) {
             if (pause_tab == ui::kPauseTabDisplay ||
-                (pause_tab == ui::kPauseTabGame && pause_cursor < 7) ||
+                (pause_tab == ui::kPauseTabGame && pause_cursor < 9) ||
                 (pause_tab == ui::kPauseTabResume && pause_cursor == 3) ||
                 (pause_tab == ui::kPauseTabControls && pause_cursor == 0)) {
                 execute_pause_confirm(dx);
@@ -1700,12 +1733,12 @@ int ShellApp::run() {
                                 if (idx >= 0 && idx < 8) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
                         } else if (pause_tab == ui::kPauseTabGame) {
-                            if (mx >= 30 && mx < 474 && my >= 134 && my < 449) {
-                                const int idx = (my - 134) / 35;
-                                if (idx >= 0 && idx < 9) {
+                            if (mx >= 30 && mx < 484 && my >= 130 && my < 460) {
+                                const int idx = (my - 130) / 30;
+                                if (idx >= 0 && idx < 11) {
                                     if (idx != pause_cursor) confirm_reset_bests = false;
                                     pause_cursor = idx;
-                                    execute_pause_confirm((mx < 320 && idx < 7) ? -1 : +1);
+                                    execute_pause_confirm((mx < 320 && idx < 9) ? -1 : +1);
                                 }
                             }
                         } else if (pause_tab == ui::kPauseTabDisplay) {
@@ -1910,6 +1943,7 @@ int ShellApp::run() {
             }
         }
 
+        double cave_speed = 1.0;
         if (!paused_ || step_one_frame) {
             const bool stepped = step_one_frame;
             step_one_frame = false;
@@ -1923,10 +1957,59 @@ int ShellApp::run() {
             if (!replay_player.is_playing() && !replay_recorder.is_recording()) {
                 practice_tick_modifiers(machine_, practice_mods);
             }
+
+            // Compute CAVE Dynamic Slowdown factor (active in Black Label / Death Label or when forced)
+            if (!stepped && practice_speed_ == PracticeSpeed::Full &&
+                !replay_player.is_playing() && !replay_recorder.is_recording()) {
+                cave_speed = cave_slowdown.update(machine_.video().last_sprite_count(),
+                                                  tracker.telemetry().in_game,
+                                                  tracker.telemetry().boss_active,
+                                                  game_mode_, slowdown_mode_, difficulty_);
+            } else {
+                cave_slowdown.reset();
+                cave_speed = 1.0;
+            }
+            tracker.set_slowdown_pct(cave_slowdown.slowdown_percent());
+
+            // Audio-Decoupled Mixing:
+            // 1. Mix standard 1-frame ICS2115 audio.
+            // 2. If CAVE Dynamic Slowdown stretched frame duration (>16.9ms), step ONLY Z80+ICS2115
+            //    for the exact extra wall-clock time so music stays 100% pitch-perfect & stutter-free!
+            // 3. If Arrange Mode has a custom WAV track loaded, mix it cleanly over arcade SFX!
             if (audio_dev != 0) {
+                int extra_samples = 0;
+                if (!stepped && practice_speed_ == PracticeSpeed::Full && cave_speed < 0.998) {
+                    const double extra_frames = (1.0 / cave_speed) - 1.0;
+                    slowdown_audio_carry += extra_frames * static_cast<double>(kAudioSamplesPerFrame);
+                    extra_samples = static_cast<int>(slowdown_audio_carry);
+                    slowdown_audio_carry -= static_cast<double>(extra_samples);
+                    extra_samples = std::clamp(extra_samples, 0, kAudioSamplesPerFrame);
+                } else {
+                    slowdown_audio_carry = 0.0;
+                }
+
                 machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
                 if (!stepped && practice_speed_ == PracticeSpeed::Full) {
+                    if (arrange_audio.is_playing()) {
+                        arrange_audio.mix_into(frame_audio.data(), kAudioSamplesPerFrame, 100);
+                    }
                     audio_ring.push(frame_audio.data(), frame_audio.size());
+
+                    if (extra_samples > 0) {
+                        // Advance Z80 + ICS2115 timers proportionally for the stretched wall-clock gap
+                        const int extra_z80 = static_cast<int>(
+                            (static_cast<double>(extra_samples) / static_cast<double>(hw::PgmSoundSystem::kOutputRateHz))
+                            * static_cast<double>(hw::PgmSoundSystem::kZ80ClockHz));
+                        if (extra_z80 > 0) {
+                            machine_.sound().run_z80_cycles(extra_z80);
+                        }
+                        extra_audio.resize(static_cast<size_t>(extra_samples) * 2u);
+                        machine_.sound().mix_audio(extra_audio.data(), extra_samples);
+                        if (arrange_audio.is_playing()) {
+                            arrange_audio.mix_into(extra_audio.data(), extra_samples, 100);
+                        }
+                        audio_ring.push(extra_audio.data(), extra_audio.size());
+                    }
                 }
             }
             fps_frames++;
@@ -1934,10 +2017,13 @@ int ShellApp::run() {
 
         tracker.update(machine_, measured_fps, is_native);
         if (!paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
-            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_ };
+            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_ };
             const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
             if (rev.extend_awarded) {
                 show_toast("1UP! BONUS EXTEND AWARDED! (" + std::to_string(rev.new_lives) + " SHIPS)", kColGreen);
+            }
+            if (rev.arrange_bomb_refilled) {
+                show_toast("ARRANGE STAGE CLEAR: +2 BOMBS REFILLED!", kColCyan);
             }
             if (rev.tlb_unlocked_bonus) {
                 show_toast("STAGE 7 HIBACHI TLB QUALIFIED!", kColAccent);
@@ -1948,6 +2034,7 @@ int ShellApp::run() {
                 se.stage_reached = rev.finished_stage;
                 se.cleared_1cc = rev.finished_1cc;
                 se.cleared_tlb = rev.finished_tlb;
+                se.game_mode = game_mode_;
                 se.difficulty = difficulty_;
                 se.starting_lives = starting_lives_;
                 se.extend_mode = extend_mode_;
@@ -1962,6 +2049,17 @@ int ShellApp::run() {
         const UiLanguage resolved_lang = resolve_ui_language(language_, roms_.region);
         const int now_playing_track = resolve_now_playing_track(tracker.telemetry(),
                                                                 machine_.sound().active_voices() > 0);
+        // Optional Custom Arrange WAV Soundtrack switching (zero-config fallback to authentic arcade OST)
+        if (game_mode_ == GameMode::Arrange && arrange_audio.has_track(now_playing_track)) {
+            if (arrange_audio.select_track(now_playing_track)) {
+                machine_.inputs().dip_music_off = true; // Keep arcade SFX/voices; custom WAV supplies BGM
+            }
+        } else {
+            if (arrange_audio.is_playing()) {
+                arrange_audio.stop();
+            }
+            machine_.inputs().dip_music_off = !config_.dip_music_on;
+        }
 
         // Compute centered, strictly aspect-locked playfield viewport with Cave X360-style Zoom
         const int dw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
@@ -2108,13 +2206,13 @@ int ShellApp::run() {
                                              state_slot_, slot_metas[static_cast<size_t>(state_slot_)],
                                              practice_speed_, autofire_rate_, hitbox_overlay_,
                                              scanlines_, integer_scaling_,
-                                             difficulty_, difficulty_mode_, resolved_lang);
+                                             difficulty_, difficulty_mode_, resolved_lang, game_mode_);
                 ui::render_right_gadget_panel(right_side_buf.data(),
                                               tracker.telemetry(), tracker.records(),
                                               machine_.inputs(), rapid_fire_held,
                                               volume_percent_, muted_,
                                               now_playing_track, difficulty_mode_,
-                                              difficulty_, resolved_lang);
+                                              difficulty_, resolved_lang, game_mode_);
 
                 SDL_UpdateTexture(tex_left_side, nullptr, left_side_buf.data(), kSideW * 4);
                 SDL_UpdateTexture(tex_right_side, nullptr, right_side_buf.data(), kSideW * 4);
@@ -2181,6 +2279,9 @@ int ShellApp::run() {
                         slot_metas[static_cast<size_t>(s)].timestamp_str
                     };
                 }
+                pv.game_mode = game_mode_;
+                pv.slowdown_mode = slowdown_mode_;
+                pv.arrange_wav_count = arrange_wav_count;
                 pv.difficulty = difficulty_;
                 pv.difficulty_mode = difficulty_mode_;
                 pv.starting_lives = starting_lives_;
@@ -2228,12 +2329,12 @@ int ShellApp::run() {
 
         SDL_RenderPresent(renderer);
 
-        // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing
-        // across all difficulty levels (never alters FPS or ICS2115 audio pitch/buffering).
+        // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing,
+        // smoothly stretched by audio-decoupled CAVE Dynamic Slowdown when active in BL/DL!
         const double speed_mul = paused_ ? 1.0
                                : (practice_speed_ == PracticeSpeed::Half)    ? 2.0
                                : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0
-                               : 1.0;
+                               : (1.0 / std::clamp(cave_speed, 0.55, 1.0));
         const uint64_t frame_ticks = static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
         next_frame_tick += frame_ticks;
 

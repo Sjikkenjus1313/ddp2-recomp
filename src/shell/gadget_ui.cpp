@@ -68,7 +68,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                               int active_slot, const StateSlotMeta& active_slot_meta,
                               PracticeSpeed spd, AutofireRate af, bool hitbox, ScanlineMode crt,
                               bool integer_scale, GameDifficulty diff, DifficultyMode diff_mode,
-                              UiLanguage lang) {
+                              UiLanguage lang, GameMode game_mode) {
     constexpr int W = kGadgetPanelW;
     constexpr int H = kGadgetPanelH;
 
@@ -96,10 +96,19 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
     draw_hi_text(buf, W, H, 88, 16, "DODONPACHI II", 0xFFFFF8C4u, 0xFFE08814u, HiFontSize::XLarge);
 
     char sub[64];
-    std::snprintf(sub, sizeof(sub), "V%u %s  %s:%s",
-                  game_version_number(roms.version), region_to_short_code(roms.region),
-                  difficulty_mode_short(diff_mode), difficulty_short(diff));
-    gad_text(buf, W, H, 88, 56, sub, Theme::kCyan, HiFontSize::Medium);
+    if (game_mode == GameMode::Arcade) {
+        std::snprintf(sub, sizeof(sub), "V%u %s  %s:%s",
+                      game_version_number(roms.version), region_to_short_code(roms.region),
+                      difficulty_mode_short(diff_mode), difficulty_short(diff));
+    } else {
+        std::snprintf(sub, sizeof(sub), "V%u %s  [%s:%s]",
+                      game_version_number(roms.version), region_to_short_code(roms.region),
+                      game_mode_short(game_mode), difficulty_short(diff));
+    }
+    const uint32_t sub_col = (game_mode == GameMode::DeathLabel) ? Theme::kCrimson
+                           : (game_mode == GameMode::BlackLabel) ? Theme::kAmberBright
+                           : (game_mode == GameMode::Arrange)    ? Theme::kEmerald : Theme::kCyan;
+    gad_text(buf, W, H, 88, 56, sub, sub_col, HiFontSize::Medium);
 
     // Glowing engine status orb + crisp tag
     draw_led_orb(buf, W, H, W - 40, 28, 6,
@@ -288,7 +297,7 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                                const Ddp2StageRecords& rec, const hw::PgmInputState& in,
                                bool rapid_active, int volume_percent, bool muted,
                                int now_playing_track, DifficultyMode diff_mode,
-                               GameDifficulty diff, UiLanguage lang) {
+                               GameDifficulty diff, UiLanguage lang, GameMode game_mode) {
     constexpr int W = kGadgetPanelW;
     constexpr int H = kGadgetPanelH;
 
@@ -352,13 +361,13 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                  (tel.boss_hp_pct <= 25) ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Medium);
 
         if (tel.boss_hp <= 0) {
-            gad_text(buf, W, H, 28, 168, "TARGET DESTROYED!", Theme::kEmerald, HiFontSize::Large);
+            gad_text(buf, W, H, 28, 168, tr(StrId::GadBossDestroyed, lang), Theme::kEmerald, HiFontSize::Large);
         } else if (tel.boss_parts_max_hp > 0) {
             // Live Destructible Sub-Parts (Wings / Turrets) Armor Gauge!
             char ptxt[64];
             if (tel.boss_parts_alive > 0 && tel.boss_parts_pct > 0) {
-                std::snprintf(ptxt, sizeof(ptxt), "PARTS (%d): %3d%%",
-                              tel.boss_parts_alive, tel.boss_parts_pct);
+                std::snprintf(ptxt, sizeof(ptxt), "%s (%d): %3d%%",
+                              tr(StrId::GadBossParts, lang), tel.boss_parts_alive, tel.boss_parts_pct);
                 gad_text(buf, W, H, 28, 160, ptxt, Theme::kCyan, HiFontSize::Medium);
                 draw_slider_bar(buf, W, H, 28, 184, W - 56, 20,
                                 static_cast<float>(tel.boss_parts_pct) / 100.0f,
@@ -391,8 +400,13 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                          Theme::kAmberBright, 0, 0, false);
     {
         char dtag[32];
-        std::snprintf(dtag, sizeof(dtag), "[%s:%s]",
-                      difficulty_mode_short(diff_mode), difficulty_short(diff));
+        if (game_mode == GameMode::Arcade) {
+            std::snprintf(dtag, sizeof(dtag), "[%s:%s]",
+                          difficulty_mode_short(diff_mode), difficulty_short(diff));
+        } else {
+            std::snprintf(dtag, sizeof(dtag), "[%s:%s]",
+                          game_mode_short(game_mode), difficulty_short(diff));
+        }
         const int tw = measure_hi_text(dtag, HiFontSize::Medium);
         gad_text(buf, W, H, std::max(270, W - 28 - tw), 252, dtag, Theme::kCyan, HiFontSize::Medium);
     }
@@ -485,12 +499,19 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     }
     gad_text(buf, W, H, 40, 826, np_title, Theme::kCyan, HiFontSize::Medium);
 
-    // Clean compact FPS / Volume & Shortcut Footer
-    char ftxt[64];
-    std::snprintf(ftxt, sizeof(ftxt), "FPS: %4.1f         VOL: %s",
-                  tel.fps,
-                  muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
-    gad_text(buf, W, H, 28, 874, ftxt, Theme::kTextHi, HiFontSize::Medium);
+    // Clean compact FPS / CAVE Slowdown / Volume & Shortcut Footer
+    char ftxt[80];
+    if (tel.slowdown_pct >= 2) {
+        std::snprintf(ftxt, sizeof(ftxt), "FPS: %4.1f  [SLOW -%d%%]  VOL: %s",
+                      tel.fps, tel.slowdown_pct,
+                      muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
+        gad_text(buf, W, H, 28, 874, ftxt, Theme::kAmberBright, HiFontSize::Medium);
+    } else {
+        std::snprintf(ftxt, sizeof(ftxt), "FPS: %4.1f         VOL: %s",
+                      tel.fps,
+                      muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
+        gad_text(buf, W, H, 28, 874, ftxt, Theme::kTextHi, HiFontSize::Medium);
+    }
     gad_text(buf, W, H, 28, 906, "ESC: Menu   U: HD   Alt+Ent: Fullscreen", Theme::kTextDim, HiFontSize::Medium);
 }
 

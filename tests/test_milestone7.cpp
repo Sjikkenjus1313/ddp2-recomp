@@ -548,8 +548,8 @@ void test_v12_config_persistence_and_ui_smoke() {
 
     std::filesystem::remove(tmp, ec);
 
-    // Smoke-render all 8 About This Game pages
-    EXPECT(ddp2::ui::kAboutPageCount == 8);
+    // Smoke-render all About This Game pages (8 in v1.2, expanded to 10 in v1.3)
+    EXPECT(ddp2::ui::kAboutPageCount >= 8);
     std::vector<uint32_t> about_buf(860 * 540, 0xFF000000u);
     for (int p = 0; p < ddp2::ui::kAboutPageCount; ++p) {
         ddp2::ui::render_about_game_panel(about_buf.data(), 860, 540, 24, 112, 812, 376, p);

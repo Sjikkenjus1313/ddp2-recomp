@@ -165,6 +165,12 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
         } else if (key == "autofire") {
             const int af = std::atoi(val.c_str());
             if (af >= 0 && af <= 4) out_cfg.autofire_rate = static_cast<AutofireRate>(af);
+        } else if (key == "game_mode") {
+            const int gm = std::atoi(val.c_str());
+            if (gm >= 0 && gm <= 3) out_cfg.game_mode = static_cast<GameMode>(gm);
+        } else if (key == "slowdown_mode") {
+            const int sd = std::atoi(val.c_str());
+            if (sd >= 0 && sd <= 3) out_cfg.slowdown_mode = static_cast<SlowdownMode>(sd);
         } else if (key == "difficulty") {
             const int df = std::atoi(val.c_str());
             if (df >= 0 && df <= 3) out_cfg.difficulty = static_cast<GameDifficulty>(df);
@@ -224,6 +230,8 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     f << "gfx_filter = " << static_cast<int>(cfg.gfx_filter) << "\n";
     f << "scanlines = " << static_cast<int>(cfg.scanlines) << "\n";
     f << "autofire = " << static_cast<int>(cfg.autofire_rate) << "\n";
+    f << "game_mode = " << static_cast<int>(cfg.game_mode) << "\n";
+    f << "slowdown_mode = " << static_cast<int>(cfg.slowdown_mode) << "\n";
     f << "difficulty = " << static_cast<int>(cfg.difficulty) << "\n";
     f << "difficulty_mode = " << static_cast<int>(cfg.difficulty_mode) << "\n";
     f << "starting_lives = " << std::clamp(cfg.starting_lives, 1, 5) << "\n";

@@ -59,7 +59,10 @@ struct PauseMenuView {
     int  active_slot = 0;
     std::array<SavestateSlotMeta, 10> slots{};
 
-    // Gameplay rules & localization (v1.2)
+    // Gameplay rules & localization (v1.2 / v1.3)
+    GameMode       game_mode = GameMode::Arcade;
+    SlowdownMode   slowdown_mode = SlowdownMode::AutoCave;
+    int            arrange_wav_count = 0;
     GameDifficulty difficulty = GameDifficulty::Normal;
     DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int            starting_lives = 3;

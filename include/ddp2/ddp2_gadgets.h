@@ -51,7 +51,10 @@ struct Ddp2RamMap {
     uint32_t entity_count = 16u;        // Number of entity slots to scan for midbosses
     uint32_t entity_hp_field = 0xC6u;   // Signed 32-bit BE HP offset within entity struct
     int32_t  midboss_hp_threshold = 8000;
-    uint32_t operator_diff_off = 0;     // Native IGS operator SRAM byte (0x03807: 0=Easy,1=Norm,2=Hard,3=Hardest)
+    uint32_t operator_base_off = 0x03800u; // Base of native IGS operator NVRAM block (0x03800..0x03808)
+    uint32_t operator_diff_off = 0;        // Native IGS operator SRAM byte (0x03807: 0=Easy,1=Norm,2=Hard,3=Hardest)
+    bool     needs_runtime_calibration = false; // True for v1.01/v1.00 until runtime signature lock completes
+    bool     auto_calibrated = false;           // True once runtime multi-signature scanner locked offsets
 };
 
 /// Persisted All-Time High Score & Per-Stage Personal Best records (`<set>_records.ini`).
@@ -71,6 +74,7 @@ struct Ddp2StageRecords {
 /// Real-time gameplay & hardware snapshot rendered into the M2-style sidebars.
 struct Ddp2LiveTelemetry {
     bool     ram_calibrated = false;
+    bool     ram_auto_calibrated = false;
     bool     in_game = false;
     uint64_t score = 0;
     uint64_t hiscore = 0;
@@ -98,6 +102,7 @@ struct Ddp2LiveTelemetry {
     double   fps = 0.0;
     double   native_ratio = 0.0;
     bool     is_native = false;
+    int      slowdown_pct = 0;     // Live CAVE dynamic slowdown reduction (0..38%)
 };
 
 /// Official DoDonPachi II: Bee Storm stage titles (Stages 1..7).
@@ -118,46 +123,64 @@ Ddp2RamMap load_ddp2_ram_map(const std::filesystem::path& rom_dir, GameVersion v
 /// Stable INI section key for a (DifficultyMode, GameDifficulty) stage-record bucket (e.g. "op_normal", "rc_hard").
 std::string stage_records_bucket_key(DifficultyMode mode, GameDifficulty diff);
 
+/// Mode-aware INI section key (Arcade keeps backward-compatible "op_normal"; Arrange="arr_*", BlackLabel="bl_*", DeathLabel="dl_*").
+std::string stage_records_bucket_key(GameMode gmode, DifficultyMode mode, GameDifficulty diff);
+
 /// Load & save per-set stage PB & all-time high score records (default bucket = Arcade Operator Normal).
 bool load_stage_records(const std::filesystem::path& path, Ddp2StageRecords& out);
 bool save_stage_records(const std::filesystem::path& path, const Ddp2StageRecords& rec);
 
-/// Load, save, or reset stage PB & high score records for a specific (DifficultyMode, GameDifficulty) bucket
-/// while preserving all other difficulty sections inside `<set>_records.ini`.
+/// Load, save, or reset stage PB & high score records for a specific (GameMode, DifficultyMode, GameDifficulty) bucket
+/// while preserving all other sections inside `<set>_records.ini`.
 bool load_stage_records_for(const std::filesystem::path& path,
                             DifficultyMode mode, GameDifficulty diff,
-                            Ddp2StageRecords& out);
+                            Ddp2StageRecords& out,
+                            GameMode gmode = GameMode::Arcade);
 bool save_stage_records_for(const std::filesystem::path& path,
                             DifficultyMode mode, GameDifficulty diff,
-                            const Ddp2StageRecords& rec);
+                            const Ddp2StageRecords& rec,
+                            GameMode gmode = GameMode::Arcade);
 bool reset_stage_records_for(const std::filesystem::path& path,
-                             DifficultyMode mode, GameDifficulty diff);
+                             DifficultyMode mode, GameDifficulty diff,
+                             GameMode gmode = GameMode::Arcade);
 
 /// Update live telemetry + stage score PB tracking from the active PGM machine.
 class Ddp2TelemetryTracker {
 public:
     void init(const Ddp2RamMap& map, const std::filesystem::path& records_path,
               DifficultyMode mode = DifficultyMode::ArcadeOperator,
-              GameDifficulty diff = GameDifficulty::Normal);
-    void set_difficulty_bucket(DifficultyMode mode, GameDifficulty diff);
+              GameDifficulty diff = GameDifficulty::Normal,
+              GameMode gmode = GameMode::Arcade);
+    void set_difficulty_bucket(DifficultyMode mode, GameDifficulty diff,
+                               GameMode gmode = GameMode::Arcade);
     void reset_current_records();
     void update(const hw::PgmMachine& machine, double fps, bool is_native);
     void update_from_ram(const std::array<uint8_t, 0x20000>& ram,
                          int sprite_count, int active_voices,
                          double fps, bool is_native, double native_ratio);
+    void set_slowdown_pct(int pct) { tel_.slowdown_pct = pct; }
+
+    /// Cross-version runtime RAM signature scanner (locks shifted BSS offsets on v1.01/v1.00/any region).
+    /// Returns true if Player/Weapon/Operator/Boss blocks were newly locked or updated.
+    bool auto_calibrate_from_ram(const std::array<uint8_t, 0x20000>& ram);
+
     void flush_records();
 
     const Ddp2LiveTelemetry& telemetry() const { return tel_; }
     const Ddp2StageRecords&  records() const { return rec_; }
     const Ddp2RamMap&        ram_map() const { return map_; }
+    GameMode                 active_game_mode() const { return active_game_mode_; }
     DifficultyMode           active_diff_mode() const { return active_diff_mode_; }
     GameDifficulty           active_diff() const { return active_diff_; }
 
 private:
+    bool scan_boss_table_from_ram(const std::array<uint8_t, 0x20000>& ram);
+
     Ddp2RamMap            map_{};
     Ddp2StageRecords      rec_{};
     Ddp2LiveTelemetry     tel_{};
     std::filesystem::path records_path_;
+    GameMode              active_game_mode_ = GameMode::Arcade;
     DifficultyMode        active_diff_mode_ = DifficultyMode::ArcadeOperator;
     GameDifficulty        active_diff_ = GameDifficulty::Normal;
     int                   observed_boss_peak_hp_ = 0;
@@ -175,6 +198,8 @@ private:
     bool                  has_stage_start_baseline_ = false;
     int                   tracked_stage_ = 1;
     uint64_t              last_native_stage_start_ = 0;
+    uint32_t              autocal_scan_counter_ = 0;
+    bool                  boss_table_locked_ = false;
 };
 
 struct GameplayRuleConfig {
@@ -183,12 +208,14 @@ struct GameplayRuleConfig {
     int            starting_lives = 3; // 1..5
     ExtendMode     extend_mode = ExtendMode::Off;
     bool           unlock_stage7_tlb = false;
+    GameMode       game_mode = GameMode::Arcade;
 };
 
 struct GameplayRuleEvent {
     bool extend_awarded = false;
     int  new_lives = 0;
     bool tlb_unlocked_bonus = false;
+    bool arrange_bomb_refilled = false;
     bool run_finished = false;
     uint64_t finished_score = 0;
     int  finished_stage = 1;
@@ -197,25 +224,27 @@ struct GameplayRuleEvent {
     int  finished_max_chain = 0;
 };
 
-/// Real-time in-game Difficulty (Arcade Operator SRAM 0x803807 + Recomp Overdrive), Starting Lives,
-/// Score Extend & Stage 7 TLB Unlock engine — locked to 59.1856 Hz across all modes.
+/// Real-time in-game GameMode (Arcade / Arrange / Black Label / Death Label), Difficulty
+/// (Arcade Operator SRAM + Recomp Overdrive), Starting Lives, Score Extend & Stage 7 TLB engine.
 class Ddp2GameplayRulesEngine {
 public:
     void reset();
 
     /// Tick once per emulated frame right after telemetry update.
-    /// Syncs native IGS Operator difficulty (0x803807), applies Recomp Overdrive rules if enabled,
-    /// starting lives, score-based 1UP extends, Stage 7 TLB assist, and detects finished runs.
     GameplayRuleEvent tick(hw::PgmMachine& machine,
                            const Ddp2LiveTelemetry& tel,
                            const Ddp2RamMap& map,
                            const GameplayRuleConfig& cfg);
 
-    /// Always 1.0x across all difficulties so arcade 59.1856 Hz pacing and ICS2115 audio stay rock-steady.
+    /// Always 1.0x across all difficulties so arcade 59.1856 Hz pacing and ICS2115 audio stay rock-steady
+    /// (CAVE Dynamic Slowdown is handled cleanly by CaveSlowdownController with decoupled audio!).
     static double tempo_multiplier(GameDifficulty diff);
 
     /// Next score threshold for an extend given `extends_awarded` (0 if none remaining).
     static uint64_t next_extend_threshold(ExtendMode mode, int extends_awarded);
+
+    /// Arrange Mode built-in bonus extend ladder when user ExtendMode is Off (20M / 60M / 120M / 200M).
+    static uint64_t next_arrange_extend_threshold(int extends_awarded);
 
 private:
     bool     prev_in_game_ = false;
@@ -224,6 +253,8 @@ private:
     int      last_applied_op_diff_ = -1;
     uint64_t peak_run_score_ = 0;
     uint64_t prev_score_ = 0;
+    int      prev_stage_ = 1;
+    int      prev_lives_ = 2;
     int      peak_stage_ = 1;
     int      peak_chain_ = 0;
     int      extends_awarded_ = 0;

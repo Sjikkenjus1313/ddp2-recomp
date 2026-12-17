@@ -22,6 +22,8 @@ struct ShellConfig {
     GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode scanlines = ScanlineMode::Off;
     AutofireRate autofire_rate = AutofireRate::Hz30;
+    GameMode game_mode = GameMode::Arcade;
+    SlowdownMode slowdown_mode = SlowdownMode::AutoCave;
     GameDifficulty difficulty = GameDifficulty::Normal;
     DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;
     int  starting_lives = 3;          // 1..5 starting ships
@@ -52,7 +54,7 @@ inline constexpr int kShellExitReturnToLauncher = 0;
 inline constexpr int kShellExitError            = 1;
 inline constexpr int kShellExitQuitToDesktop    = 2;
 
-/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2, 3, 5, 6, 7).
+/// Interactive SDL2 Native IGS PGM Shell / Statically Recompiled Runtime (Milestones 2..8).
 class ShellApp {
 public:
     ShellApp(const LoadedRomSet& roms, const ShellConfig& config);
@@ -78,6 +80,8 @@ private:
     GraphicsFilter gfx_filter_ = GraphicsFilter::SharpPixel;
     ScanlineMode scanlines_ = ScanlineMode::Off;
     AutofireRate autofire_rate_ = AutofireRate::Hz30;
+    GameMode game_mode_ = GameMode::Arcade;
+    SlowdownMode slowdown_mode_ = SlowdownMode::AutoCave;
     GameDifficulty difficulty_ = GameDifficulty::Normal;
     DifficultyMode difficulty_mode_ = DifficultyMode::ArcadeOperator;
     int  starting_lives_ = 3;

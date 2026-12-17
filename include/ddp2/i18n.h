@@ -46,7 +46,9 @@ enum class StrId : uint16_t {
     ActReturnLauncher,
     ActQuitDesktop,
 
-    // Gameplay / Difficulty / Extend Settings
+    // Gameplay / Mode / Difficulty / Extend Settings
+    LblGameMode,
+    LblCaveSlowdown,
     LblDifficulty,
     LblDifficultyMode,
     LblStartingLives,
@@ -58,7 +60,7 @@ enum class StrId : uint16_t {
     LblJukeboxPlay,
     LblResetStageBests,
 
-    // Display Settings
+    // Display & System Settings
     LblFullscreen,
     LblOrientation,
     LblTateRotation,
@@ -70,6 +72,27 @@ enum class StrId : uint16_t {
     LblHitboxOverlay,
     LblIntegerScale,
     LblMasterVolume,
+    LblAutofireRate,
+    LblPgmBios,
+    LblCpuEngine,
+
+    // Controls & Practice Sub-Menu Labels
+    CtrlHeaderHint,
+    CtrlColAction,
+    CtrlColKeyboard,
+    CtrlColGamepad,
+    CtrlColArcadeStick,
+    CtrlResetDefaults,
+    PracBookmarksHdr,
+    PracToolsHdr,
+    PracStartRec,
+    PracStopRec,
+    PracGrantMaxPow,
+    PracRefillBombs,
+    PracGrantLives,
+    PracInvincible,
+    PracSpeed,
+    PracSavedReplays,
 
     // Sidebar / Gadget Headers
     GadScorePb,
@@ -80,16 +103,35 @@ enum class StrId : uint16_t {
     GadBombs,
     GadEnergy,
     GadBossVitality,
+    GadBossParts,
+    GadBossDestroyed,
     GadStageLadder,
     GadInputMonitor,
     GadNowPlaying,
     GadSavestatePractice,
+    GadSlowdownActive,
+
+    // Game Mode Value Labels
+    ModeArcade,
+    ModeArrange,
+    ModeBlackLabel,
+    ModeDeathLabel,
+
+    // CAVE Slowdown Value Labels
+    SlowAutoCave,
+    SlowLight,
+    SlowHeavy,
+    SlowOff,
 
     // Difficulty Value Labels
     DiffEasy,
     DiffNormal,
     DiffHard,
     DiffVeryHard,
+
+    // About / Navigation Hints
+    AboutNavHint,
+    PauseFooterHint,
 
     // Generic States
     ValOn,
@@ -105,5 +147,9 @@ enum class StrId : uint16_t {
 
 /// Return the localized UTF-8 string for `id` in `lang` (if `Auto`, falls back to English).
 const char* tr(StrId id, UiLanguage lang);
+
+/// Localized display names for GameMode & SlowdownMode.
+const char* tr_game_mode(GameMode m, UiLanguage lang);
+const char* tr_slowdown_mode(SlowdownMode s, UiLanguage lang);
 
 } // namespace ddp2

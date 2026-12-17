@@ -1,0 +1,480 @@
+#include "ddp2/about_ui.h"
+#include "ddp2/arrange_audio.h"
+#include "ddp2/cjk_glyphs.h"
+#include "ddp2/ddp2_gadgets.h"
+#include "ddp2/gadget_ui.h"
+#include "ddp2/i18n.h"
+#include "ddp2/launcher_config.h"
+#include "ddp2/pause_ui.h"
+#include "ddp2/qol.h"
+#include "ddp2/scoreboard.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+using namespace ddp2;
+
+int g_failures = 0;
+
+#define EXPECT(cond)                                                                      \
+    do {                                                                                  \
+        if (!(cond)) {                                                                    \
+            std::fprintf(stderr, "[FAIL] test_milestone8.cpp:%d: %s\n", __LINE__, #cond); \
+            ++g_failures;                                                                 \
+        }                                                                                 \
+    } while (0)
+
+void wr_be16(std::array<uint8_t, 0x20000>& ram, uint32_t off, uint16_t v) {
+    ram[off & 0x1FFFFu] = static_cast<uint8_t>(v >> 8);
+    ram[(off + 1u) & 0x1FFFFu] = static_cast<uint8_t>(v & 0xFFu);
+}
+
+void wr_be32(std::array<uint8_t, 0x20000>& ram, uint32_t off, uint32_t v) {
+    ram[off & 0x1FFFFu] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    ram[(off + 1u) & 0x1FFFFu] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    ram[(off + 2u) & 0x1FFFFu] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    ram[(off + 3u) & 0x1FFFFu] = static_cast<uint8_t>(v & 0xFFu);
+}
+
+void wr_le16(std::vector<uint8_t>& v, uint16_t x) {
+    v.push_back(static_cast<uint8_t>(x & 0xFFu));
+    v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+}
+
+void wr_le32(std::vector<uint8_t>& v, uint32_t x) {
+    v.push_back(static_cast<uint8_t>(x & 0xFFu));
+    v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+    v.push_back(static_cast<uint8_t>((x >> 16) & 0xFFu));
+    v.push_back(static_cast<uint8_t>((x >> 24) & 0xFFu));
+}
+
+void check_all_utf8_glyphs_present(const char* s, const char* context) {
+    if (!s) return;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(s);
+    while (*p) {
+        uint32_t cp = 0;
+        if (*p < 0x80u) {
+            ++p;
+            continue;
+        } else if ((*p & 0xE0u) == 0xC0u && p[1]) {
+            cp = ((p[0] & 0x1Fu) << 6) | (p[1] & 0x3Fu);
+            p += 2;
+        } else if ((*p & 0xF0u) == 0xE0u && p[1] && p[2]) {
+            cp = ((p[0] & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+            p += 3;
+        } else if ((*p & 0xF8u) == 0xF0u && p[1] && p[2] && p[3]) {
+            cp = ((p[0] & 0x07u) << 18) | ((p[1] & 0x3Fu) << 12) | ((p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
+            p += 4;
+        } else {
+            ++p;
+            continue;
+        }
+        if (!find_cjk_glyph(cp)) {
+            std::fprintf(stderr, "[FAIL] Missing CJK glyph U+%04X in %s (text='%s')\n", cp, context, s);
+            ++g_failures;
+        }
+    }
+}
+
+void test_cross_version_ram_autocalibration() {
+    // Test BOTH v1.01 (+shifted) and v1.00 (-shifted) synthetic RAM layouts!
+    struct Case {
+        GameVersion ver;
+        uint32_t p1_base;
+        uint32_t wpn_base;
+        uint32_t nv_base;
+        uint32_t ent_base;
+        uint32_t boss_tbl;
+    };
+    const Case cases[2] = {
+        { GameVersion::V101, 0x15D60u, 0x12480u, 0x03920u, 0x0F3E2u, 0x16896u },
+        { GameVersion::V100, 0x15500u, 0x12820u, 0x03780u, 0x0ECE2u, 0x16196u },
+    };
+
+    for (const auto& c : cases) {
+        Ddp2RamMap m = default_ddp2_ram_map(c.ver);
+        EXPECT(m.needs_runtime_calibration);
+
+        std::array<uint8_t, 0x20000> ram{};
+        // Populate Operator NVRAM signature
+        for (uint32_t i = 0; i < 6u; ++i) ram[c.nv_base + i] = 0x01u;
+        ram[c.nv_base + 6u] = 0x00u;
+        ram[c.nv_base + 7u] = 0x02u; // Hard
+        ram[c.nv_base + 8u] = 0x03u; // 3 Lives
+
+        // Populate shifted Player Block signature
+        wr_be32(ram, c.p1_base + 0x00u, 0x8000u);     // 50% energy
+        wr_be32(ram, c.p1_base + 0x10u, 0x40000000u); // Fixed-point invariant
+        wr_be32(ram, c.p1_base + 0x18u, 0x01234560u); // 1,234,560 BCD score
+        wr_be16(ram, c.p1_base + 0x2Cu, 0x0085u);     // 85 HIT chain
+        wr_be16(ram, c.p1_base + 0x46u, 0xFFFFu);     // Sentinel
+        wr_be16(ram, c.p1_base + 0x48u, 0x0001u);     // Stage boss active
+        wr_be16(ram, c.p1_base + 0x4Eu, 0x0101u);     // Player active
+        ram[c.p1_base + 0x54u] = 4u;                  // 4 reserve lives (5 total ships)
+        wr_be32(ram, c.p1_base + 0x5Eu, 0x00500000u); // Stage start 500,000 BCD
+
+        // Populate shifted Weapon/Style Block signature
+        wr_be16(ram, c.wpn_base + 0x02u, 0x0001u); // Bomb Style
+        wr_be16(ram, c.wpn_base + 0x08u, 0x012Cu); // Constant 300
+        wr_be16(ram, c.wpn_base + 0x0Au, 0x0002u); // Power LV 3 (raw 2)
+        wr_be16(ram, c.wpn_base + 0x0Cu, 0x0000u);
+        wr_be16(ram, c.wpn_base + 0x0Eu, 0x0004u); // 4 Bombs
+        wr_be16(ram, c.wpn_base + 0x10u, 0x0004u);
+
+        // Populate shifted Boss Pointer Table & Entity Pool (Core + 2 Sub-parts)
+        for (uint32_t i = 0; i < 3u; ++i) {
+            const uint32_t eoff = c.ent_base + i * 0x192u;
+            wr_be32(ram, c.boss_tbl + i * 4u, 0x800000u + eoff);
+            wr_be16(ram, eoff, 0x0001u); // active flags
+            wr_be32(ram, eoff + 0xC6u, (i == 0u) ? 50000u : 12000u);
+        }
+
+        Ddp2TelemetryTracker trk;
+        trk.init(m, {}, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, GameMode::Arcade);
+        trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
+
+        const auto& tel = trk.telemetry();
+        const auto& lm  = trk.ram_map();
+        EXPECT(lm.auto_calibrated);
+        EXPECT(lm.operator_base_off == c.nv_base);
+        EXPECT(lm.operator_diff_off == c.nv_base + 7u);
+        EXPECT(lm.boss_ptr_table_off == c.boss_tbl);
+        EXPECT(tel.in_game);
+        EXPECT(tel.score == 1234560ull);
+        EXPECT(tel.power_level == 3);
+        EXPECT(tel.lives == 4);
+        EXPECT(tel.bombs == 4);
+        EXPECT(tel.energy_pct == 50);
+        EXPECT(tel.chain_hits == 85);
+        EXPECT(tel.boss_active);
+        EXPECT(tel.boss_is_stage_boss);
+        EXPECT(tel.boss_hp == 50000);
+        EXPECT(tel.boss_parts_alive == 2);
+        EXPECT(tel.boss_parts_hp == 24000);
+    }
+    std::cout << "  [PASS] Cross-version v1.01 & v1.00 shifted RAM auto-calibration (Player/Weapon/NVRAM/Boss)\n";
+}
+
+void test_arrange_black_death_label_rules() {
+    hw::PgmMachine mach;
+    const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+
+    // Initialize Operator NVRAM block
+    for (uint32_t i = 0; i < 6u; ++i) mach.bus_write8(0x803800u + i, 0x01u);
+    mach.bus_write8(0x803806u, 0x00u);
+    mach.bus_write8(0x803807u, 0x01u); // Normal
+    mach.bus_write8(0x803808u, 0x03u);
+
+    // ---- 1. ARRANGE MODE ----
+    {
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::Arrange;
+        cfg.difficulty = GameDifficulty::Normal;
+        cfg.extend_mode = ExtendMode::Off; // Should activate built-in 20M/60M/120M/200M extends!
+
+        mach.bus_write8(0x800000u + map.power_off, 0u); // Start at raw LV1
+        mach.bus_write8(0x800000u + map.lives_off, 2u);
+        mach.bus_write16(0x800000u + map.style_flag_off, 1u); // Bomb Style
+        mach.bus_write8(0x800000u + map.bombs_off, 2u);
+        mach.bus_write32(0x800000u + map.energy_off, 0x2000u);
+
+        // Spawn a boss entity with 10,000 HP
+        mach.bus_write16(0x800000u + map.entity_table_off, 1u);
+        mach.bus_write32(0x800000u + map.entity_table_off + map.entity_hp_field, 10000u);
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.score = 1000ull;
+        tel.stage = 1;
+        tel.lives = 2;
+
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.main_ram()[map.power_off] == 3u); // LV4 MAX on fresh run!
+        const int32_t scaled_boss = static_cast<int32_t>(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field));
+        EXPECT(scaled_boss == 14000); // +40% Boss HP!
+
+        // Energy 2.0x boost: game adds +0x1000 -> Arrange doubles to +0x2000 -> 0x4000
+        mach.bus_write32(0x800000u + map.energy_off, 0x3000u);
+        // Simulate respawn (lives 2 -> 1, power dropped to 0 -> recovered to LV3 raw 2!)
+        mach.bus_write8(0x800000u + map.power_off, 0u);
+        tel.lives = 1;
+        // Advance stage 1 -> 2 -> should refill bombs 2 -> 4!
+        tel.stage = 2;
+        // Cross 20M -> should award built-in Arrange 1UP extend!
+        tel.score = 21000000ull;
+
+        const GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.main_ram()[map.power_off] == 2u); // LV3 respawn recovery!
+        EXPECT(mach.main_ram()[map.bombs_off] == 4u); // +2 bombs on stage clear!
+        EXPECT(ev.arrange_bomb_refilled);
+        EXPECT(ev.extend_awarded);
+        EXPECT(mach.bus_read32(0x800000u + map.energy_off) == 0x4000u); // 2.0x energy charge!
+    }
+
+    // ---- 2. BLACK LABEL MODE ----
+    {
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::BlackLabel;
+        cfg.difficulty = GameDifficulty::Normal;
+        cfg.unlock_stage7_tlb = false; // Auto-forced ON in Black Label!
+
+        mach.bus_write8(0x803807u, 1u);
+        mach.bus_write16(0x800000u + map.entity_table_off, 1u);
+        mach.bus_write32(0x800000u + map.entity_table_off + map.entity_hp_field, 1000u);
+        mach.bus_write32(0x800000u + map.score_off, 0x10000000u); // 100M BCD
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.stage = 6;
+        tel.boss_active = true;
+        tel.boss_is_stage_boss = true;
+        tel.score = 100000000ull;
+
+        const GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.main_ram()[0x03807u] == 2u); // Normal -> Operator Hard (2)
+        EXPECT(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field) == 1350u); // +35% HP
+        EXPECT(ev.tlb_unlocked_bonus);
+        EXPECT(mach.bus_read32(0x800000u + map.score_off) == 0x40000000u); // Stage 7 Hibachi unlocked!
+    }
+
+    // ---- 3. DEATH LABEL MODE ----
+    {
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::DeathLabel;
+        cfg.difficulty = GameDifficulty::VeryHard;
+
+        mach.bus_write8(0x803807u, 1u);
+        mach.bus_write16(0x800000u + map.style_flag_off, 1u);
+        mach.bus_write8(0x800000u + map.bombs_off, 3u);
+        mach.bus_write16(0x800000u + map.entity_table_off, 1u);
+        mach.bus_write32(0x800000u + map.entity_table_off + map.entity_hp_field, 1000u);
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.stage = 1;
+        tel.score = 1000ull;
+
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.main_ram()[0x03807u] == 3u); // ALWAYS Hardest (3)
+        EXPECT(mach.main_ram()[map.bombs_off] == 2u); // 2-Bomb Death Label start
+        EXPECT(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field) == 2100u); // +110% HP on VeryHard
+    }
+
+    // ---- 4. Per-Mode Stage Record Buckets & Scoreboard Roundtrip ----
+    const auto tmp = std::filesystem::temp_directory_path();
+    const auto rec_path = tmp / "ddp2_test_m8_records.ini";
+    const auto sb_path  = tmp / "ddp2_test_m8_scoreboard.ini";
+    std::filesystem::remove(rec_path);
+    std::filesystem::remove(sb_path);
+
+    EXPECT(stage_records_bucket_key(GameMode::Arcade, DifficultyMode::ArcadeOperator, GameDifficulty::Normal) == "op_normal");
+    EXPECT(stage_records_bucket_key(GameMode::Arrange, DifficultyMode::ArcadeOperator, GameDifficulty::Normal) == "arr_normal");
+    EXPECT(stage_records_bucket_key(GameMode::BlackLabel, DifficultyMode::ArcadeOperator, GameDifficulty::Hard) == "bl_hard");
+    EXPECT(stage_records_bucket_key(GameMode::DeathLabel, DifficultyMode::ArcadeOperator, GameDifficulty::VeryHard) == "dl_veryhard");
+
+    Ddp2StageRecords r_arr{}, r_dl{}, r_chk{};
+    r_arr.all_time_high_score = 99000000ull;
+    r_arr.stage_best_score[0] = 22000000ull;
+    r_dl.all_time_high_score  = 450000000ull;
+    r_dl.stage_best_score[0]  = 55000000ull;
+    EXPECT(save_stage_records_for(rec_path, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, r_arr, GameMode::Arrange));
+    EXPECT(save_stage_records_for(rec_path, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, r_dl, GameMode::DeathLabel));
+    EXPECT(load_stage_records_for(rec_path, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, r_chk, GameMode::Arrange));
+    EXPECT(r_chk.all_time_high_score == 99000000ull && r_chk.stage_best_score[0] == 22000000ull);
+    EXPECT(load_stage_records_for(rec_path, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, r_chk, GameMode::DeathLabel));
+    EXPECT(r_chk.all_time_high_score == 450000000ull && r_chk.stage_best_score[0] == 55000000ull);
+
+    LocalScoreboard sb;
+    ScoreboardEntry se{};
+    se.score = 412345600ull;
+    se.stage_reached = 7;
+    se.cleared_1cc = true;
+    se.cleared_tlb = true;
+    se.game_mode = GameMode::BlackLabel;
+    se.difficulty = GameDifficulty::Hard;
+    EXPECT(sb.record_run(se) == 1);
+    EXPECT(sb.save(sb_path));
+    LocalScoreboard sb2;
+    EXPECT(sb2.load(sb_path));
+    EXPECT(sb2.entries().size() == 1u);
+    EXPECT(sb2.entries()[0].game_mode == GameMode::BlackLabel);
+
+    std::filesystem::remove(rec_path);
+    std::filesystem::remove(sb_path);
+    std::cout << "  [PASS] Arrange, Black Label & Death Label gameplay rules + isolated PB buckets & scoreboard\n";
+}
+
+void test_cave_slowdown_controller() {
+    CaveSlowdownController ctl;
+    // Pure Arcade + AutoCave -> strictly 1.00 (no slowdown)
+    for (int i = 0; i < 30; ++i) {
+        const double sp = ctl.update(200, true, true, GameMode::Arcade, SlowdownMode::AutoCave);
+        EXPECT(sp == 1.0);
+    }
+    // Black Label + AutoCave under dense bullet curtain (190 sprites + boss) -> smooth slowdown ~0.74
+    ctl.reset();
+    double sp_bl = 1.0;
+    for (int i = 0; i < 40; ++i) {
+        sp_bl = ctl.update(190, true, true, GameMode::BlackLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
+    }
+    EXPECT(sp_bl >= 0.72 && sp_bl <= 0.78);
+    EXPECT(ctl.active());
+    EXPECT(ctl.slowdown_percent() >= 22);
+
+    // Death Label + AutoCave -> deeper CAVE DOJ slowdown ~0.65
+    double sp_dl = 1.0;
+    for (int i = 0; i < 40; ++i) {
+        sp_dl = ctl.update(190, true, true, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
+    }
+    EXPECT(sp_dl >= 0.63 && sp_dl <= 0.68);
+
+    // Clear bullets -> smoothly recovers back to 1.00
+    double sp_rec = sp_dl;
+    for (int i = 0; i < 80; ++i) {
+        sp_rec = ctl.update(20, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
+    }
+    EXPECT(sp_rec > 0.99);
+
+    // SlowdownMode::Off -> always 1.00 even in Death Label
+    ctl.reset();
+    for (int i = 0; i < 20; ++i) {
+        EXPECT(ctl.update(220, true, true, GameMode::DeathLabel, SlowdownMode::Off) == 1.0);
+    }
+    std::cout << "  [PASS] Audio-decoupled CaveSlowdownController curves, hysteresis & Off lock\n";
+}
+
+void test_arrange_audio_wav_player() {
+    const auto tmp = std::filesystem::temp_directory_path() / "ddp2_m8_arrange_wav_test";
+    const auto dir = tmp / "music" / "arrange";
+    std::filesystem::create_directories(dir);
+    const auto wav_path = dir / "track_04.wav";
+
+    // Build a valid 22,050 Hz mono 16-bit PCM WAV (2205 samples = 0.1s sine wave)
+    constexpr uint32_t kRate = 22050u;
+    constexpr uint32_t kSamples = 2205u;
+    constexpr uint32_t kDataBytes = kSamples * 2u;
+    std::vector<uint8_t> wav;
+    wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
+    wr_le32(wav, 36u + kDataBytes);
+    wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+    wr_le32(wav, 16u);
+    wr_le16(wav, 1u); // PCM
+    wr_le16(wav, 1u); // Mono
+    wr_le32(wav, kRate);
+    wr_le32(wav, kRate * 2u);
+    wr_le16(wav, 2u);
+    wr_le16(wav, 16u);
+    wav.insert(wav.end(), {'d', 'a', 't', 'a'});
+    wr_le32(wav, kDataBytes);
+    for (uint32_t i = 0; i < kSamples; ++i) {
+        const int16_t s = static_cast<int16_t>(16000.0 * std::sin(2.0 * 3.14159265 * 440.0 * i / kRate));
+        wr_le16(wav, static_cast<uint16_t>(s));
+    }
+    {
+        std::ofstream f(wav_path, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+    }
+
+    ArrangeAudioPlayer player;
+    const int found = player.scan_directory(tmp);
+    EXPECT(found == 1);
+    EXPECT(player.has_track(3));
+    EXPECT(!player.has_track(0));
+    EXPECT(player.select_track(3));
+    EXPECT(player.is_playing());
+
+    // Mix across loop wrap (>4410 frames @ 44.1 kHz) and verify non-zero stereo output
+    std::vector<int16_t> mix(6000u * 2u, 0);
+    player.mix_into(mix.data(), 6000, 100);
+    int64_t energy = 0;
+    for (size_t i = 2400u * 2u; i < mix.size(); ++i) energy += std::abs(mix[i]);
+    EXPECT(energy > 1000000ll);
+
+    player.stop();
+    EXPECT(!player.is_playing());
+    std::filesystem::remove_all(tmp);
+    std::cout << "  [PASS] ArrangeAudioPlayer WAV decode, 22k->44.1k resampling, looping & mixing\n";
+}
+
+void test_v13_localization_and_cjk_coverage() {
+    static constexpr UiLanguage kLangs[5] = {
+        UiLanguage::English, UiLanguage::Japanese, UiLanguage::Korean,
+        UiLanguage::TradChinese, UiLanguage::SimpChinese
+    };
+
+    // Verify every StrId across all 5 languages has non-empty text & 0 missing CJK glyphs
+    for (UiLanguage lang : kLangs) {
+        for (uint16_t i = 0; i < static_cast<uint16_t>(StrId::Count); ++i) {
+            const char* s = tr(static_cast<StrId>(i), lang);
+            EXPECT(s != nullptr && s[0] != '\0');
+            check_all_utf8_glyphs_present(s, "i18n::tr");
+        }
+        for (int gm = 0; gm < 4; ++gm) {
+            check_all_utf8_glyphs_present(tr_game_mode(static_cast<GameMode>(gm), lang), "tr_game_mode");
+        }
+        for (int sm = 0; sm < 4; ++sm) {
+            check_all_utf8_glyphs_present(tr_slowdown_mode(static_cast<SlowdownMode>(sm), lang), "tr_slowdown_mode");
+        }
+    }
+
+    // Verify all 10 About pages render cleanly in all 5 languages with non-empty localized titles
+    EXPECT(ui::kAboutPageCount == 10);
+    std::vector<uint32_t> canvas(860u * 420u, 0u);
+    for (UiLanguage lang : kLangs) {
+        for (int p = 0; p < ui::kAboutPageCount; ++p) {
+            const char* title = ui::about_page_title(p, lang);
+            EXPECT(title != nullptr && title[0] != '\0');
+            check_all_utf8_glyphs_present(title, "about_page_title");
+            ui::render_about_game_panel(canvas.data(), 860, 420, 0, 0, 860, 420, p, lang);
+        }
+    }
+
+    // Verify LauncherConfig persistence of game_mode & slowdown_mode
+    const auto cfg_path = std::filesystem::temp_directory_path() / "ddp2_test_m8_cfg.ini";
+    LauncherConfig c1{};
+    c1.game_mode = GameMode::DeathLabel;
+    c1.slowdown_mode = SlowdownMode::Heavy;
+    EXPECT(save_launcher_config(cfg_path, c1));
+    LauncherConfig c2{};
+    EXPECT(load_launcher_config(cfg_path, c2));
+    EXPECT(c2.game_mode == GameMode::DeathLabel);
+    EXPECT(c2.slowdown_mode == SlowdownMode::Heavy);
+    std::filesystem::remove(cfg_path);
+
+    std::cout << "  [PASS] 5-language localization, 10 About pages, zero missing CJK glyphs & config roundtrip\n";
+}
+
+} // namespace
+
+int main() {
+    std::cout << "Running Milestone 8 (v1.3) Unit Tests...\n";
+    test_cross_version_ram_autocalibration();
+    test_arrange_black_death_label_rules();
+    test_cave_slowdown_controller();
+    test_arrange_audio_wav_player();
+    test_v13_localization_and_cjk_coverage();
+    if (g_failures > 0) {
+        std::fprintf(stderr, "[FAIL] Milestone 8 (v1.3) tests had %d failure(s).\n", g_failures);
+        return 1;
+    }
+    std::cout << "All Milestone 8 (v1.3) tests PASSED!\n";
+    return 0;
+}

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 1.2.0
+    VERSION 1.3.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )
@@ -74,7 +74,7 @@ target_include_directories(ddp2_recomp_lib PUBLIC
 )
 target_link_libraries(ddp2_recomp_lib PRIVATE ddp2_warnings)
 
-# Native IGS PGM Hardware & Tactical UI Library (Milestones 2..7)
+# Native IGS PGM Hardware & Tactical UI Library (Milestones 2..8)
 add_library(ddp2_hw STATIC
     src/hw/v3021_rtc.cpp
     src/hw/igs023_video.cpp
@@ -85,6 +85,7 @@ add_library(ddp2_hw STATIC
     src/hw/replay.cpp
     src/recomp/recomp_runtime.cpp
     src/launcher/launcher_config.cpp
+    src/shell/arrange_audio.cpp
     src/shell/ddp2_gadgets.cpp
     src/shell/input_remap.cpp
     src/shell/gfx_filter.cpp
@@ -288,4 +289,13 @@ if(DDP2_BUILD_TESTS)
         ddp2_warnings
     )
     add_test(NAME milestone7_v12_tests COMMAND ddp2_v12_tests)
+
+    add_executable(ddp2_v13_tests
+        tests/test_milestone8.cpp
+    )
+    target_link_libraries(ddp2_v13_tests PRIVATE
+        ddp2_hw
+        ddp2_warnings
+    )
+    add_test(NAME milestone8_v13_tests COMMAND ddp2_v13_tests)
 endif()

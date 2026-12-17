@@ -49,7 +49,7 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "LAUNCH GAME",     "ゲーム起動",        "게임 시작",          "啟動遊戲",         "启动游戏" },
     { "RESCAN ROMS",     "ROM再読込",        "ROM 다시 스캔",      "重新掃描ROM",      "重新扫描ROM" },
     { "EXIT",            "終了",             "종료",              "離開",             "退出" },
-    { "GAMEPLAY & DIFFICULTY", "ゲームプレイ・難易度", "게임플레이 및 난이도", "遊戲與難度設定", "游戏与难度设置" },
+    { "GAMEPLAY & MODES", "ゲームモード・難易度", "게임 모드 및 난이도", "遊戲模式與難度",   "游戏模式与难度" },
     { "DISPLAY & AUDIO", "表示・オーディオ",   "화면 및 오디오",      "顯示與音效",       "显示与音效" },
     { "LOCAL SCOREBOARD & 1CC HISTORY", "ハイスコア・1CC履歴", "하이스코어 및 1CC 기록", "本地排行榜與1CC紀錄", "本地排行榜与1CC记录" },
     { "No runs recorded yet. Play a game to post your first score!",
@@ -68,9 +68,11 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "Return to Launcher",        "ランチャーへ戻る",     "런처로 돌아가기",     "返回啟動器",       "返回启动器" },
     { "Quit to Desktop",           "デスクトップへ終了",   "바탕화면으로 종료",   "退出至桌面",       "退出到桌面" },
 
-    // Gameplay / Difficulty / Extend Settings
+    // Gameplay / Mode / Difficulty / Extend Settings
+    { "Game Mode",                 "ゲームモード",         "게임 모드",           "遊戲模式",         "游戏模式" },
+    { "CAVE Dynamic Slowdown",     "CAVE処理落ち再現",     "CAVE 슬로우다운",     "CAVE 動態慢動作",  "CAVE 动态慢动作" },
     { "Difficulty",                "難易度",              "난이도",              "難度",             "难度" },
-    { "Difficulty Mode",           "難易度モード",         "난이도 모드",         "難度模式",         "难度模式" },
+    { "Difficulty Engine",         "難易度方式",           "난이도 방식",         "難度引擎",         "难度引擎" },
     { "Starting Lives",            "初期残機数",           "시작 잔기",           "初始殘機數",       "初始残机数" },
     { "Bonus Life (Extend)",       "エクステンド",         "보너스 잔기",         "加台獎勵",         "加台奖励" },
     { "Stage 7 Hibachi Unlock",    "7面 秘蜂(真ボス)解放", "7면 히바치 해금",     "第7關 真頭目解鎖",  "第7关 真头目解锁" },
@@ -80,7 +82,7 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "Trigger Track Test",        "トラック再生テスト",   "트랙 재생 테스트",    "試聽音軌",         "试听音轨" },
     { "Reset Stage Bests",         "各面ベスト初期化",     "스테이지 기록 초기화", "重置關卡最佳",     "重置关卡最佳" },
 
-    // Display Settings
+    // Display & System Settings
     { "Fullscreen Mode",           "フルスクリーン",       "전체 화면",           "全螢幕模式",       "全屏模式" },
     { "Screen Orientation",        "画面向き (縦/横)",     "화면 방향",           "畫面方向",         "画面方向" },
     { "TATE Rotation",             "縦画面 回転方向",      "세로 회전 방향",      "直向旋轉方向",     "竖屏旋转方向" },
@@ -92,6 +94,71 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "Sprite Hitbox Overlay",     "当たり判定表示",       "히트박스 표시",       "判定框顯示",       "判定框显示" },
     { "Integer Scaling",           "整数スケーリング",     "정수 배율",           "整數縮放",         "整数缩放" },
     { "Master Volume",             "マスター音量",         "마스터 볼륨",         "主音量",           "主音量" },
+    { "Rapid-Fire Autofire Rate",  "連射速度 (オート連射)", "연사 속도",           "自動連射頻率",     "自动连射频率" },
+    { "PGM System BIOS",           "PGMシステムBIOS",      "PGM 시스템 BIOS",     "PGM 系統 BIOS",    "PGM 系统 BIOS" },
+    { "CPU Execution Engine",      "CPU実行エンジン",      "CPU 실행 엔진",       "CPU 執行引擎",     "CPU 执行引擎" },
+
+    // Controls & Practice Sub-Menu Labels
+    { "CONTROLS REMAPPER - [ENTER/A] Rebind   [DEL/Y] Clear",
+      "キー設定 - [ENTER/A] 割当変更  [DEL/Y] 解除",
+      "조작 설정 - [ENTER/A] 키 변경  [DEL/Y] 초기화",
+      "按鍵設定 - [ENTER/A] 重新綁定  [DEL/Y] 清除",
+      "按键设置 - [ENTER/A] 重新绑定  [DEL/Y] 清除" },
+    { "ACTION",                    "操作項目",             "동작",                "動作",             "动作" },
+    { "KEYBOARD",                  "キーボード",           "키보드",              "鍵盤",             "键盘" },
+    { "GAMEPAD",                   "ゲームパッド",         "게임패드",            "手把",             "手柄" },
+    { "ARCADE STICK",              "アケコン",             "아케이드 스틱",       "街機搖桿",         "街机摇杆" },
+    { "Reset All Controls to Default", "操作設定を初期化", "모든 조작 초기화",    "重設所有按鍵為預設", "重置所有按键为默认" },
+    { "STAGE & BOSS BOOKMARKS  [S/X: Save] [A/ENT: Warp]",
+      "面・ボスブックマーク [S/X:保存] [A/ENT:移動]",
+      "스테이지/보스 북마크 [S/X:저장] [A/ENT:이동]",
+      "關卡與頭目書籤 [S/X:儲存] [A/ENT:傳送]",
+      "关卡与头目书签 [S/X:保存] [A/ENT:传送]" },
+    { "TRAINING TOOLS & REPLAYS (.ddp2rep)",
+      "練習ツール・リプレイ (.ddp2rep)",
+      "연습 도구 및 리플레이 (.ddp2rep)",
+      "練習工具與重播 (.ddp2rep)",
+      "练习工具与回放 (.ddp2rep)" },
+    { "Start Recording Deterministic Replay",
+      "リプレイ録画を開始",
+      "리플레이 녹화 시작",
+      "開始錄製精確重播",
+      "开始录制精确回放" },
+    { "STOP & SAVE REPLAY",
+      "録画停止・保存",
+      "녹화 중지 및 저장",
+      "停止並儲存重播",
+      "停止并保存回放" },
+    { "Grant MAX Shot Power (LV 4)",
+      "ショットパワーMAX付与 (LV 4)",
+      "샷 파워 MAX 부여 (LV 4)",
+      "獲得滿級火力 (LV 4)",
+      "获得满级火力 (LV 4)" },
+    { "Refill Bombs (5) & Full Energy Bar",
+      "ボム(5)・エネルギー全回復",
+      "폭탄(5) 및 에너지 최대 충전",
+      "補滿炸彈(5)與能量條",
+      "补满炸弹(5)与能量槽" },
+    { "Grant 5 Lives (Training Room)",
+      "残機5付与 (練習用)",
+      "잔기 5 부여 (연습용)",
+      "獲得5條命 (練習專用)",
+      "获得5条命 (练习专用)" },
+    { "Invincible Drill Mode",
+      "無敵練習モード",
+      "무적 연습 모드",
+      "無敵練習模式",
+      "无敌练习模式" },
+    { "Practice Speed",
+      "練習スピード",
+      "연습 속도",
+      "練習速度",
+      "练习速度" },
+    { "SAVED REPLAYS (SELECT & PRESS ENTER/A):",
+      "保存済みリプレイ (選択してENTER/A):",
+      "저장된 리플레이 (선택 후 ENTER/A):",
+      "已儲存的重播 (選擇後按 ENTER/A):",
+      "已保存的回放 (选择后按 ENTER/A):" },
 
     // Sidebar / Gadget Headers
     { "SCORE & STAGE PB",          "スコア・各面自己ベスト", "점수 및 스테이지 기록", "分數與關卡紀錄",  "分数与关卡记录" },
@@ -102,16 +169,39 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "BOMBS",                     "ボム",                 "폭탄",                "炸彈",             "炸弹" },
     { "ENERGY",                    "エネルギー",           "에너지",              "能量",             "能量" },
     { "BOSS VITALITY",             "ボス耐久力",           "보스 체력",           "頭目血量",         "头目血量" },
+    { "SUB-PARTS ARMOR",           "部位パーツ耐久",       "부위 파츠 내구",      "部位裝甲",         "部位装甲" },
+    { "TARGET DESTROYED!",         "ターゲット撃破!",      "타겟 격파!",          "目標已摧毀!",      "目标已摧毁!" },
     { "STAGE LADDER & BESTS",      "ステージ進捗・ベスト", "스테이지 기록",       "關卡進度與最佳",   "关卡进度与最佳" },
     { "ARCADE INPUT MONITOR",      "入力モニター",         "입력 모니터",         "輸入監控",         "输入监控" },
     { "NOW PLAYING",               "再生中 BGM",           "재생 중 BGM",         "正在播放",         "正在播放" },
     { "SAVESTATE & PRACTICE",      "ステート・練習",       "세이브 및 연습",      "存檔與練習",       "存档与练习" },
+    { "CAVE SLOWDOWN",             "処理落ち中",           "슬로우다운",          "動態慢動作",       "动态慢动作" },
+
+    // Game Mode Value Labels
+    { "ARCADE (Original 2001)",    "アーケード (2001年原作)", "아케이드 (2001 원작)", "街機模式 (2001原版)", "街机模式 (2001原版)" },
+    { "ARRANGE (Max Power Remix)", "アレンジ (火力MAX・特別版)", "어레인지 (풀파워 리믹스)", "編曲模式 (滿火力加強)", "编曲模式 (满火力加强)" },
+    { "BLACK LABEL (CAVE Maniac)", "ブラックレーベル (極)",  "블랙 라벨 (매니악)",  "黑標模式 (CAVE狂熱)", "黑标模式 (CAVE狂热)" },
+    { "DEATH LABEL (Ultra Hell)",  "デスレーベル (超絶弾幕)", "데스 라벨 (초지옥)",  "死亡標籤 (終極彈幕)", "死亡标签 (终极弹幕)" },
+
+    // CAVE Slowdown Value Labels
+    { "AUTO (Black/Death Label)",  "自動 (BL/DL時のみ有効)", "자동 (BL/DL 모드)",   "自動 (黑標/死標啟用)", "自动 (黑标/死标启用)" },
+    { "LIGHT (80% Floor)",         "軽め (最大80%速度)",    "약하게 (최저 80%)",   "輕度 (最低80%速度)",  "轻度 (最低80%速度)" },
+    { "HEAVY (64% CAVE DOJ)",      "重め (大往生風64%)",    "강하게 (DOJ풍 64%)",  "重度 (大往生風64%)",  "重度 (大往生风64%)" },
+    { "OFF (100% Locked)",         "OFF (常時100%固定)",   "꺼짐 (100% 고정)",    "關閉 (鎖定100%)",     "关闭 (锁定100%)" },
 
     // Difficulty Value Labels
     { "EASY",                      "イージー (EASY)",      "쉬움 (EASY)",         "簡單 (EASY)",      "简单 (EASY)" },
     { "NORMAL",                    "ノーマル (NORMAL)",    "보통 (NORMAL)",       "普通 (NORMAL)",    "普通 (NORMAL)" },
     { "HARD",                      "ハード (HARD)",        "어려움 (HARD)",       "困難 (HARD)",      "困难 (HARD)" },
     { "VERY HARD",                 "ベリーハード",         "매우 어려움",         "極難 (V.HARD)",    "极难 (V.HARD)" },
+
+    // About / Navigation Hints
+    { "< LEFT / RIGHT PAGE >",     "< 左右キーでページ切替 >", "< 좌/우 페이지 이동 >", "< 左右鍵切換頁數 >", "< 左右键切换页数 >" },
+    { "UP/DN: Select   L/R: Adjust   Q/E or LB/RB: Tab   ENTER/A: OK   ESC/B: Resume",
+      "上下:選択  左右:変更  Q/E・LB/RB:タブ  ENTER/A:決定  ESC/B:再開",
+      "상하:선택  좌우:조정  Q/E·LB/RB:탭  ENTER/A:확인  ESC/B:재개",
+      "上下:選擇  左右:調整  Q/E或LB/RB:分頁  ENTER/A:確認  ESC/B:返回",
+      "上下:选择  左右:调整  Q/E或LB/RB:分页  ENTER/A:确认  ESC/B:返回" },
 
     // Generic States
     { "ON",                        "ON",                   "켜짐",                "開啟",             "开启" },
@@ -138,6 +228,26 @@ const char* tr(StrId id, UiLanguage lang) {
         case UiLanguage::English:
         default:                      return row.en;
     }
+}
+
+const char* tr_game_mode(GameMode m, UiLanguage lang) {
+    switch (m) {
+        case GameMode::Arcade:     return tr(StrId::ModeArcade, lang);
+        case GameMode::Arrange:    return tr(StrId::ModeArrange, lang);
+        case GameMode::BlackLabel: return tr(StrId::ModeBlackLabel, lang);
+        case GameMode::DeathLabel: return tr(StrId::ModeDeathLabel, lang);
+    }
+    return tr(StrId::ModeArcade, lang);
+}
+
+const char* tr_slowdown_mode(SlowdownMode s, UiLanguage lang) {
+    switch (s) {
+        case SlowdownMode::AutoCave: return tr(StrId::SlowAutoCave, lang);
+        case SlowdownMode::Light:    return tr(StrId::SlowLight, lang);
+        case SlowdownMode::Heavy:    return tr(StrId::SlowHeavy, lang);
+        case SlowdownMode::Off:      return tr(StrId::SlowOff, lang);
+    }
+    return tr(StrId::SlowAutoCave, lang);
 }
 
 } // namespace ddp2
