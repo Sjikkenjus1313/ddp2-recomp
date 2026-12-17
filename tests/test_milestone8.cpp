@@ -122,21 +122,29 @@ void test_cross_version_ram_autocalibration() {
         ram[c.p1_base + 0x54u] = 4u;                  // 4 reserve lives (5 total ships)
         wr_be32(ram, c.p1_base + 0x5Eu, 0x00500000u); // Stage start 500,000 BCD
 
-        // Populate shifted Weapon/Style Block signature (with 5 consecutive even Cart ROM pointers,
-        // and intentionally omit 0x012C on V100 to verify Tier 2 ROM-pointer-table calibration!)
+        // Populate shifted Weapon/Style Block signature (with Dual-Vtable + b1 != b2: 3 current bombs, 5 max bombs!
+        // Intentionally omit 0x012C on V100 to verify Dual-Vtable calibration even without 0x012C!)
         wr_be16(ram, c.wpn_base + 0x02u, 0x0001u); // Bomb Style
         wr_be16(ram, c.wpn_base + 0x08u, (c.ver == GameVersion::V101) ? 0x012Cu : 0x0000u);
         wr_be16(ram, c.wpn_base + 0x0Au, 0x0002u); // Power LV 3 (raw 2)
         wr_be16(ram, c.wpn_base + 0x0Cu, 0x0000u);
-        wr_be16(ram, c.wpn_base + 0x0Eu, 0x0004u); // 4 Bombs
-        wr_be16(ram, c.wpn_base + 0x10u, 0x0004u);
+        wr_be16(ram, c.wpn_base + 0x0Eu, 0x0003u); // 3 Current Bombs
+        wr_be16(ram, c.wpn_base + 0x10u, 0x0005u); // 5 Max Bombs (b1 != b2!)
         wr_be32(ram, c.wpn_base + 0x12u, 0x0015031Eu);
         wr_be32(ram, c.wpn_base + 0x16u, 0x001513B0u);
         wr_be32(ram, c.wpn_base + 0x1Au, 0x00153CE0u);
         wr_be32(ram, c.wpn_base + 0x1Eu, 0x0015357Au);
         wr_be32(ram, c.wpn_base + 0x22u, 0x00153888u);
+        wr_be32(ram, c.wpn_base + 0x26u, 0x00153BA6u);
+        wr_be16(ram, c.wpn_base + 0x2Au, 0x0001u);     // Style copy
+        wr_be32(ram, c.wpn_base + 0x2Cu, 0x008096F6u); // Companion RAM ptr
+        for (uint32_t k = 0; k < 7u; ++k) {
+            wr_be32(ram, c.wpn_base + 0x38u + k * 4u, 0x00155E78u + k * 0x100u);
+        }
 
-        // Decoy popcorn-enemy pointer list (like 0x16572 with HP=3200) present BEFORE boss spawns!
+        // Decoy random 0x012C with 0 bombs + decoy popcorn-enemy list (0x16572 with HP=3200) BEFORE boss spawns!
+        wr_be16(ram, 0x08002u, 0x0001u);
+        wr_be16(ram, 0x08008u, 0x012Cu);
         const uint32_t decoy_tbl = 0x16572u;
         for (uint32_t i = 0; i < 3u; ++i) {
             const uint32_t eoff = 0x0D000u + i * 0x192u;
@@ -145,15 +153,34 @@ void test_cross_version_ram_autocalibration() {
             wr_be32(ram, eoff + 0xC6u, 3200u);
         }
 
-        // First frame BEFORE boss spawns (stage_boss_flag = 0) -> must NOT lock onto decoy list!
+        // First frame BEFORE boss spawns (stage_boss_flag = 0) -> must NOT lock onto decoy list OR guess entity_table_off!
         wr_be16(ram, c.p1_base + 0x48u, 0x0000u);
         Ddp2TelemetryTracker trk;
         trk.init(m, {}, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, GameMode::Arcade);
         trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
-        EXPECT(trk.ram_map().boss_ptr_table_off != decoy_tbl);
+        EXPECT(trk.ram_map().p1_block_verified);
+        EXPECT(trk.ram_map().weapon_block_verified);
+        EXPECT(!trk.ram_map().entity_table_verified); // Must stay unverified until real boss spawns (prevents CFIGHTER.C crash!)
+        EXPECT(trk.ram_map().entity_table_off == 0u);
+        EXPECT(trk.ram_map().boss_ptr_table_off == 0u);
         EXPECT(trk.telemetry().power_level == 3);
-        EXPECT(trk.telemetry().bombs == 4);
+        EXPECT(trk.telemetry().bombs == 3);
+        EXPECT(!trk.telemetry().is_energy_style);
+        EXPECT(trk.telemetry().energy_pct == 0); // Bomb Style suppresses Energy gauge (zero flickering!)
         EXPECT(!trk.telemetry().boss_active);
+
+        // Verify Death Label rules do NOT corrupt unverified memory before entity_table_verified locks
+        {
+            hw::PgmMachine safe_mach;
+            for (uint32_t i = 0; i < 0x100u; ++i) safe_mach.bus_write8(0x80EFE2u + i, 0x5Au);
+            Ddp2GameplayRulesEngine safe_eng;
+            safe_eng.reset();
+            GameplayRuleConfig dl_cfg{};
+            dl_cfg.game_mode = GameMode::DeathLabel;
+            dl_cfg.difficulty = GameDifficulty::VeryHard;
+            safe_eng.tick(safe_mach, trk.telemetry(), trk.ram_map(), dl_cfg);
+            EXPECT(safe_mach.main_ram()[0x0EFE2u + 0xC6u] == 0x5Au); // Untouched!
+        }
 
         // Now spawn real Stage Boss (Core + 2 Sub-parts) and raise stage_boss_flag!
         wr_be16(ram, c.p1_base + 0x48u, 0x0001u);
@@ -168,6 +195,8 @@ void test_cross_version_ram_autocalibration() {
         const auto& tel = trk.telemetry();
         const auto& lm  = trk.ram_map();
         EXPECT(lm.auto_calibrated);
+        EXPECT(lm.entity_table_verified);
+        EXPECT(lm.operator_nvram_verified);
         EXPECT(lm.operator_base_off == c.nv_base);
         EXPECT(lm.operator_diff_off == c.nv_base + 7u);
         EXPECT(lm.boss_ptr_table_off == c.boss_tbl);
@@ -175,8 +204,8 @@ void test_cross_version_ram_autocalibration() {
         EXPECT(tel.score == 1234560ull);
         EXPECT(tel.power_level == 3);
         EXPECT(tel.lives == 4);
-        EXPECT(tel.bombs == 4);
-        EXPECT(tel.energy_pct == 50);
+        EXPECT(tel.bombs == 3);
+        EXPECT(tel.energy_pct == 0);
         EXPECT(tel.chain_hits == 85);
         EXPECT(tel.boss_active);
         EXPECT(tel.boss_is_stage_boss);
@@ -189,6 +218,14 @@ void test_cross_version_ram_autocalibration() {
         trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
         EXPECT(trk.telemetry().boss_active);
         EXPECT(trk.telemetry().boss_is_stage_boss);
+
+        // Switch to Energy Style (style=0, bombs=0x40) -> Energy bar shows 50%, bombs=0!
+        wr_be16(ram, c.wpn_base + 0x02u, 0x0000u);
+        wr_be16(ram, c.wpn_base + 0x0Eu, 0x0040u);
+        trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
+        EXPECT(trk.telemetry().is_energy_style);
+        EXPECT(trk.telemetry().energy_pct == 50);
+        EXPECT(trk.telemetry().bombs == 0);
     }
 
     // Verify new V1.3 default config: Fullscreen ON, M2 Sidebars OFF, Legacy HUD OFF
@@ -198,7 +235,7 @@ void test_cross_version_ram_autocalibration() {
         EXPECT(def_cfg.side_gadgets == false);
         EXPECT(def_cfg.show_hud == false);
     }
-    std::cout << "  [PASS] Cross-version v1.01 & v1.00 shifted RAM auto-calibration (5-ROM-ptr Weapon, Anti-Decoy Boss, Sticky Label)\n";
+    std::cout << "  [PASS] Cross-version v1.01 & v1.00 shifted RAM auto-calibration (Dual-Vtable Weapon, Safe Death Label, Bomb/Energy Isolation)\n";
 }
 
 void test_arrange_black_death_label_rules() {

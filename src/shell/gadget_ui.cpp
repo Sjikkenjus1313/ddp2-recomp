@@ -226,23 +226,37 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         gad_text(buf, W, H, W - 40 - sw, 537, scnt,
                  (total_ships <= 1) ? Theme::kCrimson : Theme::kEmerald, HiFontSize::Large);
 
-        // Beveled Bomb Cells (0..5)
-        gad_text(buf, W, H, 28, 582, tr(StrId::GadBombs, lang), Theme::kTextDim, HiFontSize::Medium);
-        for (int b = 0; b < 5; ++b) {
-            const int bbx = 136 + b * 64;
-            const bool active = (b < tel.bombs);
-            fill_vgrad(buf, W, H, bbx, 578, 52, 22,
-                       active ? 0xFF68F4FFu : 0xFF142824u,
-                       active ? 0xFF1A96A8u : 0xFF0A1614u);
-            draw_rect_outline_argb(buf, W, H, bbx, 578, 52, 22,
-                                   active ? 0xFFD8FFFFu : Theme::kBorderDim);
+        // Beveled Bomb Cells (0..5) — Active in Bomb Style; dimmed OFF in Energy Style
+        gad_text(buf, W, H, 28, 582, tr(StrId::GadBombs, lang),
+                 tel.is_energy_style ? Theme::kTextDim : Theme::kTextHi, HiFontSize::Medium);
+        if (tel.is_energy_style) {
+            fill_vgrad(buf, W, H, 136, 578, 312, 22, 0xFF101C1Au, 0xFF08100Eu);
+            draw_rect_outline_argb(buf, W, H, 136, 578, 312, 22, Theme::kBorderDim);
+            gad_text(buf, W, H, 220, 582, "ENERGY STYLE", Theme::kTextDim, HiFontSize::Medium);
+        } else {
+            for (int b = 0; b < 5; ++b) {
+                const int bbx = 136 + b * 64;
+                const bool active = (b < tel.bombs);
+                fill_vgrad(buf, W, H, bbx, 578, 52, 22,
+                           active ? 0xFF68F4FFu : 0xFF142824u,
+                           active ? 0xFF1A96A8u : 0xFF0A1614u);
+                draw_rect_outline_argb(buf, W, H, bbx, 578, 52, 22,
+                                       active ? 0xFFD8FFFFu : Theme::kBorderDim);
+            }
         }
 
-        // Segmented Energy / Hyper Charge Slider
-        gad_text(buf, W, H, 28, 624, tr(StrId::GadEnergy, lang), Theme::kTextDim, HiFontSize::Medium);
-        draw_slider_bar(buf, W, H, 136, 618, 312, 24,
-                        static_cast<float>(std::clamp(tel.energy_pct, 0, 100)) / 100.0f,
-                        (tel.energy_pct >= 100) ? Theme::kAmberBright : Theme::kEmerald);
+        // Segmented Energy / Hyper Charge Slider — Active in Energy Style; cleanly OFF in Bomb Style
+        gad_text(buf, W, H, 28, 624, tr(StrId::GadEnergy, lang),
+                 tel.is_energy_style ? Theme::kTextHi : Theme::kTextDim, HiFontSize::Medium);
+        if (tel.is_energy_style) {
+            draw_slider_bar(buf, W, H, 136, 618, 312, 24,
+                            static_cast<float>(std::clamp(tel.energy_pct, 0, 100)) / 100.0f,
+                            (tel.energy_pct >= 100) ? Theme::kAmberBright : Theme::kEmerald);
+        } else {
+            fill_vgrad(buf, W, H, 136, 618, 312, 24, 0xFF101C1Au, 0xFF08100Eu);
+            draw_rect_outline_argb(buf, W, H, 136, 618, 312, 24, Theme::kBorderDim);
+            gad_text(buf, W, H, 232, 623, "BOMB STYLE", Theme::kTextDim, HiFontSize::Medium);
+        }
     } else {
         gad_text(buf, W, H, 28, 504, "DDP2 POWER: 4 LEVELS", Theme::kTextHi, HiFontSize::Medium);
         gad_text(buf, W, H, 28, 536, "Start LV1 -> +3 'P' = MAX", Theme::kCyan, HiFontSize::Medium);

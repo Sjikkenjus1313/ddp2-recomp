@@ -55,6 +55,10 @@ struct Ddp2RamMap {
     uint32_t operator_diff_off = 0;        // Native IGS operator SRAM byte (0x03807: 0=Easy,1=Norm,2=Hard,3=Hardest)
     bool     needs_runtime_calibration = false; // True for v1.01/v1.00 until runtime signature lock completes
     bool     auto_calibrated = false;           // True once runtime multi-signature scanner locked offsets
+    bool     p1_block_verified = false;         // True once Player Block (score/lives/energy/boss flag) is verified
+    bool     weapon_block_verified = false;     // True once CFIGHTER Weapon Block (power/bombs/style) is verified
+    bool     entity_table_verified = false;     // True once Entity Pool / Boss Pointer Table is verified
+    bool     operator_nvram_verified = false;   // True once Operator NVRAM header (6x 0x01 + 0x00) is verified
 };
 
 /// Persisted All-Time High Score & Per-Stage Personal Best records (`<set>_records.ini`).
@@ -76,6 +80,7 @@ struct Ddp2LiveTelemetry {
     bool     ram_calibrated = false;
     bool     ram_auto_calibrated = false;
     bool     in_game = false;
+    bool     is_energy_style = false; // True in Energy Style (Energy bar active, Bombs OFF); False in Bomb Style (Bombs active, Energy OFF)
     uint64_t score = 0;
     uint64_t hiscore = 0;
     int      stage = 1;            // 1..7
@@ -83,7 +88,7 @@ struct Ddp2LiveTelemetry {
     int      power_to_max = 3;     // 4 - power_level
     int      lives = 2;            // Reserve ships shown on HUD
     int      bombs = 3;            // Max 5 in Bomb Type
-    int      energy_pct = 0;       // 0..100%
+    int      energy_pct = 0;       // 0..100% (Energy Style only; 0 in Bomb Style)
     int      chain_hits = 0;
     bool     boss_active = false;
     bool     boss_is_stage_boss = false;

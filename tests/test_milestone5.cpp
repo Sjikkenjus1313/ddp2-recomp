@@ -403,9 +403,21 @@ void test_calibrated_ddp2_v102_telemetry() {
     CHECK(tracker.telemetry().power_to_max == 1);
     CHECK(tracker.telemetry().lives == 2);
     CHECK(tracker.telemetry().bombs == 5);
-    CHECK(tracker.telemetry().energy_pct == 100);
+    CHECK(!tracker.telemetry().is_energy_style);
+    CHECK(tracker.telemetry().energy_pct == 0); // Bomb Style suppresses Energy bar (no flickering!)
     CHECK(tracker.telemetry().chain_hits == 146);
     CHECK(!tracker.telemetry().boss_active);
+
+    // Switch briefly to Energy Style (style=0, bombs=0x40) -> Energy bar shows 100%, bombs=0
+    ram_set16(ram, 0x12602u, 0u);
+    ram[0x1260Fu] = 0x40u;
+    tracker.update_from_ram(ram, 80, 12, 59.2, true, 100.0);
+    CHECK(tracker.telemetry().is_energy_style);
+    CHECK(tracker.telemetry().energy_pct == 100);
+    CHECK(tracker.telemetry().bombs == 0);
+    // Restore Bomb Style for remaining boss checks
+    ram_set16(ram, 0x12602u, 1u);
+    ram[0x1260Fu] = 5u;
 
     // 3. Midboss spawns (0x815A68 == 0, Ent[1] active with 25,000 HP)
     ram_set16(ram, 0x0EFE2u + 0x192u, 0x0004u);

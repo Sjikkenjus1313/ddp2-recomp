@@ -54,32 +54,56 @@ struct AudioRing {
     std::mutex mtx;
     std::vector<int16_t> fifo;
     size_t read_pos = 0;
+    bool primed = false;
+    int16_t last_l = 0;
+    int16_t last_r = 0;
     bool muted = false;
     int volume_percent = 100;
+
+    static constexpr size_t kPrimeInt16    = 3072;  // 1536 stereo frames (~35 ms) before first pull
+    static constexpr size_t kMaxInt16      = 16384; // 8192 stereo frames (~186 ms) ceiling
+    static constexpr size_t kTrimToInt16   = 6144;  // 3072 stereo frames (~70 ms) soft-trim target
 
     void clear() {
         std::lock_guard<std::mutex> lock(mtx);
         fifo.clear();
         read_pos = 0;
+        primed = false;
+        last_l = 0;
+        last_r = 0;
+    }
+
+    size_t buffered_frames() {
+        std::lock_guard<std::mutex> lock(mtx);
+        return (fifo.size() - read_pos) / 2u;
     }
 
     void push(const int16_t* samples, size_t count) {
         std::lock_guard<std::mutex> lock(mtx);
-        if (fifo.size() - read_pos > 12000) {
-            fifo.clear();
-            read_pos = 0;
-        }
         if (read_pos > 4096) {
             fifo.erase(fifo.begin(), fifo.begin() + static_cast<std::ptrdiff_t>(read_pos));
             read_pos = 0;
         }
         fifo.insert(fifo.end(), samples, samples + count);
+        const size_t avail = fifo.size() - read_pos;
+        if (avail >= kPrimeInt16) {
+            primed = true;
+        }
+        // Soft-trim excess oldest audio down to kTrimToInt16 (NEVER clear to 0!)
+        if (avail > kMaxInt16) {
+            const size_t drop = (avail - kTrimToInt16) & ~size_t(1u);
+            read_pos += drop;
+        }
     }
 
     void pull(int16_t* dst, size_t count) {
         std::lock_guard<std::mutex> lock(mtx);
+        if (!primed) {
+            std::memset(dst, 0, count * sizeof(int16_t));
+            return;
+        }
         const size_t avail = fifo.size() - read_pos;
-        const size_t n = std::min(avail, count);
+        const size_t n = std::min(avail, count) & ~size_t(1u);
         const int vol = std::clamp(volume_percent, 0, 100);
         if (!muted && vol > 0 && n > 0) {
             if (vol >= 100) {
@@ -90,12 +114,26 @@ struct AudioRing {
                     dst[i] = static_cast<int16_t>((static_cast<int32_t>(src[i]) * vol) / 100);
                 }
             }
+            last_l = dst[n - 2];
+            last_r = dst[n - 1];
         } else if (n > 0) {
             std::memset(dst, 0, n * sizeof(int16_t));
+            last_l = 0;
+            last_r = 0;
         }
         read_pos += n;
         if (n < count) {
-            std::memset(dst + n, 0, (count - n) * sizeof(int16_t));
+            // Smooth exponential decay on underrun instead of a hard zero-click,
+            // and re-prime cleanly if completely drained so audio never chatters.
+            for (size_t i = n; i + 1 < count; i += 2) {
+                last_l = static_cast<int16_t>((static_cast<int32_t>(last_l) * 15) / 16);
+                last_r = static_cast<int16_t>((static_cast<int32_t>(last_r) * 15) / 16);
+                dst[i]     = last_l;
+                dst[i + 1] = last_r;
+            }
+            if ((count - n) >= 512) {
+                primed = false;
+            }
         }
     }
 };
@@ -1988,12 +2026,17 @@ int ShellApp::run() {
             }
 
             // Mix exact wall-clock ICS2115 sample count for this frame (44100 / 59.1856 / eff_speed)
-            // with sub-sample fractional carry so music stays 100% pitch-perfect & stutter-free!
+            // with sub-sample fractional carry & gentle buffer-level centering so music stays
+            // 100% pitch-perfect and stutter-free across stage transitions, turbo & slowdown!
             if (audio_dev != 0) {
                 if (!stepped && practice_speed_ == PracticeSpeed::Full) {
                     static constexpr double kExactSamplesPerFrame =
                         static_cast<double>(hw::PgmSoundSystem::kOutputRateHz) / hw::PgmMachine::kFrameRateHz;
-                    const double target_f = (kExactSamplesPerFrame / eff_speed) + slowdown_audio_carry;
+                    double target_f = (kExactSamplesPerFrame / eff_speed) + slowdown_audio_carry;
+                    // Gentle, inaudible (~0.6%) cushion centering around ~2200 stereo frames (~50 ms)
+                    const size_t q_frames = audio_ring.buffered_frames();
+                    if (q_frames < 1280u)      target_f += 6.0;
+                    else if (q_frames > 4096u) target_f -= 6.0;
                     int n_samples = static_cast<int>(target_f);
                     slowdown_audio_carry = target_f - static_cast<double>(n_samples);
                     n_samples = std::clamp(n_samples, 256, kAudioSamplesPerFrame * 2);
