@@ -513,7 +513,7 @@ void PgmMachine::on_m68k_instr_hook(uint32_t pc) {
     }
 }
 
-void PgmMachine::run_frame() {
+void PgmMachine::run_frame(double z80_speed_scale) {
     g_active_machine = this;
 
     // 20 MHz 68000 + 20 MHz ARM7 + 8.4672 MHz Z80 over 264 scanlines @ 59.185606 Hz
@@ -525,7 +525,9 @@ void PgmMachine::run_frame() {
     constexpr int kSlicesPerLine     = 4;
     constexpr int kM68kSlice         = kM68kCyclesPerLine / kSlicesPerLine;
     constexpr int kArm7Slice         = kArm7CyclesPerLine / kSlicesPerLine;
-    constexpr int kZ80Slice          = kZ80CyclesPerLine  / kSlicesPerLine;
+    const double  clamped_z80_scale  = std::clamp(z80_speed_scale, 0.5, 2.0);
+    const double  z80_slice_f        = (static_cast<double>(kZ80CyclesPerLine) / kSlicesPerLine) * clamped_z80_scale;
+    double        z80_accum          = 0.0;
 
     for (int line = 0; line < kScanlinesPerFrame; ++line) {
         video_.set_vpos(static_cast<uint16_t>(line));
@@ -558,7 +560,12 @@ void PgmMachine::run_frame() {
                 m68k_execute(kM68kSlice);
             }
             prot_.run_cycles(kArm7Slice);
-            sound_.run_z80_cycles(kZ80Slice);
+            z80_accum += z80_slice_f;
+            const int z_ticks = static_cast<int>(z80_accum);
+            z80_accum -= static_cast<double>(z_ticks);
+            if (z_ticks > 0) {
+                sound_.run_z80_cycles(z_ticks);
+            }
         }
     }
 

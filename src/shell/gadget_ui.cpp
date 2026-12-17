@@ -499,13 +499,18 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
     }
     gad_text(buf, W, H, 40, 826, np_title, Theme::kCyan, HiFontSize::Medium);
 
-    // Clean compact FPS / CAVE Slowdown / Volume & Shortcut Footer
+    // Clean compact FPS / Turbo / CAVE Slowdown / Volume & Shortcut Footer
     char ftxt[80];
     if (tel.slowdown_pct >= 2) {
         std::snprintf(ftxt, sizeof(ftxt), "FPS: %4.1f  [SLOW -%d%%]  VOL: %s",
                       tel.fps, tel.slowdown_pct,
                       muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
         gad_text(buf, W, H, 28, 874, ftxt, Theme::kAmberBright, HiFontSize::Medium);
+    } else if (tel.turbo_pct >= 2) {
+        std::snprintf(ftxt, sizeof(ftxt), "FPS: %4.1f [TURBO +%d%%] VOL: %s",
+                      tel.fps, tel.turbo_pct,
+                      muted ? "MUTE" : (std::to_string(volume_percent) + "%").c_str());
+        gad_text(buf, W, H, 28, 874, ftxt, Theme::kCrimson, HiFontSize::Medium);
     } else {
         std::snprintf(ftxt, sizeof(ftxt), "FPS: %4.1f         VOL: %s",
                       tel.fps,

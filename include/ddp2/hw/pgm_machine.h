@@ -90,7 +90,9 @@ public:
     }
 
     /// Run one full hardware frame (264 scanlines @ 59.1856 Hz) and render IGS023 framebuffer.
-    void run_frame();
+    /// `z80_speed_scale` scales Z80/ICS2115 ticks relative to the 68000 frame (1.0 / gameplay_speed)
+    /// so music stays 100% locked to original tempo/pitch during CAVE slowdown OR Death Label turbo!
+    void run_frame(double z80_speed_scale = 1.0);
 
     /// Optional persistent SRAM/NVRAM load & save (128 KB main RAM).
     bool load_nvram(const std::filesystem::path& path);

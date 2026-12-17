@@ -287,24 +287,45 @@ inline const char* slowdown_mode_short(SlowdownMode s) {
     return "AUTO";
 }
 
-/// Authentic CAVE-style sprite-density Dynamic Slowdown controller (audio-decoupled).
-/// Monitors live IGS023 hardware sprite count per frame and outputs a smooth speed factor
-/// in [0.64, 1.00] with fast attack (dense curtains) and gentle recovery (cleared screen).
+/// Authentic CAVE-style sprite-density Dynamic Slowdown & Black/Death Label Pace controller
+/// (100% audio-decoupled so Z80/ICS2115 music stays pitch-perfect at both turbo & slowdown!).
 class CaveSlowdownController {
 public:
     void reset() { smoothed_speed_ = 1.0; }
 
+    /// Base gameplay speed before bullet-curtain slowdown (audio-decoupled!).
+    static double base_mode_speed(GameMode game_mode, GameDifficulty diff) {
+        if (game_mode == GameMode::BlackLabel) {
+            static constexpr double kBlPace[4] = { 1.02, 1.05, 1.08, 1.12 };
+            return kBlPace[static_cast<int>(diff) & 3];
+        }
+        if (game_mode == GameMode::DeathLabel) {
+            static constexpr double kDlPace[4] = { 1.12, 1.16, 1.22, 1.28 };
+            return kDlPace[static_cast<int>(diff) & 3];
+        }
+        return 1.0;
+    }
+
     double update(int sprite_count, bool in_game, bool boss_active,
                   GameMode game_mode, SlowdownMode slow_mode,
                   GameDifficulty diff = GameDifficulty::Normal) {
-        if (!in_game || slow_mode == SlowdownMode::Off) {
+        if (!in_game) {
             smoothed_speed_ += (1.0 - smoothed_speed_) * 0.25;
-            if (smoothed_speed_ > 0.995) smoothed_speed_ = 1.0;
+            if (smoothed_speed_ > 0.995 && smoothed_speed_ < 1.005) smoothed_speed_ = 1.0;
+            return smoothed_speed_;
+        }
+
+        const double base_spd = base_mode_speed(game_mode, diff);
+        if (slow_mode == SlowdownMode::Off) {
+            smoothed_speed_ += (base_spd - smoothed_speed_) * 0.25;
+            if (smoothed_speed_ > base_spd - 0.004 && smoothed_speed_ < base_spd + 0.004) {
+                smoothed_speed_ = base_spd;
+            }
             return smoothed_speed_;
         }
 
         // Resolve effective slowdown profile
-        int profile = 0; // 0 = off, 1 = light, 2 = medium (Black Label), 3 = heavy (Death Label)
+        int profile = 0; // 0 = off, 1 = light, 2 = medium (Black Label), 3 = heavy (Death Label / Heavy)
         if (slow_mode == SlowdownMode::Light) {
             profile = 1;
         } else if (slow_mode == SlowdownMode::Heavy) {
@@ -316,49 +337,58 @@ public:
         }
 
         if (profile == 0) {
-            smoothed_speed_ += (1.0 - smoothed_speed_) * 0.25;
-            if (smoothed_speed_ > 0.995) smoothed_speed_ = 1.0;
+            smoothed_speed_ += (base_spd - smoothed_speed_) * 0.25;
+            if (smoothed_speed_ > base_spd - 0.004 && smoothed_speed_ < base_spd + 0.004) {
+                smoothed_speed_ = base_spd;
+            }
             return smoothed_speed_;
         }
 
-        // Effective visual bullet/sprite load (boss patterns add subtle extra weight)
-        const int eff_sprites = sprite_count + (boss_active ? 14 : 0);
+        // High-threshold CAVE slowdown: light/medium waves stay FAST & intense, and
+        // slowdown ONLY engages during genuine dense bullet curtains!
+        const int eff_sprites = sprite_count + (boss_active ? 10 : 0);
 
-        double start_spr = 72.0;
-        double full_spr  = 190.0;
+        double start_spr = 115.0;
+        double full_spr  = 220.0;
         double min_speed = 0.80;
         if (profile == 2) { // Black Label CAVE curve
-            start_spr = 62.0;
-            full_spr  = 180.0;
-            min_speed = (diff == GameDifficulty::VeryHard) ? 0.70 : 0.74;
-        } else if (profile == 3) { // Death Label / Heavy DDP DOJ curve
-            start_spr = 48.0;
-            full_spr  = 170.0;
-            min_speed = (diff == GameDifficulty::VeryHard) ? 0.62 : 0.65;
+            start_spr = 115.0;
+            full_spr  = 220.0;
+            min_speed = (diff == GameDifficulty::VeryHard) ? 0.76 : 0.78;
+        } else if (profile == 3) { // Death Label / Heavy CAVE DOJ curve (only under extreme bullet curtains!)
+            start_spr = (game_mode == GameMode::DeathLabel) ? 140.0 : 95.0;
+            full_spr  = (game_mode == GameMode::DeathLabel) ? 235.0 : 205.0;
+            min_speed = (game_mode == GameMode::DeathLabel) ? 0.72 : 0.66;
         }
 
-        double target = 1.0;
+        double target = base_spd;
         if (static_cast<double>(eff_sprites) > start_spr) {
             double t = (static_cast<double>(eff_sprites) - start_spr) / (full_spr - start_spr);
             if (t > 1.0) t = 1.0;
             if (t < 0.0) t = 0.0;
-            // Smoothstep curve for organic arcade feel
-            t = t * t * (3.0 - 2.0 * t);
-            target = 1.0 - t * (1.0 - min_speed);
+            t = t * t * (3.0 - 2.0 * t); // Smoothstep
+            target = base_spd - t * (base_spd - min_speed);
         }
 
         // Asymmetric EMA: fast entry into bullet curtains, smooth release as bullets clear
-        const double alpha = (target < smoothed_speed_) ? 0.28 : 0.10;
+        const double alpha = (target < smoothed_speed_) ? 0.28 : 0.12;
         smoothed_speed_ += (target - smoothed_speed_) * alpha;
-        if (smoothed_speed_ > 0.995) smoothed_speed_ = 1.0;
         if (smoothed_speed_ < min_speed) smoothed_speed_ = min_speed;
+        if (smoothed_speed_ > base_spd)  smoothed_speed_ = base_spd;
         return smoothed_speed_;
     }
 
     double speed_factor() const { return smoothed_speed_; }
     bool   active() const { return smoothed_speed_ < 0.985; }
+    bool   turbo_active() const { return smoothed_speed_ > 1.015; }
     int    slowdown_percent() const {
+        if (smoothed_speed_ >= 1.0) return 0;
         const int pct = static_cast<int>((1.0 - smoothed_speed_) * 100.0 + 0.5);
+        return (pct < 0) ? 0 : (pct > 50 ? 50 : pct);
+    }
+    int    turbo_percent() const {
+        if (smoothed_speed_ <= 1.0) return 0;
+        const int pct = static_cast<int>((smoothed_speed_ - 1.0) * 100.0 + 0.5);
         return (pct < 0) ? 0 : (pct > 50 ? 50 : pct);
     }
 

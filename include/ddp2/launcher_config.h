@@ -21,10 +21,10 @@ struct LauncherConfig {
     bool           tate_mode = true;
     TateRotation   tate_rotation = TateRotation::Ccw270;
     int            scale = 2;
-    bool           fullscreen = false;
+    bool           fullscreen = true;          // Start directly in Fullscreen Desktop mode (Launcher + Game)
     int            display_zoom_percent = 100; // Cave X360-style screen size (75..150%, aspect locked)
     bool           arcade_aspect = true;       // true = 3:4 Arcade CRT (TATE) / 4:3, false = 1:2/2:1 raw pixel
-    bool           side_gadgets = true;        // M2 ShotTriggers-style widescreen sidebars
+    bool           side_gadgets = false;       // M2 ShotTriggers-style widescreen sidebars (OFF by default)
     bool           integer_scaling = false;
     GraphicsFilter gfx_filter = GraphicsFilter::SharpPixel;
     ScanlineMode   scanlines = ScanlineMode::Off;
@@ -43,7 +43,7 @@ struct LauncherConfig {
     bool           dip_voice_on = true;
     bool           enable_audio = true;
     int            volume_percent = 100;
-    bool           show_hud = true;
+    bool           show_hud = false;           // Compact debug FPS/input overlay (OFF by default; toggle F8)
     bool           prefer_native = true; // Use compiled native C++ module when available
     InputRemapConfig input_remap{};
 };

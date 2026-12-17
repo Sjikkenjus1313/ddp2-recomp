@@ -407,6 +407,7 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     prev_boss_is_stage_ = false;
     locked_stage_core_ = false;
     stage_boss_zero_frames_ = 0;
+    stage_boss_sticky_frames_ = 0;
     last_stage_boss_peak_ = 0;
     last_stage_boss_stage_ = 0;
     records_dirty_ = false;
@@ -416,6 +417,8 @@ void Ddp2TelemetryTracker::init(const Ddp2RamMap& map, const std::filesystem::pa
     tracked_stage_ = 1;
     last_native_stage_start_ = 0;
     autocal_scan_counter_ = 0;
+    p1_block_locked_   = !map_.needs_runtime_calibration;
+    wpn_block_locked_  = !map_.needs_runtime_calibration;
     boss_table_locked_ = !map_.needs_runtime_calibration;
     if (!records_path_.empty()) {
         load_stage_records_for(records_path_, active_diff_mode_, active_diff_, rec_, active_game_mode_);
@@ -449,15 +452,80 @@ void Ddp2TelemetryTracker::reset_current_records() {
     tel_.hiscore = tel_.in_game ? tel_.score : 0ull;
 }
 
+bool Ddp2TelemetryTracker::scan_weapon_block_from_ram(const std::array<uint8_t, 0x20000>& ram,
+                                                      uint32_t p1_base) {
+    // Verified DDP2 Weapon/Style Block layout across v100 / v101 / v102 (0x12600 in v102):
+    //   w+0x02: style_flag (0 = Energy, 1 = Bomb)
+    //   w+0x08: 0x012C (300) during active stage
+    //   w+0x0A: u16 BE Shot Power (0..3) -> byte at w+0x0B
+    //   w+0x0C: 0x0000
+    //   w+0x0E & w+0x10: bomb stock (1..5 in Bomb Style, or 0x0040 in Energy Style)
+    //   w+0x12..w+0x25: 5 consecutive even 68000 Cart ROM function pointers (0x100000..0x2FFFFF)!
+    const uint32_t expected_wpn = (p1_base > 0x3420u) ? (p1_base - 0x3420u) : 0x12600u;
+    uint32_t best_w = 0u;
+    int      best_tier = 0; // 3 = 0x012C + ROM ptrs, 2 = 5 ROM ptrs (even without 0x012C), 1 = 0x012C only
+    uint32_t best_dist = 0xFFFFFFFFu;
+
+    for (uint32_t w = 0x04000u; w + 0x28u < 0x1FC00u; w += 2u) {
+        const uint16_t style = ram_be16(ram, w + 0x02u);
+        if (style > 1u) continue;
+        if (ram_be16(ram, w + 0x0Au) > 3u) continue;
+        if (ram_be16(ram, w + 0x0Cu) != 0u) continue;
+        const uint16_t b1 = ram_be16(ram, w + 0x0Eu);
+        const uint16_t b2 = ram_be16(ram, w + 0x10u);
+        const bool b1_ok = (style == 0u) ? (b1 == 0x0040u || (b1 >= 1u && b1 <= 5u)) : (b1 <= 5u);
+        const bool b2_ok = (b2 == b1);
+        if (!b1_ok || !b2_ok) continue;
+
+        const bool has_12c = (ram_be16(ram, w + 0x08u) == 0x012Cu);
+        int rom_ptrs = 0;
+        for (uint32_t k = 0; k < 5u; ++k) {
+            const uint32_t p = ram_be32(ram, w + 0x12u + k * 4u);
+            if (p >= 0x100000u && p < 0x300000u && (p & 1u) == 0u) {
+                ++rom_ptrs;
+            } else {
+                break;
+            }
+        }
+
+        int tier = 0;
+        if (has_12c && rom_ptrs >= 3) {
+            tier = 3; // 100% unique real hardware match!
+        } else if (rom_ptrs == 5 && (b1 >= 1u)) {
+            tier = 2; // 100% unique 5-ROM-pointer match (works even if w+0x08 != 0x012C in v100/v101!)
+        } else if (has_12c && (b1 >= 1u || style == 1u)) {
+            tier = 1; // Synthetic / early-stage fallback
+        }
+        if (tier == 0) continue;
+
+        const uint32_t dist = (w >= expected_wpn) ? (w - expected_wpn) : (expected_wpn - w);
+        if (tier > best_tier || (tier == best_tier && dist < best_dist)) {
+            best_tier = tier;
+            best_dist = dist;
+            best_w = w;
+        }
+    }
+
+    if (best_w != 0u) {
+        map_.style_flag_off = best_w + 0x02u;
+        map_.power_off      = best_w + 0x0Bu;
+        map_.bombs_off      = best_w + 0x0Fu;
+        wpn_block_locked_   = true;
+        return true;
+    }
+    return false;
+}
+
 bool Ddp2TelemetryTracker::scan_boss_table_from_ram(const std::array<uint8_t, 0x20000>& ram) {
-    // Scan 68K Main RAM for a live DDP2 boss pointer table:
-    // >= 3 consecutive big-endian 68000 RAM pointers (0x804000..0x816000) separated by
-    // multiples of the 0x192-byte entity struct stride (at least one exact +0x192 step),
-    // with ptr[0] referencing an entity with valid positive HP at +0xC6!
+    // ONLY called when stage_boss_flag != 0!
+    // Scans 68K Main RAM for a genuine Stage Boss pointer table:
+    //  - ptr[0] points to a live Boss Core entity with hp0 >= 8000 (eliminates normal enemy lists!)
+    //  - off - 4 is NOT a valid 0x80xxxx entity pointer (ensures index 0 = Boss Core, never mid-table!)
+    //  - Accepts >= 2 strided pointers (multi-part boss) OR 1 pointer with hp0 >= 25000 (single-core boss!)
     const uint32_t expected_tbl = map_.boss_ptr_table_off ? map_.boss_ptr_table_off : 0x16496u;
     uint32_t best_tbl = 0u;
     uint32_t best_ent0 = 0u;
-    uint32_t best_dist = 0xFFFFFFFFu;
+    int64_t  best_score = -1000000000ll;
 
     for (uint32_t off = 0x08000u; off + 24u < 0x1FE00u; off += 2u) {
         const uint32_t p0 = ram_be32(ram, off);
@@ -465,10 +533,16 @@ bool Ddp2TelemetryTracker::scan_boss_table_from_ram(const std::array<uint8_t, 0x
         const uint32_t e0 = p0 - 0x800000u;
         if (e0 + map_.entity_hp_field + 4u > 0x20000u) continue;
         const int32_t hp0 = ram_s32(ram, e0 + map_.entity_hp_field);
-        if (hp0 <= 0 || hp0 > 10000000) continue;
+        if (hp0 < 8000 || hp0 > 10000000) continue;
+
+        // Guard against matching mid-table (off - 4 must NOT be another valid 0x80xxxx entity pointer)
+        const uint32_t prev_slot = ram_be32(ram, off - 4u);
+        if (prev_slot >= 0x804000u && prev_slot <= 0x816000u && (prev_slot & 1u) == 0u) {
+            const uint32_t dprev = (p0 > prev_slot) ? (p0 - prev_slot) : (prev_slot - p0);
+            if (dprev > 0u && (dprev % map_.entity_stride) == 0u) continue;
+        }
 
         int valid_ptrs = 1;
-        int exact_stride_hits = 0;
         uint32_t prev_p = p0;
         uint32_t min_p = p0;
         for (uint32_t i = 1u; i < 12u; ++i) {
@@ -476,15 +550,19 @@ bool Ddp2TelemetryTracker::scan_boss_table_from_ram(const std::array<uint8_t, 0x
             if (pi < 0x804000u || pi > 0x816000u || (pi & 1u) != 0u) break;
             const uint32_t diff = (pi > prev_p) ? (pi - prev_p) : (prev_p - pi);
             if (diff == 0u || (diff % map_.entity_stride) != 0u) break;
-            if (diff == map_.entity_stride) ++exact_stride_hits;
             if (pi < min_p) min_p = pi;
             prev_p = pi;
             ++valid_ptrs;
         }
-        if (valid_ptrs >= 3 && exact_stride_hits >= 1) {
-            const uint32_t dist = (off >= expected_tbl) ? (off - expected_tbl) : (expected_tbl - off);
-            if (dist < best_dist) {
-                best_dist = dist;
+
+        const uint32_t dist = (off >= expected_tbl) ? (off - expected_tbl) : (expected_tbl - off);
+        if (valid_ptrs >= 2 || (hp0 >= 25000 && dist <= 0x2000u)) {
+            const int64_t score = (hp0 >= 20000 ? 100000ll : 0ll)
+                                + static_cast<int64_t>(valid_ptrs) * 4000ll
+                                + static_cast<int64_t>(std::min<int32_t>(hp0, 500000)) / 50ll
+                                - static_cast<int64_t>(dist) / 8ll;
+            if (score > best_score) {
+                best_score = score;
                 best_tbl = off;
                 best_ent0 = min_p - 0x800000u;
             }
@@ -541,30 +619,49 @@ bool Ddp2TelemetryTracker::auto_calibrate_from_ram(const std::array<uint8_t, 0x2
     }
 
     // 2. Player Block signature (invariant across v100 / v101 / v102 and all 6 regions!):
-    //    base+0x00: energy (u32 BE <= 0x10000)
-    //    base+0x10: constant 0x40000000
-    //    base+0x18: P1 score (u32 BE BCD)
-    //    base+0x46: sentinel 0xFFFF
-    //    base+0x4E: player_active == 0x0101 (both Bomb & Energy styles!)
-    //    base+0x54: live reserve lives (0..9)
-    //    base+0x5E: stage_start_score (u32 BE BCD <= score)
-    uint32_t found_p1_base = 0u;
-    uint32_t best_p1_dist = 0xFFFFFFFFu;
-    for (uint32_t base = 0x04000u; base + 0x64u < 0x1FC00u; base += 2u) {
-        if (ram_be32(ram, base + 0x10u) != 0x40000000u) continue;
-        if (ram_be16(ram, base + 0x46u) != 0xFFFFu) continue;
-        if (ram_be16(ram, base + 0x4Eu) != 0x0101u) continue;
-        if (ram_be32(ram, base + 0x00u) > 0x10000u) continue;
-        if (ram_u8(ram, base + 0x54u) > 9u) continue;
-        const uint32_t raw_sc = ram_be32(ram, base + 0x18u);
-        const uint32_t raw_ss = ram_be32(ram, base + 0x5Eu);
-        if (!is_valid_bcd32(raw_sc) || !is_valid_bcd32(raw_ss)) continue;
-        if (decode_bcd32(raw_ss) > decode_bcd32(raw_sc)) continue;
+    uint32_t found_p1_base = p1_block_locked_ ? map_.energy_off : 0u;
+    if (!p1_block_locked_) {
+        uint32_t best_p1_dist = 0xFFFFFFFFu;
+        for (uint32_t base = 0x04000u; base + 0x64u < 0x1FC00u; base += 2u) {
+            if (ram_be32(ram, base + 0x10u) != 0x40000000u) continue;
+            if (ram_be16(ram, base + 0x46u) != 0xFFFFu) continue;
+            if (ram_be16(ram, base + 0x4Eu) != 0x0101u) continue;
+            if (ram_be32(ram, base + 0x00u) > 0x10000u) continue;
+            if (ram_u8(ram, base + 0x54u) > 9u) continue;
+            const uint32_t raw_sc = ram_be32(ram, base + 0x18u);
+            const uint32_t raw_ss = ram_be32(ram, base + 0x5Eu);
+            if (!is_valid_bcd32(raw_sc) || !is_valid_bcd32(raw_ss)) continue;
+            if (decode_bcd32(raw_ss) > decode_bcd32(raw_sc)) continue;
 
-        const uint32_t dist = (base >= 0x15A20u) ? (base - 0x15A20u) : (0x15A20u - base);
-        if (dist < best_p1_dist) {
-            best_p1_dist = dist;
-            found_p1_base = base;
+            const uint32_t dist = (base >= 0x15A20u) ? (base - 0x15A20u) : (0x15A20u - base);
+            if (dist < best_p1_dist) {
+                best_p1_dist = dist;
+                found_p1_base = base;
+            }
+        }
+
+        if (found_p1_base != 0u) {
+            map_.energy_off            = found_p1_base + 0x00u;
+            map_.score_off             = found_p1_base + 0x18u;
+            map_.chain_off             = found_p1_base + 0x2Cu;
+            map_.boss_active_off       = found_p1_base + 0x48u;
+            map_.player_active_off     = found_p1_base + 0x4Eu;
+            map_.lives_off             = found_p1_base + 0x54u;
+            map_.stage_start_score_off = found_p1_base + 0x5Eu;
+
+            // Initial BSS-delta estimate for Boss Pointer Table & Entity Pool
+            // (exact-locked ONLY when a genuine Stage Boss spawns!)
+            const int32_t bss_delta = static_cast<int32_t>(found_p1_base) - static_cast<int32_t>(0x15A20u);
+            const int32_t est_boss_tbl = static_cast<int32_t>(0x16496u) + bss_delta;
+            const int32_t est_ent_tbl  = static_cast<int32_t>(0x0EFE2u) + bss_delta;
+            if (est_boss_tbl >= 0x04000 && est_boss_tbl + 48 < 0x1FE00) {
+                map_.boss_ptr_table_off = static_cast<uint32_t>(est_boss_tbl);
+            }
+            if (est_ent_tbl >= 0x04000 && est_ent_tbl + static_cast<int32_t>(map_.entity_stride * 4u) < 0x1FE00) {
+                map_.entity_table_off = static_cast<uint32_t>(est_ent_tbl);
+            }
+            p1_block_locked_ = true;
+            updated = true;
         }
     }
 
@@ -572,76 +669,35 @@ bool Ddp2TelemetryTracker::auto_calibrate_from_ram(const std::array<uint8_t, 0x2
         return updated;
     }
 
-    map_.energy_off            = found_p1_base + 0x00u;
-    map_.score_off             = found_p1_base + 0x18u;
-    map_.chain_off             = found_p1_base + 0x2Cu;
-    map_.boss_active_off       = found_p1_base + 0x48u;
-    map_.player_active_off     = found_p1_base + 0x4Eu;
-    map_.lives_off             = found_p1_base + 0x54u;
-    map_.stage_start_score_off = found_p1_base + 0x5Eu;
-
-    // Initial BSS-delta estimate for Boss Pointer Table & Entity Pool (exact-locked on boss spawn)
-    const int32_t bss_delta = static_cast<int32_t>(found_p1_base) - static_cast<int32_t>(0x15A20u);
-    const int32_t est_boss_tbl = static_cast<int32_t>(0x16496u) + bss_delta;
-    const int32_t est_ent_tbl  = static_cast<int32_t>(0x0EFE2u) + bss_delta;
-    if (est_boss_tbl >= 0x04000 && est_boss_tbl + 48 < 0x1FE00) {
-        map_.boss_ptr_table_off = static_cast<uint32_t>(est_boss_tbl);
-    }
-    if (est_ent_tbl >= 0x04000 && est_ent_tbl + static_cast<int32_t>(map_.entity_stride * 4u) < 0x1FE00) {
-        map_.entity_table_off = static_cast<uint32_t>(est_ent_tbl);
-    }
-
-    // 3. Weapon / Style Block signature (invariant relative to Player Block ~-0x3420):
-    //    w+0x02: style_flag (0=Energy, 1=Bomb)
-    //    w+0x08: constant 0x012C (300)
-    //    w+0x0A: u16 BE power (0..3) -> byte at w+0x0B
-    //    w+0x0C: 0x0000
-    //    w+0x0E & w+0x10: bomb stock (0..5 in Bomb Style, or 0x0040 in Energy Style)
-    const uint32_t expected_wpn = (found_p1_base > 0x3420u) ? (found_p1_base - 0x3420u) : 0x12600u;
-    uint32_t found_wpn_base = 0u;
-    uint32_t best_wpn_dist = 0xFFFFFFFFu;
-    for (uint32_t w = 0x04000u; w + 0x14u < 0x1FC00u; w += 2u) {
-        if (ram_be16(ram, w + 0x08u) != 0x012Cu) continue;
-        const uint16_t style = ram_be16(ram, w + 0x02u);
-        if (style > 1u) continue;
-        if (ram_be16(ram, w + 0x0Au) > 3u) continue;
-        if (ram_be16(ram, w + 0x0Cu) != 0u) continue;
-        const uint16_t b1 = ram_be16(ram, w + 0x0Eu);
-        const uint16_t b2 = ram_be16(ram, w + 0x10u);
-        const bool b1_ok = (style == 0u) ? (b1 == 0x0040u || b1 <= 5u) : (b1 <= 5u);
-        const bool b2_ok = (b2 == b1) || (b2 <= 5u) || (b2 == 0x0040u);
-        if (!b1_ok || !b2_ok) continue;
-
-        const uint32_t dist = (w >= expected_wpn) ? (w - expected_wpn) : (expected_wpn - w);
-        if (dist < best_wpn_dist) {
-            best_wpn_dist = dist;
-            found_wpn_base = w;
+    // 3. Weapon / Style Block signature (tracked independently so late-init Stage 1 always locks!)
+    if (!wpn_block_locked_) {
+        if (scan_weapon_block_from_ram(ram, found_p1_base)) {
+            updated = true;
+        } else {
+            // Temporary delta estimate until Weapon Block initializes its ROM pointers / 0x012C
+            const int32_t bss_delta = static_cast<int32_t>(found_p1_base) - static_cast<int32_t>(0x15A20u);
+            const int32_t est_wpn = static_cast<int32_t>(0x12600u) + bss_delta;
+            if (est_wpn >= 0x04000 && est_wpn + 0x14 < 0x1FE00) {
+                map_.style_flag_off = static_cast<uint32_t>(est_wpn + 0x02);
+                map_.power_off      = static_cast<uint32_t>(est_wpn + 0x0B);
+                map_.bombs_off      = static_cast<uint32_t>(est_wpn + 0x0F);
+            }
         }
     }
 
-    if (found_wpn_base != 0u) {
-        map_.style_flag_off = found_wpn_base + 0x02u;
-        map_.power_off      = found_wpn_base + 0x0Bu;
-        map_.bombs_off      = found_wpn_base + 0x0Fu;
-    } else if (bss_delta != 0) {
-        // Fallback shift by BSS delta if Weapon Block hasn't initialized 0x012C yet
-        const int32_t est_wpn = static_cast<int32_t>(0x12600u) + bss_delta;
-        if (est_wpn >= 0x04000 && est_wpn + 0x14 < 0x1FE00) {
-            map_.style_flag_off = static_cast<uint32_t>(est_wpn + 0x02);
-            map_.power_off      = static_cast<uint32_t>(est_wpn + 0x0B);
-            map_.bombs_off      = static_cast<uint32_t>(est_wpn + 0x0F);
+    // 4. ONLY scan Boss Pointer Table right now if a Stage Boss is ALREADY active (never on normal enemies!)
+    if (!boss_table_locked_ && map_.boss_active_off != 0u && ram_be16(ram, map_.boss_active_off) != 0u) {
+        if (scan_boss_table_from_ram(ram)) {
+            updated = true;
         }
     }
-
-    // 4. Also attempt immediate Boss Pointer Table lock if a boss is already present
-    scan_boss_table_from_ram(ram);
 
     map_.calibrated = true;
-    map_.needs_runtime_calibration = false;
-    map_.auto_calibrated = true;
+    map_.needs_runtime_calibration = !(p1_block_locked_ && wpn_block_locked_);
+    map_.auto_calibrated = p1_block_locked_;
     tel_.ram_calibrated = true;
-    tel_.ram_auto_calibrated = true;
-    return true;
+    tel_.ram_auto_calibrated = map_.auto_calibrated;
+    return updated;
 }
 
 void Ddp2TelemetryTracker::update(const hw::PgmMachine& machine, double fps, bool is_native) {
@@ -669,20 +725,19 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
     }
 
     // Cross-version runtime RAM auto-calibrator (v1.01, v1.00, and any shifted region revision!):
-    // - Runs proactively on v1.01 / v1.00 until Player + Weapon + Operator blocks lock.
+    // - Runs proactively until BOTH Player Block AND Weapon Block lock!
     // - Also runs automatically as a safety net on any version if default player_active stays 0
-    //   while sprites are actively rendering on screen (every 15 frames -> <0.01% CPU).
+    //   while sprites are actively rendering on screen.
     const bool default_active_now = (map_.player_active_off != 0u) &&
                                     (ram_be16(ram, map_.player_active_off) != 0u);
-    if (map_.needs_runtime_calibration || (!default_active_now && !prev_in_game_ && sprite_count >= 12)) {
-        if ((autocal_scan_counter_++ % 15u) == 0u || map_.needs_runtime_calibration) {
+    if (map_.needs_runtime_calibration || !wpn_block_locked_ ||
+        (!default_active_now && !prev_in_game_ && sprite_count >= 12)) {
+        if ((autocal_scan_counter_++ % 10u) == 0u || !p1_block_locked_) {
             auto_calibrate_from_ram(ram);
         }
     }
 
     // Check whether P1 is in active gameplay (0x815A6E == 0x0101 in BOTH Bomb & Energy styles).
-    // Once a run is underway (prev_in_game_ == true), we also hold in_game across transient
-    // death/respawn or cutscene windows so Power-Up, Boss Vitality, and Stage never flicker/reset!
     bool raw_player_active = true;
     if (map_.player_active_off) {
         raw_player_active = (ram_be16(ram, map_.player_active_off) != 0u);
@@ -708,19 +763,15 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         inactive_grace_frames_ = 0;
     } else if (prev_in_game_) {
         if (peek_stage_boss) {
-            // Stage Boss encounter is still active (Energy Blast or mid-boss death/respawn)
             inactive_grace_frames_ = 0;
             in_game = true;
         } else if (peek_score_valid && peek_score > rec_.prev_total_score) {
-            // Score is actively climbing (Energy Blast / active gameplay)
             inactive_grace_frames_ = 0;
             in_game = true;
         } else if (peek_score_valid && peek_score == 0ull && rec_.prev_total_score > 0ull) {
-            // Score explicitly cleared to 0 (machine reset / title screen) -> exit immediately
             inactive_grace_frames_ = 0;
             in_game = false;
         } else if (++inactive_grace_frames_ <= 420) {
-            // Hold up to ~7s across Energy Blast (~4s) or Death/Respawn (~3s) animations
             in_game = true;
         } else {
             in_game = false;
@@ -743,6 +794,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         boss_phase_ = 1;
         locked_stage_core_ = false;
         stage_boss_zero_frames_ = 0;
+        stage_boss_sticky_frames_ = 0;
         last_stage_boss_peak_ = 0;
         last_stage_boss_stage_ = 0;
         tel_.hiscore = rec_.all_time_high_score;
@@ -760,11 +812,8 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         tel_.hiscore = std::max(tel_.score, rec_.all_time_high_score);
     }
 
-    // Hold Shot Power / Lives / Bombs during transient Energy Blast or explosion frames
-    // when raw_player_active drops to 0 so the Power-Up indicator never flashes empty!
     if (raw_player_active) {
         if (map_.power_off) {
-            // DDP2 uses a 4-level shot/laser power system (0..3 -> Lv 1..4)
             const int p = std::clamp(static_cast<int>(ram_u8(ram, map_.power_off)) + 1, 1, 4);
             tel_.power_level = p;
             tel_.power_to_max = 4 - p;
@@ -800,7 +849,6 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
     bool stage_boss_core_overkilled = false;
 
     if (map_.boss_hp_off) {
-        // Direct 16-bit override from ddp2_rammap.ini
         const int hp = static_cast<int>(ram_be16(ram, map_.boss_hp_off));
         if (hp > 0 && hp < 60000) {
             boss_found = true;
@@ -808,7 +856,6 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             boss_hp = hp;
         }
     } else {
-        stage_boss_flag = (map_.boss_active_off != 0u) && (ram_be16(ram, map_.boss_active_off) != 0u);
         if (map_.boss_ptr_table_off != 0u) {
             const uint32_t core_ptr = ram_be32(ram, map_.boss_ptr_table_off);
             if (core_ptr >= 0x800000u && core_ptr + map_.entity_hp_field + 4u <= 0x820000u) {
@@ -818,25 +865,47 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             }
         }
 
+        const bool raw_stage_boss_flag = (map_.boss_active_off != 0u) && (ram_be16(ram, map_.boss_active_off) != 0u);
+        if (raw_stage_boss_flag) {
+            stage_boss_sticky_frames_ = 45; // Hold Stage Boss identity across transient flag flickers (never flip to MIDBOSS!)
+        } else if (stage_boss_core_dead) {
+            stage_boss_sticky_frames_ = 0;  // Boss core truly dead + flag cleared -> end immediately
+        } else if (stage_boss_sticky_frames_ > 0) {
+            --stage_boss_sticky_frames_;
+        }
+        stage_boss_flag = raw_stage_boss_flag || (stage_boss_sticky_frames_ > 0 && locked_stage_core_ && !stage_boss_core_dead);
+
         if (stage_boss_flag && map_.boss_ptr_table_off != 0u) {
             is_stage_boss = true;
             int core_hp = 0;
 
-            for (uint32_t i = 0; i < 12u; ++i) {
-                const uint32_t ptr = ram_be32(ram, map_.boss_ptr_table_off + i * 4u);
-                if (ptr < 0x800000u || ptr + map_.entity_hp_field + 4u > 0x820000u) continue;
-                const uint32_t ent_off = ptr - 0x800000u;
-                // NOTE: Do NOT skip ptr[0] when flags momentarily flicker to 0 during an Energy Blast
-                // (Hyper Laser) freeze/invincibility window! Dead boss entities always have hp <= 0.
-                const uint16_t flags = ram_be16(ram, ent_off);
-                const int32_t hp = ram_s32(ram, ent_off + map_.entity_hp_field);
-                if (hp <= 0 || hp > 10000000) continue;
+            auto read_boss_table = [&]() {
+                core_hp = 0;
+                boss_parts = 0;
+                parts_hp_sum = 0;
+                for (uint32_t i = 0; i < 12u; ++i) {
+                    const uint32_t ptr = ram_be32(ram, map_.boss_ptr_table_off + i * 4u);
+                    if (ptr < 0x800000u || ptr + map_.entity_hp_field + 4u > 0x820000u) continue;
+                    const uint32_t ent_off = ptr - 0x800000u;
+                    const uint16_t flags = ram_be16(ram, ent_off);
+                    const int32_t hp = ram_s32(ram, ent_off + map_.entity_hp_field);
+                    if (hp <= 0 || hp > 10000000) continue;
 
-                if (i == 0u) {
-                    core_hp = hp;
-                } else if (flags != 0u) {
-                    ++boss_parts;
-                    parts_hp_sum += hp;
+                    if (i == 0u) {
+                        core_hp = hp;
+                    } else if (flags != 0u) {
+                        ++boss_parts;
+                        parts_hp_sum += hp;
+                    }
+                }
+            };
+
+            read_boss_table();
+            // If Stage Boss is active on v101/v100 and our current boss table yielded no live core yet,
+            // scan dynamically so Boss 1 & shifted tables ALWAYS lock!
+            if (core_hp <= 0 && !locked_stage_core_ && map_.auto_calibrated) {
+                if (scan_boss_table_from_ram(ram)) {
+                    read_boss_table();
                 }
             }
 
@@ -844,18 +913,16 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
                 boss_found = true;
                 boss_hp = core_hp;
                 locked_stage_core_ = true;
-            } else if (!locked_stage_core_ && parts_hp_sum > 0) {
-                // Only fall back to parts sum if we haven't locked onto the main boss core
-                // (prevents jumping from 0% core HP back to 100% parts HP during core defeat!)
+            } else if (!locked_stage_core_ && parts_hp_sum >= 8000) {
                 boss_found = true;
                 boss_hp = parts_hp_sum;
             }
         }
 
-        // Fallback: if stage_boss_flag is set OR scanning for a Midboss in the entity pool
+        // Fallback: scanning for a Midboss in the entity pool (OR Stage Boss core >= 8000 HP if ptr table still initializing)
         if (!boss_found && !locked_stage_core_ && map_.entity_table_off != 0u && map_.entity_stride >= 0xD0u) {
             int32_t best_hp = 0;
-            const int32_t min_hp = stage_boss_flag ? 1 : map_.midboss_hp_threshold;
+            const int32_t min_hp = map_.midboss_hp_threshold; // Always require >= 8000 HP so small sub-parts never hijack!
             for (uint32_t i = 0; i < map_.entity_count; ++i) {
                 const uint32_t ent_off = map_.entity_table_off + i * map_.entity_stride;
                 if (ent_off + map_.entity_hp_field + 4u > 0x20000u) break;
@@ -868,7 +935,7 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             }
             if (best_hp > 0) {
                 boss_found = true;
-                is_stage_boss = stage_boss_flag;
+                is_stage_boss = stage_boss_flag || (stage_boss_sticky_frames_ > 0);
                 boss_hp = best_hp;
             }
         }
@@ -1214,12 +1281,15 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             }
         }
 
-        // Death Label OR Recomp Overdrive Maniac challenge: start Bomb Style run with 2 stock bombs
+        // Death Label OR Recomp Overdrive Maniac challenge: reduced starting Bomb stock!
+        // Death Label Hard/Very Hard drops to 1 stock bomb (classic CAVE Death Label pressure);
+        // Death Label Easy/Normal & Overdrive Very Hard start with 2 stock bombs.
         // (Energy Style stores 0x40 in bombs_off, so == 3u is unambiguously Bomb Style)
         if ((is_death_label || (use_recomp_rules && cfg.difficulty == GameDifficulty::VeryHard)) &&
             map.bombs_off != 0u && tel.score < 50000ull) {
             if (ram_u8(ram, map.bombs_off) == 3u) {
-                machine.bus_write8(0x800000u + map.bombs_off, 2u);
+                const uint8_t target_bombs = (is_death_label && cfg.difficulty >= GameDifficulty::Hard) ? 1u : 2u;
+                machine.bus_write8(0x800000u + map.bombs_off, target_bombs);
             }
         }
     } else {
@@ -1276,8 +1346,8 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
 
     // Live entity spawn HP scaling (strictly one-time per entity spawn):
     // - Arrange Mode: +40% Boss & Midboss HP (hp >= 2000) so maxed firepower gets epic boss duels
-    // - Black Label: +15% / +35% / +50% / +65% across Easy..VeryHard
-    // - Death Label: +40% / +65% / +85% / +110% across Easy..VeryHard
+    // - Black Label: +20% / +40% / +55% / +70% across Easy..VeryHard
+    // - Death Label: +50% / +75% / +100% / +130% across Easy..VeryHard (sustained boss survival!)
     // - Recomp Overdrive: -25% (Easy) / +25% (Hard) / +50% (VeryHard)
     const bool do_hp_scale = is_arrange || is_black_label || is_death_label ||
                              (use_recomp_rules && cfg.difficulty != GameDifficulty::Normal);
@@ -1299,11 +1369,11 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 if (is_arrange) {
                     if (hp >= 2000) scaled_hp = (hp * 7) / 5; // +40% Boss/Midboss HP
                 } else if (is_black_label) {
-                    static constexpr int kBlPct[4] = { 115, 135, 150, 165 };
+                    static constexpr int kBlPct[4] = { 120, 140, 155, 170 };
                     if (hp >= 150) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kBlPct[static_cast<int>(cfg.difficulty)]) / 100);
                 } else if (is_death_label) {
-                    static constexpr int kDlPct[4] = { 140, 165, 185, 210 };
-                    if (hp >= 120) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kDlPct[static_cast<int>(cfg.difficulty)]) / 100);
+                    static constexpr int kDlPct[4] = { 150, 175, 200, 230 };
+                    if (hp >= 100) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kDlPct[static_cast<int>(cfg.difficulty)]) / 100);
                 } else if (use_recomp_rules) {
                     if (cfg.difficulty == GameDifficulty::Easy && hp >= 200) {
                         scaled_hp = std::max<int32_t>(1, (hp * 3) / 4); // -25% HP
@@ -1326,20 +1396,24 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
     }
 
     // Energy / Hyper gauge charge tuning:
-    // - Arrange Mode & Death Label: 2.0x Energy charge (aggressive Hyper / Energy Blast loop!)
-    // - Black Label: 1.5x Energy charge (reward point-blank bullet cancelling!)
+    // - Arrange Mode: 2.0x Energy charge (nonstop Hyper fun!)
+    // - Black Label: 1.25x Energy charge (rewards brave close-range grazing)
+    // - Death Label: 1.0x (Easy/Normal) / 0.85x (Hard/Very Hard) — earn every Energy Blast!
     // - Recomp Overdrive: Easy +25%, Hard -15%, Very Hard -30%
-    const bool do_energy_scale = is_arrange || is_black_label || is_death_label ||
+    const bool do_energy_scale = is_arrange || is_black_label ||
+                                 (is_death_label && cfg.difficulty >= GameDifficulty::Hard) ||
                                  (use_recomp_rules && cfg.difficulty != GameDifficulty::Normal);
     if (do_energy_scale && map.energy_off != 0u && map.energy_32bit) {
         const uint32_t cur_e = ram_be32(ram, map.energy_off);
         if (cur_e > prev_energy_raw_ && cur_e < map.energy_max) {
             const uint32_t delta = cur_e - prev_energy_raw_;
             uint32_t adjusted = cur_e;
-            if (is_arrange || is_death_label) {
+            if (is_arrange) {
                 adjusted = std::min<uint32_t>(map.energy_max, cur_e + delta); // 2.0x charge
             } else if (is_black_label) {
-                adjusted = std::min<uint32_t>(map.energy_max, cur_e + (delta / 2u)); // 1.5x charge
+                adjusted = std::min<uint32_t>(map.energy_max, cur_e + (delta / 4u)); // 1.25x charge
+            } else if (is_death_label) {
+                adjusted = prev_energy_raw_ + (delta * 85u) / 100u; // Tighter 0.85x charge on Hard/V.Hard
             } else if (use_recomp_rules) {
                 if (cfg.difficulty == GameDifficulty::Easy) {
                     adjusted = std::min<uint32_t>(map.energy_max, cur_e + (delta / 4u));

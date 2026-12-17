@@ -122,24 +122,47 @@ void test_cross_version_ram_autocalibration() {
         ram[c.p1_base + 0x54u] = 4u;                  // 4 reserve lives (5 total ships)
         wr_be32(ram, c.p1_base + 0x5Eu, 0x00500000u); // Stage start 500,000 BCD
 
-        // Populate shifted Weapon/Style Block signature
+        // Populate shifted Weapon/Style Block signature (with 5 consecutive even Cart ROM pointers,
+        // and intentionally omit 0x012C on V100 to verify Tier 2 ROM-pointer-table calibration!)
         wr_be16(ram, c.wpn_base + 0x02u, 0x0001u); // Bomb Style
-        wr_be16(ram, c.wpn_base + 0x08u, 0x012Cu); // Constant 300
+        wr_be16(ram, c.wpn_base + 0x08u, (c.ver == GameVersion::V101) ? 0x012Cu : 0x0000u);
         wr_be16(ram, c.wpn_base + 0x0Au, 0x0002u); // Power LV 3 (raw 2)
         wr_be16(ram, c.wpn_base + 0x0Cu, 0x0000u);
         wr_be16(ram, c.wpn_base + 0x0Eu, 0x0004u); // 4 Bombs
         wr_be16(ram, c.wpn_base + 0x10u, 0x0004u);
+        wr_be32(ram, c.wpn_base + 0x12u, 0x0015031Eu);
+        wr_be32(ram, c.wpn_base + 0x16u, 0x001513B0u);
+        wr_be32(ram, c.wpn_base + 0x1Au, 0x00153CE0u);
+        wr_be32(ram, c.wpn_base + 0x1Eu, 0x0015357Au);
+        wr_be32(ram, c.wpn_base + 0x22u, 0x00153888u);
 
-        // Populate shifted Boss Pointer Table & Entity Pool (Core + 2 Sub-parts)
+        // Decoy popcorn-enemy pointer list (like 0x16572 with HP=3200) present BEFORE boss spawns!
+        const uint32_t decoy_tbl = 0x16572u;
+        for (uint32_t i = 0; i < 3u; ++i) {
+            const uint32_t eoff = 0x0D000u + i * 0x192u;
+            wr_be32(ram, decoy_tbl + i * 4u, 0x800000u + eoff);
+            wr_be16(ram, eoff, 0x0001u);
+            wr_be32(ram, eoff + 0xC6u, 3200u);
+        }
+
+        // First frame BEFORE boss spawns (stage_boss_flag = 0) -> must NOT lock onto decoy list!
+        wr_be16(ram, c.p1_base + 0x48u, 0x0000u);
+        Ddp2TelemetryTracker trk;
+        trk.init(m, {}, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, GameMode::Arcade);
+        trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
+        EXPECT(trk.ram_map().boss_ptr_table_off != decoy_tbl);
+        EXPECT(trk.telemetry().power_level == 3);
+        EXPECT(trk.telemetry().bombs == 4);
+        EXPECT(!trk.telemetry().boss_active);
+
+        // Now spawn real Stage Boss (Core + 2 Sub-parts) and raise stage_boss_flag!
+        wr_be16(ram, c.p1_base + 0x48u, 0x0001u);
         for (uint32_t i = 0; i < 3u; ++i) {
             const uint32_t eoff = c.ent_base + i * 0x192u;
             wr_be32(ram, c.boss_tbl + i * 4u, 0x800000u + eoff);
             wr_be16(ram, eoff, 0x0001u); // active flags
             wr_be32(ram, eoff + 0xC6u, (i == 0u) ? 50000u : 12000u);
         }
-
-        Ddp2TelemetryTracker trk;
-        trk.init(m, {}, DifficultyMode::ArcadeOperator, GameDifficulty::Normal, GameMode::Arcade);
         trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
 
         const auto& tel = trk.telemetry();
@@ -160,8 +183,22 @@ void test_cross_version_ram_autocalibration() {
         EXPECT(tel.boss_hp == 50000);
         EXPECT(tel.boss_parts_alive == 2);
         EXPECT(tel.boss_parts_hp == 24000);
+
+        // Transient stage_boss_flag flicker (1 -> 0 for a few frames) must NOT flip label to MIDBOSS!
+        wr_be16(ram, c.p1_base + 0x48u, 0x0000u);
+        trk.update_from_ram(ram, 48, 8, 59.19, true, 99.9);
+        EXPECT(trk.telemetry().boss_active);
+        EXPECT(trk.telemetry().boss_is_stage_boss);
     }
-    std::cout << "  [PASS] Cross-version v1.01 & v1.00 shifted RAM auto-calibration (Player/Weapon/NVRAM/Boss)\n";
+
+    // Verify new V1.3 default config: Fullscreen ON, M2 Sidebars OFF, Legacy HUD OFF
+    {
+        LauncherConfig def_cfg{};
+        EXPECT(def_cfg.fullscreen == true);
+        EXPECT(def_cfg.side_gadgets == false);
+        EXPECT(def_cfg.show_hud == false);
+    }
+    std::cout << "  [PASS] Cross-version v1.01 & v1.00 shifted RAM auto-calibration (5-ROM-ptr Weapon, Anti-Decoy Boss, Sticky Label)\n";
 }
 
 void test_arrange_black_death_label_rules() {
@@ -247,7 +284,7 @@ void test_arrange_black_death_label_rules() {
 
         const GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
         EXPECT(mach.main_ram()[0x03807u] == 2u); // Normal -> Operator Hard (2)
-        EXPECT(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field) == 1350u); // +35% HP
+        EXPECT(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field) == 1400u); // +40% HP on BL Normal
         EXPECT(ev.tlb_unlocked_bonus);
         EXPECT(mach.bus_read32(0x800000u + map.score_off) == 0x40000000u); // Stage 7 Hibachi unlocked!
     }
@@ -274,8 +311,8 @@ void test_arrange_black_death_label_rules() {
 
         eng.tick(mach, tel, map, cfg);
         EXPECT(mach.main_ram()[0x03807u] == 3u); // ALWAYS Hardest (3)
-        EXPECT(mach.main_ram()[map.bombs_off] == 2u); // 2-Bomb Death Label start
-        EXPECT(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field) == 2100u); // +110% HP on VeryHard
+        EXPECT(mach.main_ram()[map.bombs_off] == 1u); // Brutal 1-Bomb Death Label VeryHard start!
+        EXPECT(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field) == 2300u); // +130% HP on VeryHard
     }
 
     // ---- 4. Per-Mode Stage Record Buckets & Scoreboard Roundtrip ----
@@ -324,41 +361,53 @@ void test_arrange_black_death_label_rules() {
 
 void test_cave_slowdown_controller() {
     CaveSlowdownController ctl;
-    // Pure Arcade + AutoCave -> strictly 1.00 (no slowdown)
+    // Pure Arcade + AutoCave -> strictly 1.00 (no slowdown, no turbo)
     for (int i = 0; i < 30; ++i) {
         const double sp = ctl.update(200, true, true, GameMode::Arcade, SlowdownMode::AutoCave);
         EXPECT(sp == 1.0);
     }
-    // Black Label + AutoCave under dense bullet curtain (190 sprites + boss) -> smooth slowdown ~0.74
+    // Death Label VeryHard on light/medium wave (80 sprites) -> stays in intense +28% TURBO!
+    ctl.reset();
+    double sp_turbo = 1.0;
+    for (int i = 0; i < 60; ++i) {
+        sp_turbo = ctl.update(80, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
+    }
+    EXPECT(sp_turbo >= 1.25 && sp_turbo <= 1.29);
+    EXPECT(ctl.turbo_active());
+    EXPECT(ctl.turbo_percent() >= 25);
+
+    // Black Label + AutoCave under massive bullet curtain (225 sprites + boss) -> smooth slowdown ~0.78
     ctl.reset();
     double sp_bl = 1.0;
     for (int i = 0; i < 40; ++i) {
-        sp_bl = ctl.update(190, true, true, GameMode::BlackLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
+        sp_bl = ctl.update(225, true, true, GameMode::BlackLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
     }
-    EXPECT(sp_bl >= 0.72 && sp_bl <= 0.78);
+    EXPECT(sp_bl >= 0.76 && sp_bl <= 0.80);
     EXPECT(ctl.active());
-    EXPECT(ctl.slowdown_percent() >= 22);
+    EXPECT(ctl.slowdown_percent() >= 20);
 
-    // Death Label + AutoCave -> deeper CAVE DOJ slowdown ~0.65
+    // Death Label + AutoCave under extreme bullet curtain (240 sprites + boss) -> smooth CAVE DOJ slowdown ~0.72
     double sp_dl = 1.0;
     for (int i = 0; i < 40; ++i) {
-        sp_dl = ctl.update(190, true, true, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
+        sp_dl = ctl.update(240, true, true, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_dl >= 0.63 && sp_dl <= 0.68);
+    EXPECT(sp_dl >= 0.70 && sp_dl <= 0.75);
 
-    // Clear bullets -> smoothly recovers back to 1.00
+    // Clear bullets -> smoothly recovers back to Death Label Turbo pace (~1.28)
     double sp_rec = sp_dl;
-    for (int i = 0; i < 80; ++i) {
-        sp_rec = ctl.update(20, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::Normal);
+    for (int i = 0; i < 100; ++i) {
+        sp_rec = ctl.update(20, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_rec > 0.99);
+    EXPECT(sp_rec > 1.25);
 
-    // SlowdownMode::Off -> always 1.00 even in Death Label
+    // SlowdownMode::Off in Death Label Normal -> keeps +16% Death Label base pace with zero slowdown
     ctl.reset();
-    for (int i = 0; i < 20; ++i) {
-        EXPECT(ctl.update(220, true, true, GameMode::DeathLabel, SlowdownMode::Off) == 1.0);
+    double sp_off = 1.0;
+    for (int i = 0; i < 40; ++i) {
+        sp_off = ctl.update(250, true, true, GameMode::DeathLabel, SlowdownMode::Off, GameDifficulty::Normal);
     }
-    std::cout << "  [PASS] Audio-decoupled CaveSlowdownController curves, hysteresis & Off lock\n";
+    EXPECT(sp_off >= 1.15 && sp_off <= 1.17);
+    std::cout << "  [PASS] Audio-decoupled CaveSlowdownController (Death Label Turbo + high-threshold CAVE slowdown)\n";
 }
 
 void test_arrange_audio_wav_player() {

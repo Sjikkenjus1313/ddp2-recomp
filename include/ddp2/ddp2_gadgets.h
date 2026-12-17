@@ -103,6 +103,7 @@ struct Ddp2LiveTelemetry {
     double   native_ratio = 0.0;
     bool     is_native = false;
     int      slowdown_pct = 0;     // Live CAVE dynamic slowdown reduction (0..38%)
+    int      turbo_pct = 0;        // Live Black/Death Label audio-decoupled turbo (+2..+28%)
 };
 
 /// Official DoDonPachi II: Bee Storm stage titles (Stages 1..7).
@@ -159,9 +160,10 @@ public:
                          int sprite_count, int active_voices,
                          double fps, bool is_native, double native_ratio);
     void set_slowdown_pct(int pct) { tel_.slowdown_pct = pct; }
+    void set_speed_hud(int slow_pct, int turbo_pct) { tel_.slowdown_pct = slow_pct; tel_.turbo_pct = turbo_pct; }
 
     /// Cross-version runtime RAM signature scanner (locks shifted BSS offsets on v1.01/v1.00/any region).
-    /// Returns true if Player/Weapon/Operator/Boss blocks were newly locked or updated.
+    /// Returns true if Player/Weapon/Operator blocks were newly locked or updated.
     bool auto_calibrate_from_ram(const std::array<uint8_t, 0x20000>& ram);
 
     void flush_records();
@@ -174,6 +176,7 @@ public:
     GameDifficulty           active_diff() const { return active_diff_; }
 
 private:
+    bool scan_weapon_block_from_ram(const std::array<uint8_t, 0x20000>& ram, uint32_t p1_base);
     bool scan_boss_table_from_ram(const std::array<uint8_t, 0x20000>& ram);
 
     Ddp2RamMap            map_{};
@@ -190,6 +193,7 @@ private:
     bool                  prev_boss_is_stage_ = false;
     bool                  locked_stage_core_ = false;
     int                   stage_boss_zero_frames_ = 0;
+    int                   stage_boss_sticky_frames_ = 0;
     int                   last_stage_boss_peak_ = 0;
     int                   last_stage_boss_stage_ = 0;
     bool                  records_dirty_ = false;
@@ -199,6 +203,8 @@ private:
     int                   tracked_stage_ = 1;
     uint64_t              last_native_stage_start_ = 0;
     uint32_t              autocal_scan_counter_ = 0;
+    bool                  p1_block_locked_ = false;
+    bool                  wpn_block_locked_ = false;
     bool                  boss_table_locked_ = false;
 };
 

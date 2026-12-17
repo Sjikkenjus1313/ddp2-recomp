@@ -692,7 +692,7 @@ int ShellApp::run() {
     const std::string title = std::string("DoDonPachi II: Bee Storm - ")
                             + (is_native ? "Native Recompiled [" : "PGM Shell [")
                             + roms_.set_name + "]";
-    uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    uint32_t win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (fullscreen_) {
         win_flags |= static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP);
     }
@@ -1397,6 +1397,10 @@ int ShellApp::run() {
     while (running) {
         int cur_w = 0, cur_h = 0;
         SDL_GetRendererOutputSize(renderer, &cur_w, &cur_h);
+        int log_w = cur_w, log_h = cur_h;
+        SDL_GetWindowSize(window, &log_w, &log_h);
+        const double mouse_sx = (log_w > 0) ? (static_cast<double>(cur_w) / static_cast<double>(log_w)) : 1.0;
+        const double mouse_sy = (log_h > 0) ? (static_cast<double>(cur_h) / static_cast<double>(log_h)) : 1.0;
 
         // Compute centered Operator Menu & 6-Tab Pause Menu rects for crisp rendering + mouse hit-testing
         {
@@ -1494,8 +1498,10 @@ int ShellApp::run() {
                     }
                 } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                     if (pause_dst_rect.w > 0 && pause_dst_rect.h > 0) {
-                        const int mx = (ev.button.x - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
-                        const int my = (ev.button.y - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
+                        const int px = static_cast<int>(ev.button.x * mouse_sx + 0.5);
+                        const int py = static_cast<int>(ev.button.y * mouse_sy + 0.5);
+                        const int mx = (px - pause_dst_rect.x) * kMenuW / pause_dst_rect.w;
+                        const int my = (py - pause_dst_rect.y) * kMenuH / pause_dst_rect.h;
                         if (mx >= 20 && mx < 358 && my >= 68 && my < 68 + kOpActionCount * 30) {
                             op_sel = (my - 68) / 30;
                             execute_operator_action(op_sel);
@@ -1718,8 +1724,10 @@ int ShellApp::run() {
                     }
                 } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                     if (pause_v2_dst_rect.w > 0 && pause_v2_dst_rect.h > 0) {
-                        const int mx = (ev.button.x - pause_v2_dst_rect.x) * ui::kPauseCanvasW / pause_v2_dst_rect.w;
-                        const int my = (ev.button.y - pause_v2_dst_rect.y) * ui::kPauseCanvasH / pause_v2_dst_rect.h;
+                        const int px = static_cast<int>(ev.button.x * mouse_sx + 0.5);
+                        const int py = static_cast<int>(ev.button.y * mouse_sy + 0.5);
+                        const int mx = (px - pause_v2_dst_rect.x) * ui::kPauseCanvasW / pause_v2_dst_rect.w;
+                        const int my = (py - pause_v2_dst_rect.y) * ui::kPauseCanvasH / pause_v2_dst_rect.h;
                         // Top 6-tab bar click (y: 60..92)
                         if (my >= 60 && my <= 92 && mx >= 54 && mx <= ui::kPauseCanvasW - 54) {
                             const int tw = (ui::kPauseCanvasW - 108) / ui::kPauseTabCount;
@@ -1943,7 +1951,7 @@ int ShellApp::run() {
             }
         }
 
-        double cave_speed = 1.0;
+        double eff_speed = 1.0;
         if (!paused_ || step_one_frame) {
             const bool stepped = step_one_frame;
             step_one_frame = false;
@@ -1953,63 +1961,52 @@ int ShellApp::run() {
             if (autofire_gen.tick(rapid_fire_held, frame_af_rate)) {
                 machine_.inputs().p1_b1 = true;
             }
-            machine_.run_frame();
+
+            // Compute unified gameplay pace: Black Label / Death Label audio-decoupled turbo pace
+            // (1.02x..1.28x) smoothly dipping into authentic CAVE Dynamic Slowdown (0.64x..0.78x)
+            // ONLY under massive high-density bullet curtains.
+            if (!stepped && practice_speed_ == PracticeSpeed::Full &&
+                !replay_player.is_playing() && !replay_recorder.is_recording()) {
+                eff_speed = cave_slowdown.update(machine_.video().last_sprite_count(),
+                                                 tracker.telemetry().in_game,
+                                                 tracker.telemetry().boss_active,
+                                                 game_mode_, slowdown_mode_, difficulty_);
+                eff_speed = std::clamp(eff_speed, 0.55, 1.35);
+            } else {
+                cave_slowdown.reset();
+                eff_speed = 1.0;
+            }
+            tracker.set_speed_hud(cave_slowdown.slowdown_percent(), cave_slowdown.turbo_percent());
+
+            // Audio-Decoupled Frame Execution:
+            // 68000 + ARM7 + IGS023 advance 1 gameplay frame while Z80 advances by (1.0 / eff_speed)
+            // frames -> Z80 stays locked at exact 8.4672 MHz wall-clock in BOTH Turbo AND Slowdown!
+            const double z80_scale = (!stepped && practice_speed_ == PracticeSpeed::Full) ? (1.0 / eff_speed) : 1.0;
+            machine_.run_frame(z80_scale);
             if (!replay_player.is_playing() && !replay_recorder.is_recording()) {
                 practice_tick_modifiers(machine_, practice_mods);
             }
 
-            // Compute CAVE Dynamic Slowdown factor (active in Black Label / Death Label or when forced)
-            if (!stepped && practice_speed_ == PracticeSpeed::Full &&
-                !replay_player.is_playing() && !replay_recorder.is_recording()) {
-                cave_speed = cave_slowdown.update(machine_.video().last_sprite_count(),
-                                                  tracker.telemetry().in_game,
-                                                  tracker.telemetry().boss_active,
-                                                  game_mode_, slowdown_mode_, difficulty_);
-            } else {
-                cave_slowdown.reset();
-                cave_speed = 1.0;
-            }
-            tracker.set_slowdown_pct(cave_slowdown.slowdown_percent());
-
-            // Audio-Decoupled Mixing:
-            // 1. Mix standard 1-frame ICS2115 audio.
-            // 2. If CAVE Dynamic Slowdown stretched frame duration (>16.9ms), step ONLY Z80+ICS2115
-            //    for the exact extra wall-clock time so music stays 100% pitch-perfect & stutter-free!
-            // 3. If Arrange Mode has a custom WAV track loaded, mix it cleanly over arcade SFX!
+            // Mix exact wall-clock ICS2115 sample count for this frame (44100 / 59.1856 / eff_speed)
+            // with sub-sample fractional carry so music stays 100% pitch-perfect & stutter-free!
             if (audio_dev != 0) {
-                int extra_samples = 0;
-                if (!stepped && practice_speed_ == PracticeSpeed::Full && cave_speed < 0.998) {
-                    const double extra_frames = (1.0 / cave_speed) - 1.0;
-                    slowdown_audio_carry += extra_frames * static_cast<double>(kAudioSamplesPerFrame);
-                    extra_samples = static_cast<int>(slowdown_audio_carry);
-                    slowdown_audio_carry -= static_cast<double>(extra_samples);
-                    extra_samples = std::clamp(extra_samples, 0, kAudioSamplesPerFrame);
+                if (!stepped && practice_speed_ == PracticeSpeed::Full) {
+                    static constexpr double kExactSamplesPerFrame =
+                        static_cast<double>(hw::PgmSoundSystem::kOutputRateHz) / hw::PgmMachine::kFrameRateHz;
+                    const double target_f = (kExactSamplesPerFrame / eff_speed) + slowdown_audio_carry;
+                    int n_samples = static_cast<int>(target_f);
+                    slowdown_audio_carry = target_f - static_cast<double>(n_samples);
+                    n_samples = std::clamp(n_samples, 256, kAudioSamplesPerFrame * 2);
+
+                    extra_audio.resize(static_cast<size_t>(n_samples) * 2u);
+                    machine_.sound().mix_audio(extra_audio.data(), n_samples);
+                    if (arrange_audio.is_playing()) {
+                        arrange_audio.mix_into(extra_audio.data(), n_samples, 100);
+                    }
+                    audio_ring.push(extra_audio.data(), extra_audio.size());
                 } else {
                     slowdown_audio_carry = 0.0;
-                }
-
-                machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
-                if (!stepped && practice_speed_ == PracticeSpeed::Full) {
-                    if (arrange_audio.is_playing()) {
-                        arrange_audio.mix_into(frame_audio.data(), kAudioSamplesPerFrame, 100);
-                    }
-                    audio_ring.push(frame_audio.data(), frame_audio.size());
-
-                    if (extra_samples > 0) {
-                        // Advance Z80 + ICS2115 timers proportionally for the stretched wall-clock gap
-                        const int extra_z80 = static_cast<int>(
-                            (static_cast<double>(extra_samples) / static_cast<double>(hw::PgmSoundSystem::kOutputRateHz))
-                            * static_cast<double>(hw::PgmSoundSystem::kZ80ClockHz));
-                        if (extra_z80 > 0) {
-                            machine_.sound().run_z80_cycles(extra_z80);
-                        }
-                        extra_audio.resize(static_cast<size_t>(extra_samples) * 2u);
-                        machine_.sound().mix_audio(extra_audio.data(), extra_samples);
-                        if (arrange_audio.is_playing()) {
-                            arrange_audio.mix_into(extra_audio.data(), extra_samples, 100);
-                        }
-                        audio_ring.push(extra_audio.data(), extra_audio.size());
-                    }
+                    machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
                 }
             }
             fps_frames++;
@@ -2330,11 +2327,11 @@ int ShellApp::run() {
         SDL_RenderPresent(renderer);
 
         // Precision hybrid sleep + micro spin-wait for rock-steady 59.1856 Hz arcade pacing,
-        // smoothly stretched by audio-decoupled CAVE Dynamic Slowdown when active in BL/DL!
+        // smoothly adjusted by audio-decoupled Black/Death Label Turbo (>1.0x) and CAVE Slowdown (<1.0x)!
         const double speed_mul = paused_ ? 1.0
                                : (practice_speed_ == PracticeSpeed::Half)    ? 2.0
                                : (practice_speed_ == PracticeSpeed::Quarter) ? 4.0
-                               : (1.0 / std::clamp(cave_speed, 0.55, 1.0));
+                               : (1.0 / std::clamp(eff_speed, 0.55, 1.35));
         const uint64_t frame_ticks = static_cast<uint64_t>(base_frame_sec * speed_mul * static_cast<double>(perf_freq));
         next_frame_tick += frame_ticks;
 

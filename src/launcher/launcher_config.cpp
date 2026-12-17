@@ -120,6 +120,7 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
     std::ifstream f(path);
     if (!f) return false;
 
+    int cfg_ver = 1;
     std::string line;
     while (std::getline(f, line)) {
         const std::string t = trim(line);
@@ -130,7 +131,9 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
         const std::string key = to_lower(trim(t.substr(0, eq)));
         const std::string val = trim(t.substr(eq + 1u));
 
-        if (key == "version") {
+        if (key == "config_version") {
+            cfg_ver = std::atoi(val.c_str());
+        } else if (key == "version") {
             if (auto v = parse_version(val)) out_cfg.version = *v;
         } else if (key == "region") {
             if (auto r = parse_region(val)) out_cfg.region = *r;
@@ -208,6 +211,14 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
             out_cfg.input_remap.apply_ini_kv(key, val);
         }
     }
+
+    // One-time migration from pre-v1.3 config files (missing config_version = 2):
+    // adopt Fullscreen ON, M2 Sidebars OFF, and Legacy HUD OFF cleanly while preserving all other settings.
+    if (cfg_ver < 2) {
+        out_cfg.fullscreen = true;
+        out_cfg.side_gadgets = false;
+        out_cfg.show_hud = false;
+    }
     return true;
 }
 
@@ -216,6 +227,7 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     if (!f) return false;
 
     f << "# DoDonPachi II: Bee Storm (ddp2-recomp) Launcher Configuration\n";
+    f << "config_version = 2\n";
     f << "version = " << game_version_number(cfg.version) << "\n";
     f << "region = " << to_lower(region_to_short_code(cfg.region)) << "\n";
     f << "bios = " << (cfg.bios == PgmBiosVersion::V1 ? "v1" : "v2") << "\n";

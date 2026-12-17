@@ -198,11 +198,15 @@ LauncherSelection LauncherApp::run_once() {
         return result;
     }
 
+    uint32_t win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (config_.fullscreen) {
+        win_flags |= static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP);
+    }
     SDL_Window* window = SDL_CreateWindow(
         "DoDonPachi II: Bee Storm (ddp2-recomp) - Tactical Launcher",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         1040, 650,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN);
+        win_flags);
     if (!window) {
         SDL_Quit();
         return result;
@@ -324,7 +328,12 @@ LauncherSelection LauncherApp::run_once() {
                 config_.language = static_cast<UiLanguage>(lg);
                 break;
             }
-            case 8: config_.fullscreen = !config_.fullscreen; break;
+            case 8:
+                config_.fullscreen = !config_.fullscreen;
+                SDL_SetWindowFullscreen(window, config_.fullscreen
+                                                    ? static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP)
+                                                    : 0u);
+                break;
             case 9: config_.tate_mode = !config_.tate_mode; break;
             case 10:
                 config_.tate_rotation = (config_.tate_rotation == TateRotation::Ccw270)
@@ -362,6 +371,20 @@ LauncherSelection LauncherApp::run_once() {
     SDL_Rect dst_rect{ 0, 0, 1040, 650 };
 
     while (running) {
+        int out_w = 1040, out_h = 650;
+        SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
+        int log_w = out_w, log_h = out_h;
+        SDL_GetWindowSize(window, &log_w, &log_h);
+        const double mouse_sx = (log_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(log_w)) : 1.0;
+        const double mouse_sy = (log_h > 0) ? (static_cast<double>(out_h) / static_cast<double>(log_h)) : 1.0;
+        {
+            const double sc = std::min(static_cast<double>(out_w) / kCanvasW,
+                                       static_cast<double>(out_h) / kCanvasH);
+            const int dw = std::max(1, static_cast<int>(kCanvasW * sc));
+            const int dh = std::max(1, static_cast<int>(kCanvasH * sc));
+            dst_rect = { (out_w - dw) / 2, (out_h - dh) / 2, dw, dh };
+        }
+
         const uint32_t now = SDL_GetTicks();
         bool nav_u = false, nav_d = false, nav_l = false, nav_r = false;
         bool confirm = false, cancel = false;
@@ -377,6 +400,17 @@ LauncherSelection LauncherApp::run_once() {
             } else if (ev.type == SDL_CONTROLLERDEVICEREMOVED || ev.type == SDL_JOYDEVICEREMOVED) {
                 if (ev.cdevice.which == pad.id) pad.open_first();
             } else if (ev.type == SDL_KEYDOWN) {
+                const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
+                if ((alt_held && (ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_KP_ENTER)) ||
+                    ev.key.keysym.sym == SDLK_F11) {
+                    config_.fullscreen = !config_.fullscreen;
+                    SDL_SetWindowFullscreen(window, config_.fullscreen
+                                                        ? static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP)
+                                                        : 0u);
+                    save_launcher_config(config_path_, config_);
+                    set_status(config_.fullscreen ? "FULLSCREEN: ON" : "FULLSCREEN: WINDOWED");
+                    continue;
+                }
                 switch (ev.key.keysym.sym) {
                     case SDLK_ESCAPE: cancel = true; break;
                     case SDLK_UP:    case SDLK_w: nav_u = true; break;
@@ -432,8 +466,10 @@ LauncherSelection LauncherApp::run_once() {
                 }
             } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
                 if (dst_rect.w > 0 && dst_rect.h > 0) {
-                    const int cx = (ev.button.x - dst_rect.x) * kCanvasW / dst_rect.w;
-                    const int cy = (ev.button.y - dst_rect.y) * kCanvasH / dst_rect.h;
+                    const int px = static_cast<int>(ev.button.x * mouse_sx + 0.5);
+                    const int py = static_cast<int>(ev.button.y * mouse_sy + 0.5);
+                    const int cx = (px - dst_rect.x) * kCanvasW / dst_rect.w;
+                    const int cy = (py - dst_rect.y) * kCanvasH / dst_rect.h;
                     // Top tab bar click (y: 66..98)
                     if (cy >= 66 && cy <= 98 && cx >= 52 && cx <= kCanvasW - 52) {
                         const int tw = (kCanvasW - 104) / kTabCount;
@@ -623,7 +659,7 @@ LauncherSelection LauncherApp::run_once() {
                           catalog.ready_native_count + catalog.ready_shell_count);
         }
         ui::draw_beestorm_header(canvas.data(), kCanvasW, kCanvasH,
-                                 "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.2",
+                                 "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.3",
                                  rbuf, module_count_ > 0, false);
 
         // Top 4-Tab Localized Armored Navigation Bar
@@ -999,14 +1035,14 @@ LauncherSelection LauncherApp::run_once() {
                                   ui::Theme::kTextMid);
         }
 
-        // Aspect-fit letterboxed present into resizable window
-        int win_w = 1040, win_h = 650;
-        SDL_GetWindowSize(window, &win_w, &win_h);
-        const double scale = std::min(static_cast<double>(win_w) / kCanvasW,
-                                      static_cast<double>(win_h) / kCanvasH);
+        // Aspect-fit letterboxed present into resizable/fullscreen High-DPI output
+        int ren_w = 1040, ren_h = 650;
+        SDL_GetRendererOutputSize(renderer, &ren_w, &ren_h);
+        const double scale = std::min(static_cast<double>(ren_w) / kCanvasW,
+                                      static_cast<double>(ren_h) / kCanvasH);
         const int dw = std::max(1, static_cast<int>(kCanvasW * scale));
         const int dh = std::max(1, static_cast<int>(kCanvasH * scale));
-        dst_rect = { (win_w - dw) / 2, (win_h - dh) / 2, dw, dh };
+        dst_rect = { (ren_w - dw) / 2, (ren_h - dh) / 2, dw, dh };
 
         ui::upscale_sharp_2x(canvas.data(), kCanvasW, kCanvasH, canvas_2x.data());
         ui::flush_hidpi_overlay(canvas_2x.data(), kCanvasW * 2, kCanvasH * 2);
