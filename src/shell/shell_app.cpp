@@ -60,9 +60,9 @@ struct AudioRing {
     bool muted = false;
     int volume_percent = 100;
 
-    static constexpr size_t kPrimeInt16    = 3072;  // 1536 stereo frames (~35 ms) before first pull
-    static constexpr size_t kMaxInt16      = 16384; // 8192 stereo frames (~186 ms) ceiling
-    static constexpr size_t kTrimToInt16   = 6144;  // 3072 stereo frames (~70 ms) soft-trim target
+    static constexpr size_t kPrimeInt16    = 4608;  // 2304 stereo frames (~52 ms) cushion before first pull
+    static constexpr size_t kMaxInt16      = 20480; // 10240 stereo frames (~232 ms) ceiling
+    static constexpr size_t kTrimToInt16   = 7680;  // 3840 stereo frames (~87 ms) soft-trim target
 
     void clear() {
         std::lock_guard<std::mutex> lock(mtx);
@@ -123,16 +123,12 @@ struct AudioRing {
         }
         read_pos += n;
         if (n < count) {
-            // Smooth exponential decay on underrun instead of a hard zero-click,
-            // and re-prime cleanly if completely drained so audio never chatters.
+            // Smooth exponential decay on any extreme OS stall instead of a hard click/dropout
             for (size_t i = n; i + 1 < count; i += 2) {
                 last_l = static_cast<int16_t>((static_cast<int32_t>(last_l) * 15) / 16);
                 last_r = static_cast<int16_t>((static_cast<int32_t>(last_r) * 15) / 16);
                 dst[i]     = last_l;
                 dst[i + 1] = last_r;
-            }
-            if ((count - n) >= 512) {
-                primed = false;
             }
         }
     }
@@ -893,6 +889,10 @@ int ShellApp::run() {
     const uint64_t perf_freq = SDL_GetPerformanceFrequency();
     const double base_frame_sec = 1.0 / hw::PgmMachine::kFrameRateHz;
     uint64_t next_frame_tick = SDL_GetPerformanceCounter();
+    uint64_t prev_audio_tick = next_frame_tick;
+    bool     audio_clock_synced = false;
+    double   smoothed_real_dt = base_frame_sec;
+    double   z80_time_debt_sec = 0.0;
     uint64_t fps_timer = next_frame_tick;
     int fps_frames = 0;
     double measured_fps = 0.0;
@@ -2016,30 +2016,65 @@ int ShellApp::run() {
             }
             tracker.set_speed_hud(cave_slowdown.slowdown_percent(), cave_slowdown.turbo_percent());
 
-            // Audio-Decoupled Frame Execution:
-            // 68000 + ARM7 + IGS023 advance 1 gameplay frame while Z80 advances by (1.0 / eff_speed)
-            // frames -> Z80 stays locked at exact 8.4672 MHz wall-clock in BOTH Turbo AND Slowdown!
-            const double z80_scale = (!stepped && practice_speed_ == PracticeSpeed::Full) ? (1.0 / eff_speed) : 1.0;
-            machine_.run_frame(z80_scale);
+            // Wall-Clock Measured Audio-Decoupled Frame Execution:
+            // Instead of assuming the host hits target FPS (which starves audio on 60Hz DWM caps in
+            // Death Label turbo OR during heavy stage-load frames on V1.01), we measure ACTUAL
+            // wall-clock elapsed time every frame so Z80 ALWAYS runs at exact 8.4672 MHz and
+            // ICS2115 ALWAYS produces exact 44,100 samples/sec at ANY FPS (15..120 FPS)!
+            const bool live_full_speed = (!stepped && practice_speed_ == PracticeSpeed::Full);
+            double z80_scale_est = 1.0;
+            if (live_full_speed) {
+                const double ideal_dt = base_frame_sec / eff_speed;
+                const double est_dt = audio_clock_synced ? smoothed_real_dt : ideal_dt;
+                z80_scale_est = std::clamp(est_dt * hw::PgmMachine::kFrameRateHz, 0.35, 3.5);
+            }
+            machine_.run_frame(z80_scale_est);
             if (!replay_player.is_playing() && !replay_recorder.is_recording()) {
                 practice_tick_modifiers(machine_, practice_mods);
             }
 
-            // Mix exact wall-clock ICS2115 sample count for this frame (44100 / 59.1856 / eff_speed)
-            // with sub-sample fractional carry & gentle buffer-level centering so music stays
-            // 100% pitch-perfect and stutter-free across stage transitions, turbo & slowdown!
             if (audio_dev != 0) {
-                if (!stepped && practice_speed_ == PracticeSpeed::Full) {
-                    static constexpr double kExactSamplesPerFrame =
-                        static_cast<double>(hw::PgmSoundSystem::kOutputRateHz) / hw::PgmMachine::kFrameRateHz;
-                    double target_f = (kExactSamplesPerFrame / eff_speed) + slowdown_audio_carry;
-                    // Gentle, inaudible (~0.6%) cushion centering around ~2200 stereo frames (~50 ms)
+                if (live_full_speed) {
+                    const uint64_t now_audio_tick = SDL_GetPerformanceCounter();
+                    double real_dt = base_frame_sec / eff_speed;
+                    if (audio_clock_synced) {
+                        const double raw_dt = static_cast<double>(now_audio_tick - prev_audio_tick)
+                                            / static_cast<double>(perf_freq);
+                        real_dt = std::clamp(raw_dt, 0.004, 0.080);
+                    } else {
+                        audio_clock_synced = true;
+                        z80_time_debt_sec = 0.0;
+                        slowdown_audio_carry = 0.0;
+                    }
+                    prev_audio_tick = now_audio_tick;
+                    smoothed_real_dt = smoothed_real_dt * 0.80 + real_dt * 0.20;
+
+                    // Reconcile Z80 wall-clock debt immediately if this frame spiked (e.g. stage load!)
+                    const double stepped_z80_sec = z80_scale_est / hw::PgmMachine::kFrameRateHz;
+                    z80_time_debt_sec += (real_dt - stepped_z80_sec);
+                    if (z80_time_debt_sec > 0.0005) {
+                        const double catchup_sec = std::min(z80_time_debt_sec, 0.080);
+                        const int extra_z80 = static_cast<int>(catchup_sec * static_cast<double>(hw::PgmSoundSystem::kZ80ClockHz));
+                        if (extra_z80 > 0) {
+                            machine_.sound().run_z80_cycles(extra_z80);
+                        }
+                        z80_time_debt_sec -= catchup_sec;
+                    } else if (z80_time_debt_sec < -0.025) {
+                        z80_time_debt_sec = -0.025;
+                    }
+
+                    // Mix exact wall-clock 44.1 kHz samples + gentle cushion centering around ~2640 frames (~60ms)
+                    double target_f = real_dt * static_cast<double>(hw::PgmSoundSystem::kOutputRateHz)
+                                    + slowdown_audio_carry;
                     const size_t q_frames = audio_ring.buffered_frames();
-                    if (q_frames < 1280u)      target_f += 6.0;
-                    else if (q_frames > 4096u) target_f -= 6.0;
+                    if (q_frames < 1800u)      target_f += 10.0;
+                    else if (q_frames < 2300u) target_f += 3.0;
+                    else if (q_frames > 4400u) target_f -= 10.0;
+                    else if (q_frames > 3400u) target_f -= 3.0;
+
                     int n_samples = static_cast<int>(target_f);
                     slowdown_audio_carry = target_f - static_cast<double>(n_samples);
-                    n_samples = std::clamp(n_samples, 256, kAudioSamplesPerFrame * 2);
+                    n_samples = std::clamp(n_samples, 128, 4096);
 
                     extra_audio.resize(static_cast<size_t>(n_samples) * 2u);
                     machine_.sound().mix_audio(extra_audio.data(), n_samples);
@@ -2048,11 +2083,18 @@ int ShellApp::run() {
                     }
                     audio_ring.push(extra_audio.data(), extra_audio.size());
                 } else {
+                    audio_clock_synced = false;
+                    z80_time_debt_sec = 0.0;
                     slowdown_audio_carry = 0.0;
                     machine_.sound().mix_audio(frame_audio.data(), kAudioSamplesPerFrame);
                 }
             }
             fps_frames++;
+        } else {
+            audio_clock_synced = false;
+            z80_time_debt_sec = 0.0;
+            slowdown_audio_carry = 0.0;
+            prev_audio_tick = SDL_GetPerformanceCounter();
         }
 
         tracker.update(machine_, measured_fps, is_native);

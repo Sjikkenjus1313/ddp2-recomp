@@ -300,7 +300,7 @@ public:
             return kBlPace[static_cast<int>(diff) & 3];
         }
         if (game_mode == GameMode::DeathLabel) {
-            static constexpr double kDlPace[4] = { 1.12, 1.16, 1.22, 1.28 };
+            static constexpr double kDlPace[4] = { 1.08, 1.12, 1.16, 1.20 };
             return kDlPace[static_cast<int>(diff) & 3];
         }
         return 1.0;

@@ -525,7 +525,7 @@ void PgmMachine::run_frame(double z80_speed_scale) {
     constexpr int kSlicesPerLine     = 4;
     constexpr int kM68kSlice         = kM68kCyclesPerLine / kSlicesPerLine;
     constexpr int kArm7Slice         = kArm7CyclesPerLine / kSlicesPerLine;
-    const double  clamped_z80_scale  = std::clamp(z80_speed_scale, 0.5, 2.0);
+    const double  clamped_z80_scale  = std::clamp(z80_speed_scale, 0.35, 3.5);
     const double  z80_slice_f        = (static_cast<double>(kZ80CyclesPerLine) / kSlicesPerLine) * clamped_z80_scale;
     double        z80_accum          = 0.0;
 

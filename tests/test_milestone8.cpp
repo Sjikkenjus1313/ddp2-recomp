@@ -463,15 +463,15 @@ void test_cave_slowdown_controller() {
         const double sp = ctl.update(200, true, true, GameMode::Arcade, SlowdownMode::AutoCave);
         EXPECT(sp == 1.0);
     }
-    // Death Label VeryHard on light/medium wave (80 sprites) -> stays in intense +28% TURBO!
+    // Death Label VeryHard on light/medium wave (80 sprites) -> stays in intense +20% TURBO!
     ctl.reset();
     double sp_turbo = 1.0;
     for (int i = 0; i < 60; ++i) {
         sp_turbo = ctl.update(80, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_turbo >= 1.25 && sp_turbo <= 1.29);
+    EXPECT(sp_turbo >= 1.18 && sp_turbo <= 1.21);
     EXPECT(ctl.turbo_active());
-    EXPECT(ctl.turbo_percent() >= 25);
+    EXPECT(ctl.turbo_percent() >= 18);
 
     // Black Label + AutoCave under massive bullet curtain (225 sprites + boss) -> smooth slowdown ~0.78
     ctl.reset();
@@ -490,20 +490,20 @@ void test_cave_slowdown_controller() {
     }
     EXPECT(sp_dl >= 0.70 && sp_dl <= 0.75);
 
-    // Clear bullets -> smoothly recovers back to Death Label Turbo pace (~1.28)
+    // Clear bullets -> smoothly recovers back to Death Label Turbo pace (~1.20)
     double sp_rec = sp_dl;
     for (int i = 0; i < 100; ++i) {
         sp_rec = ctl.update(20, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_rec > 1.25);
+    EXPECT(sp_rec > 1.18);
 
-    // SlowdownMode::Off in Death Label Normal -> keeps +16% Death Label base pace with zero slowdown
+    // SlowdownMode::Off in Death Label Normal -> keeps +12% Death Label base pace with zero slowdown
     ctl.reset();
     double sp_off = 1.0;
     for (int i = 0; i < 40; ++i) {
         sp_off = ctl.update(250, true, true, GameMode::DeathLabel, SlowdownMode::Off, GameDifficulty::Normal);
     }
-    EXPECT(sp_off >= 1.15 && sp_off <= 1.17);
+    EXPECT(sp_off >= 1.11 && sp_off <= 1.13);
     std::cout << "  [PASS] Audio-decoupled CaveSlowdownController (Death Label Turbo + high-threshold CAVE slowdown)\n";
 }
 
