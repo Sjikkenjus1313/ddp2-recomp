@@ -13,7 +13,7 @@ constexpr uint32_t kAddrInGameActive = 0x815A6Eu; // 0x0101 while P1 is in gamep
 constexpr uint32_t kAddrShotPower    = 0x81260Bu; // 0..3 (LV 1..LV 4 MAX)
 constexpr uint32_t kAddrBombStock    = 0x81260Fu; // 0..5 in Bomb Style (0x40 in Energy Style)
 constexpr uint32_t kAddrEnergyGauge  = 0x815A20u; // u32 0..0x10000
-constexpr uint32_t kAddrLivesLeft    = 0x815A72u; // u8
+constexpr uint32_t kAddrLivesLeft    = 0x815A74u; // u8 live reserve ships (0x815A72 is Fighter IDTYPE!)
 
 std::string format_mtime(const std::filesystem::path& p) {
     std::error_code ec;

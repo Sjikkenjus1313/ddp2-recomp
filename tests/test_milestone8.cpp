@@ -86,7 +86,57 @@ void check_all_utf8_glyphs_present(const char* s, const char* context) {
 }
 
 void test_cross_version_ram_autocalibration() {
-    // Test BOTH v1.01 (+shifted) and v1.00 (-shifted) synthetic RAM layouts!
+    // 1. Verify hardware-calibrated built-in V1.01 & V1.00 RAM maps (identical layout, verified from live savestates!)
+    for (GameVersion ver : { GameVersion::V101, GameVersion::V100 }) {
+        const Ddp2RamMap vm = default_ddp2_ram_map(ver);
+        EXPECT(vm.calibrated && !vm.needs_runtime_calibration);
+        EXPECT(vm.p1_block_verified && vm.weapon_block_verified && vm.entity_table_verified && vm.operator_nvram_verified);
+        EXPECT(vm.energy_off == 0x15922u);
+        EXPECT(vm.score_off == 0x1593Au);
+        EXPECT(vm.chain_off == 0x1594Eu);
+        EXPECT(vm.boss_active_off == 0x1596Au);
+        EXPECT(vm.player_active_off == 0x15970u);
+        EXPECT(vm.lives_off == 0x15976u);
+        EXPECT(vm.stage_start_score_off == 0x15980u);
+        EXPECT(vm.style_flag_off == 0x125FEu);
+        EXPECT(vm.power_off == 0x12609u);
+        EXPECT(vm.bombs_off == 0x1260Du);
+        EXPECT(vm.entity_table_off == 0x0EFE0u);
+        EXPECT(vm.boss_ptr_table_off == 0x16394u);
+        EXPECT(vm.operator_base_off == 0x03800u && vm.operator_diff_off == 0x03807u);
+
+        // Regression test for CFIGHTER.C:222 ((UINT)IDTYPE < MAX_FIGTYPE):
+        // Setting starting_lives = 5 in Death Label MUST NOT touch lives_off - 2 (IDTYPE = 2)!
+        hw::PgmMachine mach;
+        for (uint32_t i = 0; i < 6u; ++i) mach.bus_write8(0x803800u + i, 0x01u);
+        mach.bus_write8(0x803806u, 0x00u);
+        mach.bus_write8(0x803807u, 0x01u);
+        mach.bus_write8(0x803808u, 0x03u);
+        mach.bus_write8(0x800000u + vm.lives_off - 2u, 2u); // Fighter IDTYPE = 2 (Type-C)
+        mach.bus_write8(0x800000u + vm.lives_off, 2u);      // Default 2 reserve lives
+
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::DeathLabel;
+        cfg.difficulty = GameDifficulty::VeryHard;
+        cfg.starting_lives = 5;
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.score = 0ull;
+        tel.stage = 1;
+        tel.lives = 2;
+
+        eng.tick(mach, tel, vm, cfg);
+        EXPECT(mach.main_ram()[0x03807u] == 3u);            // Operator Hardest
+        EXPECT(mach.main_ram()[0x03808u] == 5u);            // Operator Starting Lives = 5
+        EXPECT(mach.main_ram()[vm.lives_off] == 4u);        // 4 live reserve ships
+        EXPECT(mach.main_ram()[vm.lives_off - 2u] == 2u);   // Fighter IDTYPE untouched (must stay < 3!)
+    }
+
+    // 2. Test fallback runtime auto-calibrator on hypothetical shifted RAM layouts!
     struct Case {
         GameVersion ver;
         uint32_t p1_base;
@@ -101,8 +151,18 @@ void test_cross_version_ram_autocalibration() {
     };
 
     for (const auto& c : cases) {
-        Ddp2RamMap m = default_ddp2_ram_map(c.ver);
-        EXPECT(m.needs_runtime_calibration);
+        Ddp2RamMap m{};
+        m.calibrated = true;
+        m.needs_runtime_calibration = true;
+        m.score_bcd = true;
+        m.energy_32bit = true;
+        m.energy_max = 0x10000u;
+        m.chain_bcd = true;
+        m.entity_stride = 0x192u;
+        m.entity_count = 16u;
+        m.entity_hp_field = 0xC6u;
+        m.midboss_hp_threshold = 8000;
+        m.operator_base_off = 0x03800u;
 
         std::array<uint8_t, 0x20000> ram{};
         // Populate Operator NVRAM signature

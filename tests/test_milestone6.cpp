@@ -106,7 +106,7 @@ void test_replay_and_practice_presets() {
     ddp2::practice_apply_full_lives(m);
     DDP2_CHECK(m.main_ram()[0x1260Bu] == 3u);
     DDP2_CHECK(m.main_ram()[0x1260Fu] == 5u);
-    DDP2_CHECK(m.main_ram()[0x15A72u] == 5u);
+    DDP2_CHECK(m.main_ram()[0x15A74u] == 5u);
 
     const auto pdir = std::filesystem::temp_directory_path() / "ddp2_m6_practice";
     std::error_code ec;
