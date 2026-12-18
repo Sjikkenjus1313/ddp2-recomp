@@ -608,6 +608,93 @@ void test_v13_localization_and_cjk_coverage() {
     std::cout << "  [PASS] 5-language localization, 10 About pages, zero missing CJK glyphs & config roundtrip\n";
 }
 
+void test_tx_hud_exact_lives_bombs_energy() {
+    Ddp2TelemetryTracker trk;
+    Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+    trk.init(map, {});
+
+    std::array<uint8_t, 0x20000> ram{};
+    ram[map.player_active_off]     = 0x01u;
+    ram[map.player_active_off + 1] = 0x01u;
+    ram[map.lives_off]             = 3u;     // Stale RAM lives = 3 (should be overridden by exact TX HUD!)
+    ram[map.style_flag_off + 1]    = 0x01u;  // Bomb Style
+    ram[map.bombs_off]             = 5u;     // Stale RAM max bombs = 5 (should be overridden by exact TX HUD!)
+
+    trk.update_from_ram(ram, 32, 4, 59.19, true, 100.0);
+    EXPECT(trk.telemetry().in_game);
+    EXPECT(trk.telemetry().lives == 3);
+    EXPECT(trk.telemetry().bombs == 5);
+
+    std::array<uint16_t, 0x2000 / 2> tx{};
+    auto set_tx = [&](int col, int row, uint16_t tile) {
+        tx[static_cast<size_t>((row * 64 + col) * 2)] = tile;
+    };
+
+    // Without P1 "1P" HUD header, sync_from_tx_hud leaves RAM values untouched
+    trk.sync_from_tx_hud(tx);
+    EXPECT(trk.telemetry().lives == 3);
+    EXPECT(trk.telemetry().bombs == 5);
+
+    // Draw P1 "1P" header at cols 53..54, rows 0..2
+    set_tx(53, 0, 0xC268u); set_tx(53, 1, 0xC26Au); set_tx(53, 2, 0xC26Cu);
+    set_tx(54, 0, 0xC269u); set_tx(54, 1, 0xC26Bu); set_tx(54, 2, 0xC26Du);
+
+    // Draw 2 reserve ships (rows 1..4) and 3 full bombs + 2 empty bombs (rows 2..10)
+    auto set_ship = [&](int slot, bool present) {
+        const int r = 1 + slot * 2;
+        set_tx(49, r, present ? 0xC280u : 0x0000u);
+        set_tx(50, r, present ? 0xC281u : 0x0000u);
+        set_tx(51, r, present ? 0xC282u : 0x0000u);
+        set_tx(49, r + 1, present ? 0xC283u : 0x0000u);
+        set_tx(50, r + 1, present ? 0xC284u : 0x0000u);
+        set_tx(51, r + 1, present ? 0xC285u : 0x0000u);
+    };
+    set_ship(0, true);
+    set_ship(1, true);
+    set_tx(1, 1, 0xC2A2u);
+    set_tx(1, 2, 0xC2BCu);
+    set_tx(1, 4, 0xC2BCu);
+    set_tx(1, 6, 0xC2BCu);
+    set_tx(1, 8, 0xC2C0u);
+    set_tx(1, 10, 0xC2C0u);
+    set_tx(1, 12, 0xC2A4u);
+
+    trk.sync_from_tx_hud(tx);
+    EXPECT(!trk.telemetry().is_energy_style);
+    EXPECT(trk.telemetry().lives == 2);
+    EXPECT(trk.telemetry().bombs == 3);
+    EXPECT(trk.telemetry().energy_pct == 0);
+
+    // Lose both reserve ships -> 0 (LAST SHIP), drop 2 bombs -> 1 bomb left
+    set_ship(1, false);
+    set_ship(0, false);
+    set_tx(1, 6, 0xC2C0u);
+    set_tx(1, 4, 0xC2C0u);
+    trk.sync_from_tx_hud(tx);
+    EXPECT(trk.telemetry().lives == 0);
+    EXPECT(trk.telemetry().bombs == 1);
+
+    // Switch TX bar to Energy Style (25/64 px = 39%, matches real v102_s0_en savestate!)
+    set_tx(1, 1, 0xC286u);
+    set_tx(1, 2, 0xC288u);
+    set_tx(1, 3, 0xC2A2u);
+    set_tx(1, 4, 0xC2B6u); // 8 px
+    set_tx(1, 5, 0xC2B6u); // 8 px
+    set_tx(1, 6, 0xC2B6u); // 8 px
+    set_tx(1, 7, 0xC2A8u); // 1 px -> total 25/64 = 39%
+    set_tx(1, 8, 0xC2A6u);
+    set_tx(1, 9, 0xC2A6u);
+    set_tx(1, 10, 0xC2A6u);
+    set_tx(1, 11, 0xC2A6u);
+    set_tx(1, 12, 0xC2A4u);
+    trk.sync_from_tx_hud(tx);
+    EXPECT(trk.telemetry().is_energy_style);
+    EXPECT(trk.telemetry().bombs == 0);
+    EXPECT(trk.telemetry().energy_pct == 39);
+
+    std::cout << "  [PASS] Exact IGS023 TX HUD telemetry sync (lives, bombs, Energy Style)\n";
+}
+
 } // namespace
 
 int main() {
@@ -617,6 +704,7 @@ int main() {
     test_cave_slowdown_controller();
     test_arrange_audio_wav_player();
     test_v13_localization_and_cjk_coverage();
+    test_tx_hud_exact_lives_bombs_energy();
     if (g_failures > 0) {
         std::fprintf(stderr, "[FAIL] Milestone 8 (v1.3) tests had %d failure(s).\n", g_failures);
         return 1;

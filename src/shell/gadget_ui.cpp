@@ -206,25 +206,29 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         }
         gad_text(buf, W, H, 28, 496, ptxt, (pneed <= 0) ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Medium);
 
-        // Recessed Armored LIVES Bay with crisp HiDPI fighter icons
-        const int total_ships = tel.lives + 1;
+        // Recessed Armored LIVES Bay — exact 1:1 match with game-screen reserve ship icons!
+        const int reserve_ships = std::max(0, tel.lives);
+        const bool last_ship = (reserve_ships == 0);
         fill_vgrad(buf, W, H, 28, 522, W - 56, 44,
-                   (total_ships <= 1) ? 0xFF34141Cu : 0xFF122C26u,
-                   (total_ships <= 1) ? 0xFF1C0A0Eu : 0xFF081814u);
+                   last_ship ? 0xFF34141Cu : 0xFF122C26u,
+                   last_ship ? 0xFF1C0A0Eu : 0xFF081814u);
         draw_rect_outline_argb(buf, W, H, 28, 522, W - 56, 44,
-                               (total_ships <= 1) ? Theme::kCrimson : Theme::kAmber);
+                               last_ship ? Theme::kCrimson : Theme::kAmber);
         gad_text(buf, W, H, 40, 537, tr(StrId::GadLives, lang), Theme::kAmberBright, HiFontSize::Large);
-        const int icons_shown = std::min(total_ships, 6);
-        for (int s = 0; s < icons_shown; ++s) {
-            draw_mini_ship_icon(buf, W, H, 134 + s * 36, 535,
-                                (total_ships <= 1) ? Theme::kCrimson : Theme::kAmberBright,
-                                (total_ships <= 1) ? 0xFFFF8888u : Theme::kCyan);
+        if (last_ship) {
+            gad_text(buf, W, H, 152, 537, "LAST SHIP", Theme::kCrimson, HiFontSize::Large);
+        } else {
+            const int icons_shown = std::min(reserve_ships, 6);
+            for (int s = 0; s < icons_shown; ++s) {
+                draw_mini_ship_icon(buf, W, H, 134 + s * 36, 535,
+                                    Theme::kAmberBright, Theme::kCyan);
+            }
         }
         char scnt[24];
-        std::snprintf(scnt, sizeof(scnt), "x%d", total_ships);
+        std::snprintf(scnt, sizeof(scnt), "x%d", reserve_ships);
         const int sw = measure_hi_text(scnt, HiFontSize::Large);
         gad_text(buf, W, H, W - 40 - sw, 537, scnt,
-                 (total_ships <= 1) ? Theme::kCrimson : Theme::kEmerald, HiFontSize::Large);
+                 last_ship ? Theme::kCrimson : Theme::kEmerald, HiFontSize::Large);
 
         // Beveled Bomb Cells (0..5) — Active in Bomb Style; dimmed OFF in Energy Style
         gad_text(buf, W, H, 28, 582, tr(StrId::GadBombs, lang),

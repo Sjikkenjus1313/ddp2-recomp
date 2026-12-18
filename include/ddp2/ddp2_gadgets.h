@@ -164,6 +164,9 @@ public:
     void update_from_ram(const std::array<uint8_t, 0x20000>& ram,
                          int sprite_count, int active_voices,
                          double fps, bool is_native, double native_ratio);
+    /// Synchronize exact P1 reserve lives, bomb stock, style, and Energy bar directly from
+    /// IGS023 TX layer VRAM (guaranteed 1:1 match with the game screen across v100/v101/v102!).
+    void sync_from_tx_hud(const std::array<uint16_t, 0x2000 / 2>& tx);
     void set_slowdown_pct(int pct) { tel_.slowdown_pct = pct; }
     void set_speed_hud(int slow_pct, int turbo_pct) { tel_.slowdown_pct = slow_pct; tel_.turbo_pct = turbo_pct; }
 

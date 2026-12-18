@@ -67,6 +67,7 @@ public:
     };
 
     const uint32_t* framebuffer_argb() const { return framebuffer_.data(); }
+    const std::array<uint16_t, 0x2000 / 2>& tx_videoram() const { return tx_videoram_; }
     int last_sprite_count() const { return last_sprite_count_; }
     uint16_t ctrl_reg() const { return ctrl_; }
     std::vector<SpriteBox> active_sprite_boxes() const;

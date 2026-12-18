@@ -163,8 +163,13 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                                ? ("STAGE " + std::to_string(v.telemetry.stage) + " - " + ddp2_stage_name(v.telemetry.stage)).substr(0, 22)
                                : "---", Theme::kAmberBright);
         kv("SCORE",        fmt_score(v.telemetry.score), Theme::kTextHi);
-        kv("LIVES / BOMBS", std::to_string(v.telemetry.lives + 1) + " SHIPS  /  " + std::to_string(v.telemetry.bombs) + " BOMBS",
-                           Theme::kCyan);
+        const std::string lives_str = (v.telemetry.lives <= 0)
+            ? std::string("0 (LAST)")
+            : (std::to_string(v.telemetry.lives) + " RES");
+        const std::string weapon_str = v.telemetry.is_energy_style
+            ? ("ENERGY " + std::to_string(v.telemetry.energy_pct) + "%")
+            : (std::to_string(v.telemetry.bombs) + " BOMBS");
+        kv("LIVES / BOMBS", lives_str + "  /  " + weapon_str, Theme::kCyan);
         kv("ACTIVE SLOT",  "SLOT " + std::to_string(v.active_slot) +
                            (v.slots[static_cast<size_t>(v.active_slot)].exists ? " [SAVED]" : " [EMPTY]"),
                            v.slots[static_cast<size_t>(v.active_slot)].exists ? Theme::kEmerald : Theme::kTextDim);

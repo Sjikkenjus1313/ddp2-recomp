@@ -775,10 +775,85 @@ bool Ddp2TelemetryTracker::auto_calibrate_from_ram(const std::array<uint8_t, 0x2
 
     map_.calibrated = true;
     map_.needs_runtime_calibration = !(p1_block_locked_ && wpn_block_locked_);
-    map_.auto_calibrated = p1_block_locked_;
+    if (updated) {
+        map_.auto_calibrated = true;
+    }
     tel_.ram_calibrated = true;
     tel_.ram_auto_calibrated = map_.auto_calibrated;
     return updated;
+}
+
+void Ddp2TelemetryTracker::sync_from_tx_hud(const std::array<uint16_t, 0x2000 / 2>& tx) {
+    // Hardware-verified across V1.00 (Japan), V1.01 (World), and V1.02 (World, Bomb & Energy Style):
+    // IGS023 TX tilemap (64x32 tiles, 2 words/tile, rotated 90 deg CCW):
+    //  - Col 53..54, Rows 0..2 : "1P" header (0xC268/0xC26A/0xC26C & 0xC269/0xC26B/0xC26D)
+    //  - Col 49..51, Rows 1..10: 5 reserve ship icon slots (each 3x2 tiles in 0xC2xx; rows 11+ are 0xC3xx)
+    //  - Col 01..02, Rows 1..12: P1 Bomb/Energy bar (Row 12 = 0xC2A4 right cap):
+    //      * Bomb Style  (Row 1 == 0xC2A2): 5 slots at rows 2,4,6,8,10 (0xC2BC = full, 0xC2C0 = empty)
+    //      * Energy Style(Row 3 == 0xC2A2): 8 tiles at rows 4..11 (0xC2A6..0xC2B6 = 0..8 px each, 64px max)
+    auto tx_tile = [&](int col, int row) -> uint16_t {
+        return tx[static_cast<size_t>((row * 64 + col) * 2)];
+    };
+
+    const bool p1_hud_visible =
+        (tx_tile(53, 0) == 0xC268u) &&
+        (tx_tile(53, 1) == 0xC26Au) &&
+        (tx_tile(53, 2) == 0xC26Cu) &&
+        (tx_tile(54, 0) == 0xC269u) &&
+        (tx_tile(54, 1) == 0xC26Bu) &&
+        (tx_tile(54, 2) == 0xC26Du);
+    if (!p1_hud_visible) return;
+
+    // 1. Exact Game-Screen Reserve Lives (0..5 icons drawn at col 49..51, rows 1..10)
+    int tx_lives = 0;
+    for (int slot = 0; slot < 5; ++slot) {
+        const int r = 1 + slot * 2;
+        const uint16_t t49  = tx_tile(49, r);
+        const uint16_t t50  = tx_tile(50, r);
+        const uint16_t t51  = tx_tile(51, r);
+        const uint16_t t49b = tx_tile(49, r + 1);
+        if ((t49  & 0xFF00u) == 0xC200u &&
+            (t50  & 0xFF00u) == 0xC200u &&
+            (t51  & 0xFF00u) == 0xC200u &&
+            (t49b & 0xFF00u) == 0xC200u) {
+            ++tx_lives;
+        }
+    }
+    // Preserve >5 reserve counts if the 5-icon HUD bar is saturated from extra extends
+    tel_.lives = (tx_lives == 5 && tel_.lives > 5) ? tel_.lives : tx_lives;
+
+    // 2. Exact Game-Screen Style, Bomb Stock (0..5) & Energy Gauge (0..100%)
+    if (tx_tile(1, 12) == 0xC2A4u) {
+        if (tx_tile(1, 1) == 0xC2A2u) {
+            int tx_bombs = 0;
+            for (int slot = 0; slot < 5; ++slot) {
+                const uint16_t tb = tx_tile(1, 2 + slot * 2);
+                if (tb == 0xC2BCu) {
+                    ++tx_bombs;
+                }
+            }
+            tel_.is_energy_style = false;
+            tel_.bombs = tx_bombs;
+            tel_.energy_pct = 0;
+        } else if (tx_tile(1, 3) == 0xC2A2u) {
+            tel_.is_energy_style = true;
+            tel_.bombs = 0;
+            int px = 0;
+            bool all_bar_tiles = true;
+            for (int r = 4; r <= 11; ++r) {
+                const uint16_t te = tx_tile(1, r);
+                if (te >= 0xC2A6u && te <= 0xC2B7u) {
+                    px += static_cast<int>((te - 0xC2A6u) / 2u);
+                } else {
+                    all_bar_tiles = false;
+                    break;
+                }
+            }
+            if (all_bar_tiles) {
+                tel_.energy_pct = std::clamp((px * 100 + 32) / 64, 0, 100);
+            }
+        }
+    }
 }
 
 void Ddp2TelemetryTracker::update(const hw::PgmMachine& machine, double fps, bool is_native) {
@@ -786,6 +861,9 @@ void Ddp2TelemetryTracker::update(const hw::PgmMachine& machine, double fps, boo
                     machine.video().last_sprite_count(),
                     machine.sound().active_voices(),
                     fps, is_native, machine.native_ratio_percent());
+    if (tel_.in_game) {
+        sync_from_tx_hud(machine.video().tx_videoram());
+    }
 }
 
 void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& ram,
@@ -805,14 +883,12 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         return;
     }
 
-    // Cross-version runtime RAM auto-calibrator (v1.01, v1.00, and any shifted region revision!):
-    // - Runs proactively until BOTH Player Block AND Weapon Block lock!
-    // - Also runs automatically as a safety net on any version if default player_active stays 0
-    //   while sprites are actively rendering on screen.
+    // Cross-version runtime RAM auto-calibrator (safety net for any shifted/unknown revision):
+    // Skipped when all built-in blocks are already locked & verified (v1.00 / v1.01 / v1.02).
     const bool default_active_now = (map_.player_active_off != 0u) &&
                                     (ram_be16(ram, map_.player_active_off) != 0u);
-    if (map_.needs_runtime_calibration || !wpn_block_locked_ ||
-        (!default_active_now && !prev_in_game_ && sprite_count >= 12)) {
+    if (map_.needs_runtime_calibration || !p1_block_locked_ || !wpn_block_locked_ ||
+        (!default_active_now && !prev_in_game_ && sprite_count >= 12 && !map_.operator_nvram_verified)) {
         if ((autocal_scan_counter_++ % 10u) == 0u || !p1_block_locked_) {
             auto_calibrate_from_ram(ram);
         }
@@ -916,7 +992,21 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
             tel_.lives = std::clamp(static_cast<int>(ram_u8(ram, map_.lives_off)), 0, 9);
         }
         if (map_.bombs_off) {
-            tel_.bombs = is_energy_style ? 0 : std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
+            if (is_energy_style) {
+                tel_.bombs = 0;
+            } else {
+                int b1 = std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
+                // In live CFIGHTER RAM (preceded by 0x012C at bombs_off-7), bombs_off & bombs_off+2
+                // hold (max, cur) or (cur, max) -> taking min() guarantees cur_bombs <= max_bombs!
+                if (map_.bombs_off >= 7u && map_.bombs_off + 2u < 0x20000u &&
+                    ram_be16(ram, map_.bombs_off - 7u) == 0x012Cu) {
+                    const uint8_t raw_b2 = ram_u8(ram, map_.bombs_off + 2u);
+                    if (raw_b2 <= 5u) {
+                        b1 = std::min(b1, static_cast<int>(raw_b2));
+                    }
+                }
+                tel_.bombs = b1;
+            }
         }
     }
     if (map_.energy_off) {
@@ -1390,10 +1480,14 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         // Death Label Easy/Normal & Overdrive Very Hard start with 2 stock bombs.
         // Strictly requires weapon_block_verified (never writes to uncalibrated v1.01/v1.00 RAM!).
         if ((is_death_label || (use_recomp_rules && cfg.difficulty == GameDifficulty::VeryHard)) &&
-            map.weapon_block_verified && map.bombs_off != 0u && tel.score < 50000ull) {
-            if (ram_u8(ram, map.bombs_off) == 3u) {
+            map.weapon_block_verified && map.bombs_off != 0u && !tel.is_energy_style && tel.score < 50000ull) {
+            const uint8_t cur_b = ram_u8(ram, map.bombs_off);
+            if (cur_b >= 3u && cur_b <= 5u) {
                 const uint8_t target_bombs = (is_death_label && cfg.difficulty >= GameDifficulty::Hard) ? 1u : 2u;
                 machine.bus_write8(0x800000u + map.bombs_off, target_bombs);
+                if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) == cur_b) {
+                    machine.bus_write8(0x800000u + map.bombs_off + 2u, target_bombs);
+                }
             }
         }
     } else {
@@ -1418,6 +1512,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 if (cur_b < 5u) {
                     const uint8_t next_b = static_cast<uint8_t>(std::min<int>(5, static_cast<int>(cur_b) + 2));
                     machine.bus_write8(0x800000u + map.bombs_off, next_b);
+                    if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) == cur_b) {
+                        machine.bus_write8(0x800000u + map.bombs_off + 2u, next_b);
+                    }
                     ev.arrange_bomb_refilled = true;
                 }
             }
