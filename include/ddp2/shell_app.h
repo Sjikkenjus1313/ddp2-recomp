@@ -11,9 +11,9 @@
 namespace ddp2 {
 
 struct ShellConfig {
-    bool tate_mode = true;            // Default vertical (270 deg CCW) for DoDonPachi II
+    bool tate_mode = false;           // false = Landscape (Horizontal monitor, upright 224x448); true = TATE (Vertical monitor, 448x224)
     TateRotation tate_rotation = TateRotation::Ccw270;
-    int  scale = 2;                   // 2x -> 448x896 TATE or 896x448 Landscape
+    int  scale = 2;                   // 2x -> 448x896 Landscape or 896x448 TATE
     bool fullscreen = true;           // Start directly in Fullscreen Desktop mode
     int  display_zoom_percent = 100;  // Cave X360-style screen size (75..150%, aspect locked)
     bool arcade_aspect = true;        // true = 3:4 Arcade CRT (TATE) / 4:3, false = 1:2 / 2:1 raw pixel
@@ -70,7 +70,7 @@ private:
     ShellConfig config_;
     hw::PgmMachine machine_;
 
-    bool tate_mode_ = true;
+    bool tate_mode_ = false;
     TateRotation tate_rotation_ = TateRotation::Ccw270;
     bool integer_scaling_ = false;
     bool fullscreen_ = true;

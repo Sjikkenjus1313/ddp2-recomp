@@ -125,7 +125,10 @@ void draw_steel_footer(uint32_t* buf, int w, int h, const std::string& text, uin
 /// Draw the 3D glowing holographic Bee Storm Delta Fighter inside the briefing CRT panel.
 void draw_briefing_fighter(uint32_t* buf, int w, int h, int cx, int cy);
 
-/// Draw a segmented tactical progress / zoom / volume slider bar.
+/// Draw a downscaled 3D metallic Bee Storm Delta Fighter icon (for M2 sidebar LIVES bay).
+void draw_mini_fighter_3d(uint32_t* buf, int w, int h, int cx, int cy, int dst_w = 34, int dst_h = 38);
+
+/// Draw a 3D machined gunmetal + glowing segmented tactical progress / zoom / volume slider bar.
 void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
                      float frac, uint32_t fill_col, uint32_t bg_col = 0xFF071613u);
 

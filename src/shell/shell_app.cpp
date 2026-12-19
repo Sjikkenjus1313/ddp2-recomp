@@ -151,15 +151,12 @@ void rotate_270_ccw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
     }
 }
 
-void rotate_90_cw(const uint32_t* src_448x224, uint32_t* dst_224x448) {
+void rotate_180(const uint32_t* src_448x224, uint32_t* dst_448x224) {
     constexpr int W = hw::Igs023Video::kWidth;  // 448
     constexpr int H = hw::Igs023Video::kHeight; // 224
-    for (int oy = 0; oy < W; ++oy) {
-        const int sx = oy;
-        uint32_t* row = dst_224x448 + static_cast<size_t>(oy) * H;
-        for (int ox = 0; ox < H; ++ox) {
-            row[ox] = src_448x224[static_cast<size_t>(H - 1 - ox) * W + sx];
-        }
+    constexpr size_t kPixels = static_cast<size_t>(W) * static_cast<size_t>(H);
+    for (size_t i = 0; i < kPixels; ++i) {
+        dst_448x224[i] = src_448x224[kPixels - 1u - i];
     }
 }
 
@@ -171,18 +168,23 @@ void draw_outline_argb(uint32_t* buf, int w, int h, int x, int y, int rw, int rh
     fill_rect_argb(buf, w, h, x + rw - 1, y, 1, rh, col);
 }
 
-void draw_hitbox_overlay(uint32_t* buf, int dw, int dh, bool tate,
+void draw_hitbox_overlay(uint32_t* buf, int dw, int dh, bool upright_224x448, bool tate_flip_180,
                          const std::vector<hw::Igs023Video::SpriteBox>& boxes) {
     for (const auto& b : boxes) {
         if (b.w <= 0 || b.h <= 0) continue;
         if (b.w > 160 && b.h > 160) continue;
 
         int dx = 0, dy = 0, rw = 0, rh = 0;
-        if (tate) {
+        if (upright_224x448) {
             dx = b.y;
             dy = hw::Igs023Video::kWidth - (b.x + b.w);
             rw = b.h;
             rh = b.w;
+        } else if (tate_flip_180) {
+            dx = hw::Igs023Video::kWidth  - (b.x + b.w);
+            dy = hw::Igs023Video::kHeight - (b.y + b.h);
+            rw = b.w;
+            rh = b.h;
         } else {
             dx = b.x;
             dy = b.y;
@@ -456,6 +458,8 @@ struct PadState {
     SDL_GameController* controller = nullptr;
     SDL_Joystick* joystick = nullptr;
     SDL_JoystickID instance_id = -1;
+    std::array<int16_t, 16> raw_axis_rest{};
+    int raw_axis_count = 0;
 
     void close() {
         if (controller) {
@@ -466,6 +470,19 @@ struct PadState {
         }
         joystick = nullptr;
         instance_id = -1;
+        raw_axis_rest.fill(0);
+        raw_axis_count = 0;
+    }
+
+    void refresh_axis_rest() {
+        raw_axis_rest.fill(0);
+        raw_axis_count = 0;
+        if (!joystick) return;
+        SDL_JoystickUpdate();
+        raw_axis_count = std::min(16, SDL_JoystickNumAxes(joystick));
+        for (int a = 0; a < raw_axis_count; ++a) {
+            raw_axis_rest[static_cast<size_t>(a)] = SDL_JoystickGetAxis(joystick, a);
+        }
     }
 
     void try_open_index(int device_index) {
@@ -475,6 +492,7 @@ struct PadState {
             if (controller) {
                 joystick = SDL_GameControllerGetJoystick(controller);
                 instance_id = SDL_JoystickInstanceID(joystick);
+                refresh_axis_rest();
                 std::printf("[Input] GameController connected: %s\n", SDL_GameControllerName(controller));
                 std::fflush(stdout);
             }
@@ -482,6 +500,7 @@ struct PadState {
             joystick = SDL_JoystickOpen(device_index);
             if (joystick) {
                 instance_id = SDL_JoystickInstanceID(joystick);
+                refresh_axis_rest();
                 std::printf("[Input] Joystick connected: %s (%d axes, %d buttons, %d hats)\n",
                             SDL_JoystickName(joystick),
                             SDL_JoystickNumAxes(joystick),
@@ -500,32 +519,70 @@ struct PadState {
         }
     }
 
-    void merge_into(hw::PgmInputState& in, bool& rapid_fire_held, const InputRemapConfig& remap) const {
-        constexpr int16_t kDeadzone = 8000;
-        auto pad_pressed = [&](BindableAction a) -> bool {
-            const auto& b = remap.binding(a);
-            if (controller && b.pad_button >= 0 && b.pad_button < SDL_CONTROLLER_BUTTON_MAX) {
-                if (SDL_GameControllerGetButton(controller, static_cast<SDL_GameControllerButton>(b.pad_button))) {
-                    return true;
-                }
-            }
-            if (!controller && joystick && b.raw_joy_button >= 0 && b.raw_joy_button < SDL_JoystickNumButtons(joystick)) {
-                if (SDL_JoystickGetButton(joystick, b.raw_joy_button)) {
-                    return true;
-                }
+    bool is_pad_code_pressed(int pad_code) const {
+        if (!controller || pad_code < 0) return false;
+        if (pad_code < SDL_CONTROLLER_BUTTON_MAX) {
+            return SDL_GameControllerGetButton(controller, static_cast<SDL_GameControllerButton>(pad_code)) != 0;
+        }
+        if (pad_code == kPadTriggerLeft) {
+            return SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 10000;
+        }
+        if (pad_code == kPadTriggerRight) {
+            return SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 10000;
+        }
+        return false;
+    }
+
+    bool is_raw_joy_code_pressed(int raw_code) const {
+        if (controller || !joystick || raw_code < 0) return false;
+        if (raw_code < kRawJoyAxisBase) {
+            if (raw_code < SDL_JoystickNumButtons(joystick)) {
+                return SDL_JoystickGetButton(joystick, raw_code) != 0;
             }
             return false;
-        };
+        }
+        if (raw_code < kRawJoyHatBase) {
+            const int axis = (raw_code - kRawJoyAxisBase) / 2;
+            const bool neg = ((raw_code - kRawJoyAxisBase) & 1) != 0;
+            if (axis < 0 || axis >= SDL_JoystickNumAxes(joystick)) return false;
+            const int32_t val = static_cast<int32_t>(SDL_JoystickGetAxis(joystick, axis));
+            const int32_t rest = (axis < raw_axis_count) ? static_cast<int32_t>(raw_axis_rest[static_cast<size_t>(axis)]) : 0;
+            // Handle both centered axes (rest ~ 0) and DirectInput analog triggers (rest ~ -32768 or +32767)
+            if (rest < -20000) {
+                return !neg && (val > rest + 16000);
+            }
+            if (rest > 20000) {
+                return neg && (val < rest - 16000);
+            }
+            return neg ? (val < rest - 14000) : (val > rest + 14000);
+        }
+        if (raw_code <= kRawJoyHatBase + 3 && SDL_JoystickNumHats(joystick) > 0) {
+            const uint8_t hat = SDL_JoystickGetHat(joystick, 0);
+            static constexpr uint8_t kMask[4] = { SDL_HAT_UP, SDL_HAT_DOWN, SDL_HAT_LEFT, SDL_HAT_RIGHT };
+            return (hat & kMask[raw_code - kRawJoyHatBase]) != 0;
+        }
+        return false;
+    }
 
+    bool is_action_pressed(const InputRemapConfig& remap, BindableAction a) const {
+        const auto& b = remap.binding(a);
+        return is_pad_code_pressed(b.pad_button) || is_raw_joy_code_pressed(b.raw_joy_button);
+    }
+
+    void merge_into(hw::PgmInputState& in, bool& rapid_fire_held, const InputRemapConfig& remap) const {
+        constexpr int16_t kDeadzone = 8000;
         if (controller) {
             const int16_t lx = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
             const int16_t ly = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
-            const int16_t rt = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
             if (ly < -kDeadzone) in.p1_up    = true;
             if (ly >  kDeadzone) in.p1_down  = true;
             if (lx < -kDeadzone) in.p1_left  = true;
             if (lx >  kDeadzone) in.p1_right = true;
-            if (rt > 10000)      rapid_fire_held = true;
+            // Default RT convenience for Rapid-Fire ONLY when RT isn't explicitly bound to another action
+            if (!remap.is_pad_button_bound(kPadTriggerRight) &&
+                SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 10000) {
+                rapid_fire_held = true;
+            }
         } else if (joystick) {
             if (SDL_JoystickNumHats(joystick) > 0) {
                 const uint8_t hat = SDL_JoystickGetHat(joystick, 0);
@@ -544,16 +601,16 @@ struct PadState {
             }
         }
 
-        if (pad_pressed(BindableAction::Up))      in.p1_up = true;
-        if (pad_pressed(BindableAction::Down))    in.p1_down = true;
-        if (pad_pressed(BindableAction::Left))    in.p1_left = true;
-        if (pad_pressed(BindableAction::Right))   in.p1_right = true;
-        if (pad_pressed(BindableAction::ShotA))   in.p1_b1 = true;
-        if (pad_pressed(BindableAction::BombB))   in.p1_b2 = true;
-        if (pad_pressed(BindableAction::RapidC))  rapid_fire_held = true;
-        if (pad_pressed(BindableAction::OptionD)) { in.p1_b3 = true; in.p1_b4 = true; }
-        if (pad_pressed(BindableAction::Start))   in.p1_start = true;
-        if (pad_pressed(BindableAction::Coin))    in.coin1 = true;
+        if (is_action_pressed(remap, BindableAction::Up))      in.p1_up = true;
+        if (is_action_pressed(remap, BindableAction::Down))    in.p1_down = true;
+        if (is_action_pressed(remap, BindableAction::Left))    in.p1_left = true;
+        if (is_action_pressed(remap, BindableAction::Right))   in.p1_right = true;
+        if (is_action_pressed(remap, BindableAction::ShotA))   in.p1_b1 = true;
+        if (is_action_pressed(remap, BindableAction::BombB))   in.p1_b2 = true;
+        if (is_action_pressed(remap, BindableAction::RapidC))  rapid_fire_held = true;
+        if (is_action_pressed(remap, BindableAction::OptionD)) { in.p1_b3 = true; in.p1_b4 = true; }
+        if (is_action_pressed(remap, BindableAction::Start))   in.p1_start = true;
+        if (is_action_pressed(remap, BindableAction::Coin))    in.coin1 = true;
     }
 };
 
@@ -699,6 +756,13 @@ std::filesystem::path ShellApp::slot_path(int slot) const {
 
 int ShellApp::run() {
     SDL_SetMainReady();
+    // Enable full HIDAPI support for PS4/PS5 DualSense, Switch Pro, and modern XInput/DInput sticks
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+
     uint32_t init_flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_TIMER
                         | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER;
     if (config_.enable_audio) {
@@ -712,9 +776,12 @@ int ShellApp::run() {
     PadState pad;
     pad.scan_all();
 
+    // Landscape (tate_mode_ == false): upright 224x448 game on a normal horizontal monitor.
+    // TATE      (tate_mode_ == true) : sideways 448x224 output for physically rotated vertical monitors.
     auto compute_window_dims = [&](int& w, int& h) {
-        const int base_w = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
-        const int base_h = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
+        const bool upright = !tate_mode_;
+        const int base_w = upright ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
+        const int base_h = upright ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
         w = base_w * scale_;
         h = base_h * scale_;
     };
@@ -1269,7 +1336,9 @@ int ShellApp::run() {
                         compute_window_dims(win_w, win_h);
                         SDL_SetWindowSize(window, win_w, win_h);
                     }
-                    show_toast(tate_mode_ ? "DISPLAY: TATE" : "DISPLAY: LANDSCAPE");
+                    show_toast(tate_mode_
+                        ? (std::string("DISPLAY: TATE (") + tate_rotation_name(tate_rotation_) + ")")
+                        : "DISPLAY: LANDSCAPE");
                     break;
                 case 2:
                     tate_rotation_ = (tate_rotation_ == TateRotation::Ccw270) ? TateRotation::Cw90 : TateRotation::Ccw270;
@@ -1277,7 +1346,9 @@ int ShellApp::run() {
                     break;
                 case 3:
                     arcade_aspect_ = !arcade_aspect_;
-                    show_toast(arcade_aspect_ ? "ASPECT: 3:4 ARCADE CRT" : "ASPECT: 1:2 RAW PIXEL");
+                    show_toast(arcade_aspect_
+                        ? (tate_mode_ ? "ASPECT: 4:3 ARCADE CRT" : "ASPECT: 3:4 ARCADE CRT")
+                        : (tate_mode_ ? "ASPECT: 2:1 RAW PIXEL" : "ASPECT: 1:2 RAW PIXEL"));
                     break;
                 case 4:
                     display_zoom_percent_ = std::clamp(display_zoom_percent_ + delta, 75, 150);
@@ -1326,6 +1397,7 @@ int ShellApp::run() {
             } else if (pause_cursor >= 1 && pause_cursor <= static_cast<int>(kBindableActionCount)) {
                 remapping_active = true;
                 remapping_action = pause_cursor - 1;
+                pad.refresh_axis_rest();
             } else if (pause_cursor == static_cast<int>(kBindableActionCount) + 1) {
                 input_remap_.reset_defaults();
                 save_live_config();
@@ -1431,6 +1503,11 @@ int ShellApp::run() {
             execute_operator_action(op_sel);
         }
     };
+
+    bool prev_lt_down = false;
+    bool prev_rt_down = false;
+    int  prev_raw_axis_code[16]{};
+    for (int i = 0; i < 16; ++i) prev_raw_axis_code[i] = -1;
 
     while (running) {
         int cur_w = 0, cur_h = 0;
@@ -1570,12 +1647,56 @@ int ShellApp::run() {
                         save_live_config();
                         show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
                                    pad_button_display_name(input_remap_.binding(act).pad_button), kColGreen);
+                    } else if (ev.type == SDL_CONTROLLERAXISMOTION) {
+                        int trig_code = -1;
+                        if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT && ev.caxis.value > 14000) {
+                            trig_code = kPadTriggerLeft;
+                        } else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT && ev.caxis.value > 14000) {
+                            trig_code = kPadTriggerRight;
+                        }
+                        if (trig_code >= 0) {
+                            input_remap_.binding(act).pad_button = trig_code;
+                            remapping_active = false;
+                            save_live_config();
+                            show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
+                                       pad_button_display_name(trig_code), kColGreen);
+                        }
                     } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
                         input_remap_.binding(act).raw_joy_button = static_cast<int>(ev.jbutton.button);
                         remapping_active = false;
                         save_live_config();
                         show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
                                    raw_joy_button_display_name(input_remap_.binding(act).raw_joy_button), kColGreen);
+                    } else if (ev.type == SDL_JOYAXISMOTION && !pad.controller && pad.joystick) {
+                        const int axis = static_cast<int>(ev.jaxis.axis);
+                        const bool is_dir_action = (act == BindableAction::Up || act == BindableAction::Down ||
+                                                    act == BindableAction::Left || act == BindableAction::Right);
+                        if (axis >= 0 && axis < 16 && (axis >= 2 || is_dir_action)) {
+                            const int rest = static_cast<int>(pad.raw_axis_rest[axis]);
+                            const int val  = static_cast<int>(ev.jaxis.value);
+                            const int diff = val - rest;
+                            if (std::abs(diff) > 16000) {
+                                const int code = kRawJoyAxisBase + axis * 2 + (diff < 0 ? 1 : 0);
+                                input_remap_.binding(act).raw_joy_button = code;
+                                remapping_active = false;
+                                save_live_config();
+                                show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
+                                           raw_joy_button_display_name(code), kColGreen);
+                            }
+                        }
+                    } else if (ev.type == SDL_JOYHATMOTION && !pad.controller && pad.joystick) {
+                        int hcode = -1;
+                        if (ev.jhat.value & SDL_HAT_UP)         hcode = kRawJoyHatBase + 0;
+                        else if (ev.jhat.value & SDL_HAT_DOWN)  hcode = kRawJoyHatBase + 1;
+                        else if (ev.jhat.value & SDL_HAT_LEFT)  hcode = kRawJoyHatBase + 2;
+                        else if (ev.jhat.value & SDL_HAT_RIGHT) hcode = kRawJoyHatBase + 3;
+                        if (hcode >= 0) {
+                            input_remap_.binding(act).raw_joy_button = hcode;
+                            remapping_active = false;
+                            save_live_config();
+                            show_toast(std::string("BOUND ") + bindable_action_name(act) + " -> " +
+                                       raw_joy_button_display_name(hcode), kColGreen);
+                        }
                     }
                     continue;
                 }
@@ -1806,16 +1927,34 @@ int ShellApp::run() {
                 // ============================================================
                 // Live Gameplay Input & QoL Hotkeys
                 // ============================================================
+                auto dispatch_pad_hotkey = [&](int code) {
+                    if (code < 0) return;
+                    if (code == input_remap_.binding(BindableAction::QuickSave).pad_button) {
+                        do_save_state();
+                    } else if (code == input_remap_.binding(BindableAction::QuickLoad).pad_button) {
+                        do_load_state();
+                    } else if (code == input_remap_.binding(BindableAction::PracticeRestart).pad_button) {
+                        do_practice_restart();
+                    } else if (code == input_remap_.binding(BindableAction::PauseMenu).pad_button) {
+                        open_pause_menu();
+                    }
+                };
+                auto dispatch_raw_joy_hotkey = [&](int code) {
+                    if (code < 0) return;
+                    if (code == input_remap_.binding(BindableAction::QuickSave).raw_joy_button) {
+                        do_save_state();
+                    } else if (code == input_remap_.binding(BindableAction::QuickLoad).raw_joy_button) {
+                        do_load_state();
+                    } else if (code == input_remap_.binding(BindableAction::PracticeRestart).raw_joy_button) {
+                        do_practice_restart();
+                    } else if (code == input_remap_.binding(BindableAction::PauseMenu).raw_joy_button) {
+                        open_pause_menu();
+                    }
+                };
+
                 if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
                     const int btn = static_cast<int>(ev.cbutton.button);
-                    if (btn == input_remap_.binding(BindableAction::QuickSave).pad_button) {
-                        do_save_state();
-                    } else if (btn == input_remap_.binding(BindableAction::QuickLoad).pad_button) {
-                        do_load_state();
-                    } else if (btn == input_remap_.binding(BindableAction::PracticeRestart).pad_button) {
-                        do_practice_restart();
-                    } else if (btn == input_remap_.binding(BindableAction::PauseMenu).pad_button ||
-                               ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
                         open_pause_menu();
                     } else if (pad.controller &&
                                ((ev.cbutton.button == SDL_CONTROLLER_BUTTON_START &&
@@ -1823,6 +1962,33 @@ int ShellApp::run() {
                                 (ev.cbutton.button == SDL_CONTROLLER_BUTTON_BACK &&
                                  SDL_GameControllerGetButton(pad.controller, SDL_CONTROLLER_BUTTON_START)))) {
                         open_pause_menu();
+                    } else {
+                        dispatch_pad_hotkey(btn);
+                    }
+                } else if (ev.type == SDL_CONTROLLERAXISMOTION) {
+                    if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+                        const bool down = (ev.caxis.value > 14000);
+                        if (down && !prev_lt_down) dispatch_pad_hotkey(kPadTriggerLeft);
+                        prev_lt_down = down;
+                    } else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                        const bool down = (ev.caxis.value > 14000);
+                        if (down && !prev_rt_down) dispatch_pad_hotkey(kPadTriggerRight);
+                        prev_rt_down = down;
+                    }
+                } else if (ev.type == SDL_JOYBUTTONDOWN && !pad.controller && pad.joystick) {
+                    dispatch_raw_joy_hotkey(static_cast<int>(ev.jbutton.button));
+                } else if (ev.type == SDL_JOYAXISMOTION && !pad.controller && pad.joystick) {
+                    const int axis = static_cast<int>(ev.jaxis.axis);
+                    if (axis >= 0 && axis < 16) {
+                        const int rest = static_cast<int>(pad.raw_axis_rest[axis]);
+                        const int diff = static_cast<int>(ev.jaxis.value) - rest;
+                        int cur_code = -1;
+                        if (diff > 16000)       cur_code = kRawJoyAxisBase + axis * 2;
+                        else if (diff < -16000) cur_code = kRawJoyAxisBase + axis * 2 + 1;
+                        if (cur_code >= 0 && cur_code != prev_raw_axis_code[axis]) {
+                            dispatch_raw_joy_hotkey(cur_code);
+                        }
+                        prev_raw_axis_code[axis] = cur_code;
                     }
                 } else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
                     const bool alt_held = (ev.key.keysym.mod & KMOD_ALT) != 0;
@@ -1938,8 +2104,9 @@ int ShellApp::run() {
                         case SDLK_F12: {
                             char fname[64];
                             std::snprintf(fname, sizeof(fname), "ddp2_shot_%03d.bmp", shot_num++);
-                            const int sw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
-                            const int sh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
+                            const bool upright = !tate_mode_;
+                            const int sw = upright ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
+                            const int sh = upright ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
                             SDL_Surface* surf = SDL_CreateRGBSurfaceFrom(
                                 display_buf.data(), sw, sh, 32, sw * 4,
                                 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u
@@ -2143,11 +2310,17 @@ int ShellApp::run() {
             machine_.inputs().dip_music_off = !config_.dip_music_on;
         }
 
-        // Compute centered, strictly aspect-locked playfield viewport with Cave X360-style Zoom
-        const int dw = tate_mode_ ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
-        const int dh = tate_mode_ ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
+        // Compute centered, strictly aspect-locked playfield viewport with Cave X360-style Zoom.
+        // PGM hardware outputs DDP2 sideways (448x224, rotated for a monitor pivoted 90 CCW):
+        //   - Landscape (tate_mode_ == false): rotate 270 CCW -> upright 224x448 (3:4) + optional M2 sidebars.
+        //   - TATE      (tate_mode_ == true) : sideways 448x224 (4:3, NO sidebars) for physically rotated monitors
+        //                                      (Ccw270 = 0 deg raw PGM output; Cw90 = 180 deg rotated).
+        const bool upright = !tate_mode_;
+        const bool tate_flip_180 = tate_mode_ && (tate_rotation_ == TateRotation::Cw90);
+        const int dw = upright ? hw::Igs023Video::kHeight : hw::Igs023Video::kWidth;
+        const int dh = upright ? hw::Igs023Video::kWidth  : hw::Igs023Video::kHeight;
         const double src_aspect = arcade_aspect_
-            ? (tate_mode_ ? (3.0 / 4.0) : (4.0 / 3.0))
+            ? (upright ? (3.0 / 4.0) : (4.0 / 3.0))
             : (static_cast<double>(dw) / static_cast<double>(dh));
         const double dst_aspect = static_cast<double>(cur_w) / static_cast<double>(std::max(1, cur_h));
 
@@ -2178,22 +2351,20 @@ int ShellApp::run() {
 
         const int left_margin  = std::max(0, dst_rect.x);
         const int right_margin = std::max(0, cur_w - (dst_rect.x + dst_rect.w));
-        const bool show_sidebars = side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
+        const bool show_sidebars = upright && side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
 
-        // Prepare game framebuffer texture (supports 270 CCW & 90 CW TATE rotation)
-        if (tate_mode_) {
-            if (tate_rotation_ == TateRotation::Cw90) {
-                rotate_90_cw(machine_.video().framebuffer_argb(), display_buf.data());
-            } else {
-                rotate_270_ccw(machine_.video().framebuffer_argb(), display_buf.data());
-            }
+        // Prepare game framebuffer texture (upright 224x448 in Landscape, sideways 448x224 in TATE)
+        if (upright) {
+            rotate_270_ccw(machine_.video().framebuffer_argb(), display_buf.data());
+        } else if (tate_flip_180) {
+            rotate_180(machine_.video().framebuffer_argb(), display_buf.data());
         } else {
             std::memcpy(display_buf.data(), machine_.video().framebuffer_argb(),
                         display_buf.size() * sizeof(uint32_t));
         }
 
         if (hitbox_overlay_) {
-            draw_hitbox_overlay(display_buf.data(), dw, dh, tate_mode_,
+            draw_hitbox_overlay(display_buf.data(), dw, dh, upright, tate_flip_180,
                                 machine_.video().active_sprite_boxes());
         }
 
@@ -2209,7 +2380,7 @@ int ShellApp::run() {
                 std::snprintf(line1, sizeof(line1), "FPS:%4.1f EMU %s %s",
                               measured_fps, machine_.reached_cart_code() ? "CART" : "BIOS", spd);
             }
-            if (tate_mode_) {
+            if (upright) {
                 std::snprintf(line2, sizeof(line2), "S%d:%c AF:%-4s %s %s",
                               state_slot_,
                               slot_metas[static_cast<size_t>(state_slot_)].exists ? '*' : '-',
@@ -2257,17 +2428,18 @@ int ShellApp::run() {
         }
 
         // Upload native 1x, Sharp Bilinear (GPU linear on 2x pixel-double), OR multithreaded 2x HD filter
+        // (tex_tate* holds 224x448 upright buffers; tex_land* holds 448x224 sideways TATE buffers)
         SDL_Texture* active_tex = nullptr;
         if (gfx_filter_ == GraphicsFilter::SharpPixel) {
-            active_tex = tate_mode_ ? tex_tate : tex_land;
+            active_tex = upright ? tex_tate : tex_land;
             SDL_UpdateTexture(active_tex, nullptr, display_buf.data(), dw * static_cast<int>(sizeof(uint32_t)));
         } else if (gfx_filter_ == GraphicsFilter::SharpBilinear) {
             apply_graphics_filter_2x(gfx_filter_, display_buf.data(), dw, dh, filtered_buf.data());
-            active_tex = tate_mode_ ? tex_tate_2x_lin : tex_land_2x_lin;
+            active_tex = upright ? tex_tate_2x_lin : tex_land_2x_lin;
             SDL_UpdateTexture(active_tex, nullptr, filtered_buf.data(), (dw * 2) * static_cast<int>(sizeof(uint32_t)));
         } else {
             apply_graphics_filter_2x(gfx_filter_, display_buf.data(), dw, dh, filtered_buf.data());
-            active_tex = tate_mode_ ? tex_tate_2x : tex_land_2x;
+            active_tex = upright ? tex_tate_2x : tex_land_2x;
             SDL_UpdateTexture(active_tex, nullptr, filtered_buf.data(), (dw * 2) * static_cast<int>(sizeof(uint32_t)));
         }
 
@@ -2276,7 +2448,7 @@ int ShellApp::run() {
 
         // Draw center game playfield + optional CRT scanlines first
         SDL_RenderCopy(renderer, active_tex, nullptr, &dst_rect);
-        draw_scanlines_overlay(renderer, dst_rect, tate_mode_, scanlines_);
+        draw_scanlines_overlay(renderer, dst_rect, upright, scanlines_);
 
         // Render M2 ShotTriggers-style Left & Right Sidebars in the pillarbox margins!
         // Throttle full pixel redraw to every 3 frames (~20 Hz) during active play to keep 59.19 FPS locked.

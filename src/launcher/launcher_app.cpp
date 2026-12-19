@@ -193,6 +193,12 @@ LauncherSelection LauncherApp::run_once() {
         }
     }
 
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
         std::cerr << "[Launcher] SDL_Init failed: " << SDL_GetError() << "\n";
         return result;
@@ -826,7 +832,7 @@ LauncherSelection LauncherApp::run_once() {
                 { tr(StrId::LblFullscreen, ui_lang),
                   config_.fullscreen ? tr(StrId::ValOn, ui_lang) : tr(StrId::ValOff, ui_lang), -1.0f },
                 { tr(StrId::LblOrientation, ui_lang),
-                  config_.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
+                  config_.tate_mode ? "TATE (Vertical Monitor)" : "Landscape (Horizontal)", -1.0f },
                 { tr(StrId::LblTateRotation, ui_lang),
                   tate_rotation_name(config_.tate_rotation), -1.0f },
                 { tr(StrId::LblArcadeAspect, ui_lang),

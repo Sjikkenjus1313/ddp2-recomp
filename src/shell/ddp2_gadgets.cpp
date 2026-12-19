@@ -1010,13 +1010,20 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         }
     }
     if (map_.energy_off) {
-        // Bomb Style has NO Energy bar (its internal graze counter at 0x815A20 fluctuates);
+        // Bomb Style has NO Energy bar (its internal counter at 0x815A20 fluctuates);
         // strictly display Energy gauge ONLY in Energy Style so the bar never flickers in Bomb Style!
         if (is_energy_style) {
-            const uint32_t e = map_.energy_32bit ? ram_be32(ram, map_.energy_off)
-                                                 : static_cast<uint32_t>(ram_be16(ram, map_.energy_off));
-            const uint64_t pct = (static_cast<uint64_t>(e) * 100ull) / std::max<uint64_t>(1ull, map_.energy_max);
-            tel_.energy_pct = std::clamp(static_cast<int>(pct), 0, 100);
+            // Hardware-verified across v1.00/v1.01/v1.02: score_off - 0x94 == 0x02 (Energy Style HUD)
+            // and score_off - 0x91 holds the exact 0..64 pixel fill of the Energy bar (even while MAX flashes!).
+            if (map_.score_off >= 0x94u && ram_u8(ram, map_.score_off - 0x94u) == 0x02u) {
+                const int ehud = std::min<int>(64, static_cast<int>(ram_u8(ram, map_.score_off - 0x91u)));
+                tel_.energy_pct = std::clamp((ehud * 100 + 32) / 64, 0, 100);
+            } else {
+                const uint32_t e = map_.energy_32bit ? ram_be32(ram, map_.energy_off)
+                                                     : static_cast<uint32_t>(ram_be16(ram, map_.energy_off));
+                const uint64_t pct = (static_cast<uint64_t>(e) * 100ull) / std::max<uint64_t>(1ull, map_.energy_max);
+                tel_.energy_pct = std::clamp(static_cast<int>(pct), 0, 100);
+            }
         } else {
             tel_.energy_pct = 0;
         }

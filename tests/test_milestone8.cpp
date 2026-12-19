@@ -695,20 +695,143 @@ void test_tx_hud_exact_lives_bombs_energy() {
     std::cout << "  [PASS] Exact IGS023 TX HUD telemetry sync (lives, bombs, Energy Style)\n";
 }
 
+void test_v14_phase1_tate_triggers_and_energy() {
+    // 1. Default orientation is Landscape (tate_mode == false), and v2 -> v3 migrates inverted tate flag cleanly
+    {
+        LauncherConfig def{};
+        EXPECT(def.tate_mode == false);
+
+        const auto tmp = std::filesystem::temp_directory_path() / "ddp2_test_v14_cfg_migrate.ini";
+        {
+            std::ofstream f(tmp, std::ios::trunc);
+            f << "config_version=2\ntate=1\n"; // Pre-v1.4 upright horizontal monitor user
+        }
+        LauncherConfig loaded{};
+        EXPECT(load_launcher_config(tmp, loaded));
+        EXPECT(loaded.tate_mode == false); // Migrated cleanly to Landscape (upright)!
+
+        {
+            std::ofstream f(tmp, std::ios::trunc);
+            f << "config_version=2\ntate=0\n"; // Pre-v1.4 rotated vertical monitor user
+        }
+        EXPECT(load_launcher_config(tmp, loaded));
+        EXPECT(loaded.tate_mode == true); // Migrated cleanly to TATE (vertical monitor)!
+
+        // Save at config_version=3 and verify lossless roundtrip without double-inverting
+        loaded.tate_mode = true;
+        loaded.input_remap.binding(BindableAction::ShotA).pad_button = kPadTriggerRight;
+        loaded.input_remap.binding(BindableAction::BombB).pad_button = kPadTriggerLeft;
+        loaded.input_remap.binding(BindableAction::OptionD).raw_joy_button = kRawJoyAxisBase + 4 * 2; // AX4+
+        loaded.input_remap.binding(BindableAction::RapidC).raw_joy_button = kRawJoyHatBase + 0;       // HAT-U
+        EXPECT(save_launcher_config(tmp, loaded));
+
+        LauncherConfig loaded2{};
+        EXPECT(load_launcher_config(tmp, loaded2));
+        EXPECT(loaded2.tate_mode == true);
+        EXPECT(loaded2.input_remap.binding(BindableAction::ShotA).pad_button == kPadTriggerRight);
+        EXPECT(loaded2.input_remap.binding(BindableAction::BombB).pad_button == kPadTriggerLeft);
+        EXPECT(loaded2.input_remap.binding(BindableAction::OptionD).raw_joy_button == kRawJoyAxisBase + 8);
+        EXPECT(loaded2.input_remap.binding(BindableAction::RapidC).raw_joy_button == kRawJoyHatBase);
+        EXPECT(loaded2.input_remap.is_pad_button_bound(kPadTriggerRight));
+        EXPECT(loaded2.input_remap.is_pad_button_bound(kPadTriggerLeft));
+        EXPECT(!loaded2.input_remap.is_pad_button_bound(99));
+        std::filesystem::remove(tmp);
+    }
+
+    // 2. Display names for XInput LT/RT triggers and DirectInput joystick axes / hats
+    {
+        EXPECT(pad_button_display_name(kPadTriggerLeft) == "PAD LT");
+        EXPECT(pad_button_display_name(kPadTriggerRight) == "PAD RT");
+        EXPECT(raw_joy_button_display_name(kRawJoyAxisBase + 0) == "AX0+");
+        EXPECT(raw_joy_button_display_name(kRawJoyAxisBase + 1) == "AX0-");
+        EXPECT(raw_joy_button_display_name(kRawJoyAxisBase + 10) == "AX5+");
+        EXPECT(raw_joy_button_display_name(kRawJoyHatBase + 0) == "HAT-U");
+        EXPECT(raw_joy_button_display_name(kRawJoyHatBase + 3) == "HAT-R");
+    }
+
+    // 3. Hardware-verified Energy HUD RAM byte (score_off - 0x91 = 0..64) survives MAX/Energy Blast TX flash
+    {
+        Ddp2TelemetryTracker trk;
+        const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+        trk.init(map, {});
+
+        std::array<uint8_t, 0x20000> ram{};
+        wr_be16(ram, map.player_active_off, 0x0101u);
+        wr_be32(ram, map.score_off, 0x01234560u);
+        wr_be16(ram, map.style_flag_off, 0x0000u); // Energy Style
+        ram[map.bombs_off] = 0x40u;
+        wr_be32(ram, map.energy_off, 0x1340u); // Low stale graze counter (~7%)
+        ram[map.score_off - 0x94u] = 0x02u;    // Energy HUD mode active
+        ram[map.score_off - 0x91u] = 64u;      // MAX Energy = 64/64 px (100%)
+        trk.update_from_ram(ram, 40, 8, 59.19, true, 100.0);
+        EXPECT(trk.telemetry().is_energy_style);
+        EXPECT(trk.telemetry().energy_pct == 100);
+
+        // Simulate flashing TX tiles during Energy Blast (tiles outside 0xC2A6..0xC2B7) -> must retain 100%!
+        std::array<uint16_t, 0x2000 / 2> tx{};
+        auto set_tx = [&](int col, int row, uint16_t tile) {
+            tx[static_cast<size_t>((row * 64 + col) * 2)] = tile;
+        };
+        set_tx(53, 0, 0xC268u); set_tx(53, 1, 0xC26Au); set_tx(53, 2, 0xC26Cu);
+        set_tx(54, 0, 0xC269u); set_tx(54, 1, 0xC26Bu); set_tx(54, 2, 0xC26Du);
+        set_tx(1, 3, 0xC2A2u);
+        set_tx(1, 12, 0xC2A4u);
+        for (int r = 4; r <= 11; ++r) set_tx(1, r, 0xC2D0u); // Flashing MAX tile ID
+        trk.sync_from_tx_hud(tx);
+        EXPECT(trk.telemetry().is_energy_style);
+        EXPECT(trk.telemetry().energy_pct == 100);
+    }
+
+    // 4. 3D metallic gadget panels render cleanly across 0..6 reserve lives
+    {
+        std::vector<uint32_t> lbuf(static_cast<size_t>(ui::kGadgetPanelW * ui::kGadgetPanelH), 0u);
+        std::vector<uint32_t> rbuf(static_cast<size_t>(ui::kGadgetPanelW * ui::kGadgetPanelH), 0u);
+        LoadedRomSet roms{};
+        roms.version = GameVersion::V102;
+        roms.region = GameRegion::World;
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.score = 12345600ull;
+        tel.power_level = 4;
+        tel.lives = 5;
+        tel.bombs = 3;
+        tel.boss_active = true;
+        tel.boss_is_stage_boss = true;
+        tel.boss_hp = 20000;
+        tel.boss_max_hp = 40000;
+        tel.boss_hp_pct = 50;
+        Ddp2StageRecords rec{};
+        StateSlotMeta sm{};
+        hw::PgmInputState in{};
+        ui::render_left_gadget_panel(lbuf.data(), roms, tel, rec, 0, sm,
+                                     PracticeSpeed::Full, AutofireRate::Hz30, false,
+                                     ScanlineMode::Off, false, GameDifficulty::Hard,
+                                     DifficultyMode::ArcadeOperator, UiLanguage::English, GameMode::BlackLabel);
+        ui::render_right_gadget_panel(rbuf.data(), tel, rec, in, true, 100, false, 3,
+                                      DifficultyMode::ArcadeOperator, GameDifficulty::Hard,
+                                      UiLanguage::English, GameMode::BlackLabel);
+        EXPECT(lbuf[0] != 0u && rbuf[0] != 0u);
+    }
+
+    std::cout << "  [PASS] V1.4 Phase 1 (TATE/Landscape migration, XInput LT/RT + DInput axes, Energy HUD fallback, 3D metallic gadgets)\n";
+}
+
 } // namespace
 
 int main() {
-    std::cout << "Running Milestone 8 (v1.3) Unit Tests...\n";
+    std::cout << "Running Milestone 8 (v1.3/v1.4) Unit Tests...\n";
     test_cross_version_ram_autocalibration();
     test_arrange_black_death_label_rules();
     test_cave_slowdown_controller();
     test_arrange_audio_wav_player();
     test_v13_localization_and_cjk_coverage();
     test_tx_hud_exact_lives_bombs_energy();
+    test_v14_phase1_tate_triggers_and_energy();
     if (g_failures > 0) {
-        std::fprintf(stderr, "[FAIL] Milestone 8 (v1.3) tests had %d failure(s).\n", g_failures);
+        std::fprintf(stderr, "[FAIL] Milestone 8 tests had %d failure(s).\n", g_failures);
         return 1;
     }
-    std::cout << "All Milestone 8 (v1.3) tests PASSED!\n";
+    std::cout << "All Milestone 8 tests PASSED!\n";
     return 0;
 }

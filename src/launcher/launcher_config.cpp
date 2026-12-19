@@ -219,6 +219,12 @@ bool load_launcher_config(const std::filesystem::path& path, LauncherConfig& out
         out_cfg.side_gadgets = false;
         out_cfg.show_hud = false;
     }
+    // One-time migration from pre-v1.4 config files (config_version < 3):
+    // v1.4 fixed reversed TATE vs Landscape semantics (Landscape = horizontal monitor upright + gadgets,
+    // TATE = physically rotated vertical monitor), so invert the legacy boolean to preserve user's layout.
+    if (cfg_ver < 3) {
+        out_cfg.tate_mode = !out_cfg.tate_mode;
+    }
     return true;
 }
 
@@ -227,7 +233,7 @@ bool save_launcher_config(const std::filesystem::path& path, const LauncherConfi
     if (!f) return false;
 
     f << "# DoDonPachi II: Bee Storm (ddp2-recomp) Launcher Configuration\n";
-    f << "config_version = 2\n";
+    f << "config_version = 3\n";
     f << "version = " << game_version_number(cfg.version) << "\n";
     f << "region = " << to_lower(region_to_short_code(cfg.region)) << "\n";
     f << "bios = " << (cfg.bios == PgmBiosVersion::V1 ? "v1" : "v2") << "\n";

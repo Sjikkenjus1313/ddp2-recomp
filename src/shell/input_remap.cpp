@@ -217,12 +217,25 @@ std::string pad_button_display_name(int btn) {
         case 12: return "D-DN";
         case 13: return "D-LT";
         case 14: return "D-RT";
+        case kPadTriggerLeft:  return "PAD LT";
+        case kPadTriggerRight: return "PAD RT";
         default: return "---";
     }
 }
 
 std::string raw_joy_button_display_name(int btn) {
     if (btn < 0) return "---";
+    if (btn >= kRawJoyHatBase && btn <= kRawJoyHatBase + 3) {
+        static constexpr const char* kHats[4] = { "HAT-U", "HAT-D", "HAT-L", "HAT-R" };
+        return kHats[btn - kRawJoyHatBase];
+    }
+    if (btn >= kRawJoyAxisBase && btn < kRawJoyHatBase) {
+        const int axis = (btn - kRawJoyAxisBase) / 2;
+        const bool neg = ((btn - kRawJoyAxisBase) & 1) != 0;
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "AX%d%c", axis, neg ? '-' : '+');
+        return buf;
+    }
     char buf[16];
     std::snprintf(buf, sizeof(buf), "JOY%d", btn);
     return buf;

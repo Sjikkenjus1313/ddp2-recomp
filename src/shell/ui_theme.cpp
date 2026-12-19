@@ -1000,19 +1000,57 @@ void draw_briefing_fighter(uint32_t* buf, int w, int h, int cx, int cy) {
                      kFighter3DArgb, kFighter3DW, kFighter3DH);
 }
 
+void draw_mini_fighter_3d(uint32_t* buf, int w, int h, int cx, int cy, int dst_w, int dst_h) {
+    // Subtle warm golden-cyan radial backlight behind the 3D metallic miniature fighter
+    const int rx = std::max(4, dst_w / 2);
+    const int ry = std::max(4, dst_h / 2);
+    for (int gy = cy - ry; gy <= cy + ry; ++gy) {
+        for (int gx = cx - rx; gx <= cx + rx; ++gx) {
+            const float dx = static_cast<float>(gx - cx) / static_cast<float>(rx);
+            const float dy = static_cast<float>(gy - cy) / static_cast<float>(ry);
+            const float d2 = dx * dx + dy * dy;
+            if (d2 < 1.0f) {
+                const uint32_t a = static_cast<uint32_t>((1.0f - d2) * 52.0f);
+                put_pixel_blend(buf, w, h, gx, gy, (a << 24) | 0x00FFB828u);
+            }
+        }
+    }
+    blit_argb_scaled(buf, w, h, cx - dst_w / 2, cy - dst_h / 2, dst_w, dst_h,
+                     kFighter3DArgb, kFighter3DW, kFighter3DH);
+}
+
 void draw_slider_bar(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
                      float frac, uint32_t fill_col, uint32_t bg_col) {
     frac = std::clamp(frac, 0.0f, 1.0f);
-    fill_rect_argb(buf, w, h, x, y, rw, rh, bg_col);
-    draw_rect_outline_argb(buf, w, h, x, y, rw, rh, Theme::kBorderDim);
-    const int inner = std::max(0, rw - 4);
-    const int fill_w = static_cast<int>(std::round(static_cast<float>(inner) * frac));
+    // 3D Machined Gunmetal Housing Frame (outer highlight bevel + recessed channel)
+    fill_vgrad(buf, w, h, x, y, rw, rh, 0xFF141E22u, bg_col);
+    draw_rect_outline_argb(buf, w, h, x, y, rw, rh, Theme::kSteelDark);
+    fill_rect_argb(buf, w, h, x + 1, y, std::max(0, rw - 2), 1, Theme::kSteelLight);
+    fill_rect_argb(buf, w, h, x + 1, y + rh - 1, std::max(0, rw - 2), 1, 0xFF0A0F14u);
+    draw_rect_outline_argb(buf, w, h, x + 1, y + 1, std::max(0, rw - 2), std::max(0, rh - 2), 0xFF070C10u);
+
+    const int inner_w = std::max(0, rw - 4);
+    const int inner_h = std::max(1, rh - 4);
+    const int fill_w = static_cast<int>(std::round(static_cast<float>(inner_w) * frac));
     if (fill_w > 0) {
-        fill_vgrad(buf, w, h, x + 2, y + 2, fill_w, std::max(1, rh - 4),
-                   lerp_color(fill_col, 0xFFFFFFFFu, 0.25f), fill_col);
-        // Segmented tactical tick notches every 10 px
+        const uint32_t hi_c  = lerp_color(fill_col, 0xFFFFFFFFu, 0.42f);
+        const uint32_t mid_c = fill_col;
+        const uint32_t lo_c  = lerp_color(fill_col, 0xFF081014u, 0.42f);
+        const int top_h = std::max(1, inner_h * 2 / 5);
+        const int bot_h = std::max(0, inner_h - top_h);
+        // Upper metallic gloss sheen + lower deep body gradient
+        fill_vgrad(buf, w, h, x + 2, y + 2, fill_w, top_h, hi_c, mid_c);
+        if (bot_h > 0) {
+            fill_vgrad(buf, w, h, x + 2, y + 2 + top_h, fill_w, bot_h, mid_c, lo_c);
+        }
+        // Crisp specular highlight rim along top edge of filled bar
+        fill_rect_argb(buf, w, h, x + 2, y + 2, fill_w, 1, lerp_color(fill_col, 0xFFFFFFFFu, 0.72f));
+        // Machined segment dividers every 10 px
         for (int sx = x + 12; sx < x + 2 + fill_w; sx += 10) {
-            fill_rect_argb(buf, w, h, sx, y + 2, 1, std::max(1, rh - 4), 0xFF06100Eu);
+            fill_rect_argb(buf, w, h, sx, y + 2, 1, inner_h, 0xFF071110u);
+            if (sx + 1 < x + 2 + fill_w) {
+                fill_rect_argb(buf, w, h, sx + 1, y + 2, 1, inner_h, lerp_color(fill_col, 0xFFFFFFFFu, 0.30f));
+            }
         }
     }
 }

@@ -24,14 +24,26 @@ std::string format_commas(uint64_t val) {
     return out;
 }
 
-// Crisp HiDPI glowing fighter icon for the M2 Left Sidebar LIVES display (22x18)
-void draw_mini_ship_icon(uint32_t* buf, int w, int h, int x, int y, uint32_t body_col, uint32_t wing_col) {
-    fill_rect_argb(buf, w, h, x + 10, y + 0,  2, 4, 0xFFFFFFFFu); // Nose tip
-    fill_rect_argb(buf, w, h, x + 8,  y + 4,  6, 10, body_col);   // Fuselage
-    fill_rect_argb(buf, w, h, x + 4,  y + 8,  14, 4, wing_col);   // Mid wings
-    fill_rect_argb(buf, w, h, x + 0,  y + 12, 22, 4, wing_col);   // Swept wingtips
-    fill_rect_argb(buf, w, h, x + 8,  y + 14, 6, 4, Theme::kCrimson); // Thruster glow
-    fill_rect_argb(buf, w, h, x + 10, y + 6,  2, 4, 0xFFE6FAFFu); // Cockpit canopy
+// 3D Machined Metallic Beveled Plate helper (top specular sheen + gunmetal bevel + bottom shadow)
+void draw_metallic_plate(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
+                         uint32_t top_col, uint32_t bot_col, uint32_t rim_hi, uint32_t rim_lo,
+                         bool lit_gloss = true) {
+    const int sheen_h = std::max(2, rh * 2 / 5);
+    fill_vgrad(buf, w, h, x, y, rw, rh, top_col, bot_col);
+    if (lit_gloss && rw > 4 && rh > 6) {
+        // Subtle metallic specular highlight band along upper face
+        for (int yy = y + 2; yy < y + 2 + sheen_h && yy < y + rh - 2; ++yy) {
+            const uint32_t a = static_cast<uint32_t>(56 - ((yy - (y + 2)) * 44) / std::max(1, sheen_h));
+            for (int xx = x + 2; xx < x + rw - 2; ++xx) {
+                put_pixel_blend(buf, w, h, xx, yy, (a << 24) | 0x00FFFFFFu);
+            }
+        }
+    }
+    // 3D beveled steel rim (bright top/left highlight, deep bottom/right shadow)
+    fill_rect_argb(buf, w, h, x, y, rw, 2, rim_hi);
+    fill_rect_argb(buf, w, h, x, y, 2, rh, rim_hi);
+    fill_rect_argb(buf, w, h, x, y + rh - 2, rw, 2, rim_lo);
+    fill_rect_argb(buf, w, h, x + rw - 2, y, 2, rh, rim_lo);
 }
 
 // Unified crisp TrueType text helper for 480x960 HiDPI M2 Sidebars (same font family as Launcher/Pause Menu!)
@@ -48,9 +60,10 @@ void draw_card_header_bar(uint32_t* buf, int w, int h, int cx, int cy, int cw,
     const int hx = cx + 6;
     const int hy = cy + 6;
     const int hw = cw - 12;
-    const uint32_t top = danger ? 0xFF3E151Cu : 0xFF173830u;
+    const uint32_t top = danger ? 0xFF461820u : 0xFF1D443Au;
     const uint32_t bot = danger ? 0xFF220A0Eu : 0xFF0B1F1Bu;
     fill_vgrad(buf, w, h, hx, hy, hw, 32, top, bot);
+    fill_rect_argb(buf, w, h, hx, hy, hw, 1, danger ? 0xFF9E3846u : 0xFF488272u);
     fill_rect_argb(buf, w, h, hx, hy + 32, hw, 2, danger ? 0xFF9E2836u : 0xFF2B6252u);
     draw_hi_text(buf, w, h, hx + 12, hy + 8, label, title_col, title_col, HiFontSize::Large);
     if (show_orb) {
@@ -170,7 +183,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         gad_text(buf, W, H, 28, 230, "READY FOR RAM MAP", Theme::kTextHi, HiFontSize::Medium);
     }
 
-    // 4. Card 2: Ship Status, Shot Power, Prominent LIVES, Bombs & Energy (y: 400..676)
+    // 4. Card 2: Ship Status, Shot Power, Prominent 3D LIVES, Bombs & Energy (y: 400..676)
     draw_tactical_card(buf, W, H, 12, 400, W - 24, 276, Theme::kBgPanel, Theme::kBorderDim, Theme::kCyan);
     draw_card_header_bar(buf, W, H, 12, 400, W - 24, tr(StrId::GadShotPower, lang),
                          Theme::kCyan, 0xFFA4FAFFu, Theme::kCyan);
@@ -182,13 +195,14 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         const int bx = 28 + i * 108;
         const bool lit = live_ship && (i < plv);
         const uint32_t top_c = (i == 3) ? 0xFFFF6878u : ((i == 2) ? 0xFFFFD858u : 0xFF68FFB0u);
-        const uint32_t bot_c = (i == 3) ? 0xFFB81C2Eu : ((i == 2) ? 0xFFB87410u : 0xFF1A9658u);
+        const uint32_t bot_c = (i == 3) ? 0xFFA81426u : ((i == 2) ? 0xFFA8640Cu : 0xFF14804Au);
+        const uint32_t hi_r  = (i == 3) ? 0xFFFFC8CEu : ((i == 2) ? 0xFFFFF4B8u : 0xFFC0FFE0u);
+        const uint32_t lo_r  = (i == 3) ? 0xFF5A0A12u : ((i == 2) ? 0xFF5A3404u : 0xFF0A4024u);
         if (lit) {
-            fill_vgrad(buf, W, H, bx, 448, 100, 36, top_c, bot_c);
-            draw_rect_outline_argb(buf, W, H, bx, 448, 100, 36, 0xFFFFFFFFu);
+            draw_metallic_plate(buf, W, H, bx, 448, 100, 36, top_c, bot_c, hi_r, lo_r, true);
         } else {
-            fill_vgrad(buf, W, H, bx, 448, 100, 36, 0xFF142824u, 0xFF0A1714u);
-            draw_rect_outline_argb(buf, W, H, bx, 448, 100, 36, Theme::kBorderDim);
+            draw_metallic_plate(buf, W, H, bx, 448, 100, 36, 0xFF182C28u, 0xFF0A1614u,
+                                0xFF3E4C58u, 0xFF080E12u, false);
         }
         const char* plbl = (i == 3) ? "MAX" : (i == 2 ? "LV3" : (i == 1 ? "LV2" : "LV1"));
         const int pw = measure_hi_text(plbl, HiFontSize::Large);
@@ -206,50 +220,56 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
         }
         gad_text(buf, W, H, 28, 496, ptxt, (pneed <= 0) ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Medium);
 
-        // Recessed Armored LIVES Bay — exact 1:1 match with game-screen reserve ship icons!
+        // Recessed Armored 3D Gunmetal LIVES Bay — exact 1:1 match with game-screen reserve ship icons!
         const int reserve_ships = std::max(0, tel.lives);
         const bool last_ship = (reserve_ships == 0);
-        fill_vgrad(buf, W, H, 28, 522, W - 56, 44,
-                   last_ship ? 0xFF34141Cu : 0xFF122C26u,
-                   last_ship ? 0xFF1C0A0Eu : 0xFF081814u);
-        draw_rect_outline_argb(buf, W, H, 28, 522, W - 56, 44,
-                               last_ship ? Theme::kCrimson : Theme::kAmber);
-        gad_text(buf, W, H, 40, 537, tr(StrId::GadLives, lang), Theme::kAmberBright, HiFontSize::Large);
+        draw_metallic_plate(buf, W, H, 28, 520, W - 56, 48,
+                            last_ship ? 0xFF36141Cu : 0xFF14302Au,
+                            last_ship ? 0xFF1A080Cu : 0xFF081612u,
+                            last_ship ? 0xFFFF6878u : 0xFF7A8C9Cu,
+                            0xFF070C10u, false);
+        draw_rect_outline_argb(buf, W, H, 30, 522, W - 60, 44,
+                               last_ship ? Theme::kCrimson : Theme::kBorderAmber);
+        draw_steel_rivet(buf, W, H, 34, 526, !last_ship);
+        draw_steel_rivet(buf, W, H, W - 35, 526, !last_ship);
+        gad_text(buf, W, H, 42, 536, tr(StrId::GadLives, lang), Theme::kAmberBright, HiFontSize::Large);
         if (last_ship) {
-            gad_text(buf, W, H, 152, 537, "LAST SHIP", Theme::kCrimson, HiFontSize::Large);
+            gad_text(buf, W, H, 152, 536, "LAST SHIP", Theme::kCrimson, HiFontSize::Large);
         } else {
             const int icons_shown = std::min(reserve_ships, 6);
             for (int s = 0; s < icons_shown; ++s) {
-                draw_mini_ship_icon(buf, W, H, 134 + s * 36, 535,
-                                    Theme::kAmberBright, Theme::kCyan);
+                // True 3D Metallic Miniature Bee Storm Delta Fighter!
+                draw_mini_fighter_3d(buf, W, H, 146 + s * 42, 544, 34, 38);
             }
         }
         char scnt[24];
         std::snprintf(scnt, sizeof(scnt), "x%d", reserve_ships);
         const int sw = measure_hi_text(scnt, HiFontSize::Large);
-        gad_text(buf, W, H, W - 40 - sw, 537, scnt,
+        gad_text(buf, W, H, W - 40 - sw, 536, scnt,
                  last_ship ? Theme::kCrimson : Theme::kEmerald, HiFontSize::Large);
 
-        // Beveled Bomb Cells (0..5) — Active in Bomb Style; dimmed OFF in Energy Style
+        // 3D Beveled Metallic Bomb Cells (0..5) — Active in Bomb Style; dimmed OFF in Energy Style
         gad_text(buf, W, H, 28, 582, tr(StrId::GadBombs, lang),
                  tel.is_energy_style ? Theme::kTextDim : Theme::kTextHi, HiFontSize::Medium);
         if (tel.is_energy_style) {
-            fill_vgrad(buf, W, H, 136, 578, 312, 22, 0xFF101C1Au, 0xFF08100Eu);
-            draw_rect_outline_argb(buf, W, H, 136, 578, 312, 22, Theme::kBorderDim);
+            draw_metallic_plate(buf, W, H, 136, 578, 312, 22, 0xFF101C1Au, 0xFF08100Eu,
+                                0xFF3A4854u, 0xFF070C10u, false);
             gad_text(buf, W, H, 220, 582, "ENERGY STYLE", Theme::kTextDim, HiFontSize::Medium);
         } else {
             for (int b = 0; b < 5; ++b) {
                 const int bbx = 136 + b * 64;
                 const bool active = (b < tel.bombs);
-                fill_vgrad(buf, W, H, bbx, 578, 52, 22,
-                           active ? 0xFF68F4FFu : 0xFF142824u,
-                           active ? 0xFF1A96A8u : 0xFF0A1614u);
-                draw_rect_outline_argb(buf, W, H, bbx, 578, 52, 22,
-                                       active ? 0xFFD8FFFFu : Theme::kBorderDim);
+                if (active) {
+                    draw_metallic_plate(buf, W, H, bbx, 578, 52, 22,
+                                        0xFF7CF8FFu, 0xFF168298u, 0xFFE6FFFFu, 0xFF0A3E4Au, true);
+                } else {
+                    draw_metallic_plate(buf, W, H, bbx, 578, 52, 22,
+                                        0xFF162824u, 0xFF091412u, 0xFF384650u, 0xFF060C0Eu, false);
+                }
             }
         }
 
-        // Segmented Energy / Hyper Charge Slider — Active in Energy Style; cleanly OFF in Bomb Style
+        // 3D Metallic Segmented Energy / Hyper Charge Slider — Active in Energy Style; cleanly OFF in Bomb Style
         gad_text(buf, W, H, 28, 624, tr(StrId::GadEnergy, lang),
                  tel.is_energy_style ? Theme::kTextHi : Theme::kTextDim, HiFontSize::Medium);
         if (tel.is_energy_style) {
@@ -257,8 +277,8 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                             static_cast<float>(std::clamp(tel.energy_pct, 0, 100)) / 100.0f,
                             (tel.energy_pct >= 100) ? Theme::kAmberBright : Theme::kEmerald);
         } else {
-            fill_vgrad(buf, W, H, 136, 618, 312, 24, 0xFF101C1Au, 0xFF08100Eu);
-            draw_rect_outline_argb(buf, W, H, 136, 618, 312, 24, Theme::kBorderDim);
+            draw_metallic_plate(buf, W, H, 136, 618, 312, 24, 0xFF101C1Au, 0xFF08100Eu,
+                                0xFF3A4854u, 0xFF070C10u, false);
             gad_text(buf, W, H, 232, 623, "BOMB STYLE", Theme::kTextDim, HiFontSize::Medium);
         }
     } else {
@@ -351,23 +371,27 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
                          tel.boss_active ? Theme::kCrimson : 0xFF324842u,
                          true, tel.boss_active);
 
-    // Recessed 20-segment beveled vitality bar
-    fill_rect_argb(buf, W, H, 26, 62, 428, 58, 0xFF06100Eu);
-    draw_rect_outline_argb(buf, W, H, 26, 62, 428, 58,
-                           tel.boss_active ? Theme::kCrimson : Theme::kBorderDim);
+    // Recessed 3D Machined 20-segment beveled vitality bar
+    draw_metallic_plate(buf, W, H, 26, 62, 428, 58, 0xFF0A1412u, 0xFF040A08u,
+                        tel.boss_active ? Theme::kCrimson : Theme::kSteelLight, 0xFF04080Au, false);
     constexpr int kSegs = 20;
     const int lit_segs = tel.boss_active ? ((tel.boss_hp_pct * kSegs + 99) / 100) : 0;
     for (int i = 0; i < kSegs; ++i) {
         const int sx = 38 + i * 20 + (i >= 10 ? 4 : 0);
         const bool lit = (i < lit_segs);
         if (lit) {
-            const uint32_t top_c = (tel.boss_hp_pct <= 25) ? 0xFFFF7080u
-                                 : (tel.boss_hp_pct <= 60) ? 0xFFFFE57Cu : 0xFF7CFFB8u;
-            const uint32_t bot_c = (tel.boss_hp_pct <= 25) ? 0xFFB81828u
-                                 : (tel.boss_hp_pct <= 60) ? 0xFFC87810u : 0xFF1A9658u;
-            fill_vgrad(buf, W, H, sx, 68, 16, 46, top_c, bot_c);
+            const uint32_t top_c = (tel.boss_hp_pct <= 25) ? 0xFFFF7A8Au
+                                 : (tel.boss_hp_pct <= 60) ? 0xFFFFE884u : 0xFF84FFC0u;
+            const uint32_t bot_c = (tel.boss_hp_pct <= 25) ? 0xFFA41222u
+                                 : (tel.boss_hp_pct <= 60) ? 0xFFB4640Cu : 0xFF14824Au;
+            const uint32_t hi_r  = (tel.boss_hp_pct <= 25) ? 0xFFFFCCD2u
+                                 : (tel.boss_hp_pct <= 60) ? 0xFFFFF8C4u : 0xFFD0FFE8u;
+            const uint32_t lo_r  = (tel.boss_hp_pct <= 25) ? 0xFF560810u
+                                 : (tel.boss_hp_pct <= 60) ? 0xFF5E3204u : 0xFF084224u;
+            draw_metallic_plate(buf, W, H, sx, 68, 16, 46, top_c, bot_c, hi_r, lo_r, true);
         } else {
-            fill_vgrad(buf, W, H, sx, 68, 16, 46, 0xFF142420u, 0xFF0A1412u);
+            draw_metallic_plate(buf, W, H, sx, 68, 16, 46, 0xFF162824u, 0xFF081210u,
+                                0xFF2E3C46u, 0xFF060C0Eu, false);
         }
     }
 
@@ -472,9 +496,12 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
 
     // Machined Gunmetal 8-Way Arcade Stick Gate (108x108)
     const int gx = 30, gy = 662;
-    fill_vgrad(buf, W, H, gx, gy, 108, 108, 0xFF182624u, 0xFF0A1412u);
-    draw_rect_outline_argb(buf, W, H, gx, gy, 108, 108, Theme::kSteelLight);
-    draw_rect_outline_argb(buf, W, H, gx + 2, gy + 2, 104, 104, 0xFF0A1014u);
+    draw_metallic_plate(buf, W, H, gx, gy, 108, 108, 0xFF1A2A28u, 0xFF0A1412u,
+                        Theme::kSteelLight, 0xFF070C10u, false);
+    draw_steel_rivet(buf, W, H, gx + 6, gy + 6, false);
+    draw_steel_rivet(buf, W, H, gx + 101, gy + 6, false);
+    draw_steel_rivet(buf, W, H, gx + 6, gy + 101, false);
+    draw_steel_rivet(buf, W, H, gx + 101, gy + 101, false);
     const uint32_t d_off = 0xFF1B2E2Au;
     fill_rect_argb(buf, W, H, gx + 40, gy + 8,  28, 28, in.p1_up    ? Theme::kAmberBright : d_off);
     fill_rect_argb(buf, W, H, gx + 40, gy + 72, 28, 28, in.p1_down  ? Theme::kAmberBright : d_off);
@@ -489,11 +516,10 @@ void render_right_gadget_panel(uint32_t* buf, const Ddp2LiveTelemetry& tel,
         constexpr int kBtnW = 140;
         constexpr int kBtnH = 46;
         if (active) {
-            fill_vgrad(buf, W, H, bx, by, kBtnW, kBtnH, hi_col, lo_col);
-            draw_rect_outline_argb(buf, W, H, bx, by, kBtnW, kBtnH, 0xFFFFFFFFu);
+            draw_metallic_plate(buf, W, H, bx, by, kBtnW, kBtnH, hi_col, lo_col, 0xFFFFFFFFu, 0xFF101820u, true);
         } else {
-            fill_vgrad(buf, W, H, bx, by, kBtnW, kBtnH, 0xFF28343Cu, 0xFF141C22u);
-            draw_rect_outline_argb(buf, W, H, bx, by, kBtnW, kBtnH, Theme::kBorderDim);
+            draw_metallic_plate(buf, W, H, bx, by, kBtnW, kBtnH, 0xFF34424Eu, 0xFF161E26u,
+                                0xFF6B7886u, 0xFF0A0F14u, true);
         }
         const int lw = measure_hi_text(lbl, HiFontSize::Medium);
         gad_text(buf, W, H, bx + (kBtnW - lw) / 2, by + 16, lbl,

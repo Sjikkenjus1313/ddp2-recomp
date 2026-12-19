@@ -124,6 +124,9 @@ int main(int argc, char** argv) {
             if (b == "v1" || b == "1") { load_opts.requested_bios = ddp2::PgmBiosVersion::V1; launcher_cfg.bios = ddp2::PgmBiosVersion::V1; }
             else if (b == "v2" || b == "2") { load_opts.requested_bios = ddp2::PgmBiosVersion::V2; launcher_cfg.bios = ddp2::PgmBiosVersion::V2; }
             else { std::cerr << "Invalid --bios\n"; return 2; }
+        } else if (arg == "--tate") {
+            shell_cfg.tate_mode = true;
+            launcher_cfg.tate_mode = true;
         } else if (arg == "--landscape") {
             shell_cfg.tate_mode = false;
             launcher_cfg.tate_mode = false;

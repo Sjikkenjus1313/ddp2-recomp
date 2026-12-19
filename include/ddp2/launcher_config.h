@@ -18,7 +18,7 @@ struct LauncherConfig {
     GameVersion    version = GameVersion::V102;
     GameRegion     region  = GameRegion::World;
     PgmBiosVersion bios    = PgmBiosVersion::V2;
-    bool           tate_mode = true;
+    bool           tate_mode = false; // false = Landscape (Horizontal monitor, upright + M2 gadgets); true = TATE (Vertical monitor)
     TateRotation   tate_rotation = TateRotation::Ccw270;
     int            scale = 2;
     bool           fullscreen = true;          // Start directly in Fullscreen Desktop mode (Launcher + Game)

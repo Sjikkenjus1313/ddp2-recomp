@@ -74,7 +74,7 @@ struct PauseMenuView {
     bool           confirm_reset_bests = false;
 
     bool fullscreen = false;
-    bool tate_mode = true;
+    bool tate_mode = false;
     TateRotation tate_rotation = TateRotation::Ccw270;
     bool arcade_aspect = true;
     int  display_zoom_percent = 100;

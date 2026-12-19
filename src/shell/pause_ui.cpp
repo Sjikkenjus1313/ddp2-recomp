@@ -452,9 +452,11 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         struct DispRow { const char* label; std::string val; float slider; };
         std::vector<DispRow> rows = {
             { tr(StrId::LblFullscreen, L),      v.fullscreen ? tr(StrId::ValOn, L) : tr(StrId::ValOff, L), -1.0f },
-            { tr(StrId::LblOrientation, L),     v.tate_mode ? "TATE (Vertical)" : "Landscape", -1.0f },
+            { tr(StrId::LblOrientation, L),     v.tate_mode ? "TATE (Vertical)" : "Landscape (Horiz)", -1.0f },
             { tr(StrId::LblTateRotation, L),    tate_rotation_name(v.tate_rotation), -1.0f },
-            { tr(StrId::LblArcadeAspect, L),    v.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel", -1.0f },
+            { tr(StrId::LblArcadeAspect, L),    v.arcade_aspect
+                                                    ? (v.tate_mode ? "4:3 Arcade CRT" : "3:4 Arcade CRT")
+                                                    : (v.tate_mode ? "2:1 Raw Pixel" : "1:2 Raw Pixel"), -1.0f },
             { tr(StrId::LblScreenZoom, L),      std::to_string(v.display_zoom_percent) + "%",
                                                 static_cast<float>(v.display_zoom_percent - 75) / 75.0f },
             { tr(StrId::LblGraphicsFilter, L),  graphics_filter_name(v.gfx_filter), -1.0f },
