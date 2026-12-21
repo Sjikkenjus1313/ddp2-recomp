@@ -296,9 +296,11 @@ private:
     bool                        arm_pool_primed_ = false;
     std::array<uint16_t, 128>   prev_bullet_state_{};
     std::array<bool, 128>       bullet_cloned_{};
+    std::array<uint16_t, 128>   bullet_clone_age_{};
     uint32_t                    bullet_wave_phase_ = 0;
     uint32_t                    bullet_spawn_serial_ = 0;
     uint32_t                    extra_bullets_spawned_ = 0;
+    uint32_t                    bullet_diag_logs_ = 0;
 };
 
 /// CLI helper: compare 68000 Main RAM across two `.ddp2state` files and print candidate addresses.

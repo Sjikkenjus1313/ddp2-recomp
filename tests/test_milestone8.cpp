@@ -952,6 +952,60 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         eng.tick(mach, tel, map, cfg);
         EXPECT(eng.extra_bullets_spawned() == 4u);
         EXPECT(arm.arm_read16(0x18000002u) == 7u);
+
+        // Tick 4: CEST.C:397 regression — simulate leaked/underflowed counters (0xFFFF in arm_ram & shareram)
+        // when all slots clear between Stage 1 and Stage 2 -> MUST self-heal to 0!
+        for (uint32_t s = 0; s < 128u; ++s) {
+            arm.arm_write16(kPoolBase + s * kStride, 0u);
+        }
+        arm.arm_write16(0x18000002u, 0xFFFFu);
+        arm.arm_write16(0x18000006u, 0xFFFEu);
+        arm.arm_write16(0x48001F02u, 0xFFFFu);
+        arm.arm_write16(0x48001F06u, 0xFFFEu);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(arm.arm_read16(0x18000002u) == 0u);
+        EXPECT(arm.arm_read16(0x18000006u) == 0u);
+        EXPECT(arm.arm_read16(0x48001F02u) == 0u);
+        EXPECT(arm.arm_read16(0x48001F06u) == 0u);
+
+        // Tick 5: Cursor-behind allocation & shareram_1500 busy-slot avoidance
+        // Set ARM7 allocator cursor to slot 50 (0x18000090 + 50*0x44); mark slot 49 busy in shareram_1500!
+        // Next cloned bullets MUST land at slots 48 & 47 (skipping busy shareram slot 49).
+        arm.arm_write32(0x18000088u, kPoolBase + 50u * kStride);
+        arm.arm_write16(0x48001500u + 49u * 16u, 2u); // still active in 68K shareram mirror!
+        write_bullet(50, 260, 110, -960, 0, 0x80u, 0x0280u);
+        arm.arm_write16(0x18000002u, 1u);
+        arm.arm_write16(0x18000006u, 1u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(arm.arm_read16(kPoolBase + 49u * kStride) == 0u); // Never touched busy shareram slot!
+        EXPECT(arm.arm_read16(kPoolBase + 48u * kStride) == 2u);
+        EXPECT(arm.arm_read16(kPoolBase + 47u * kStride) == 2u);
+        EXPECT(arm.arm_read16(0x18000002u) == 3u);
+        EXPECT(arm.arm_read16(0x18000006u) == 3u);
+
+        // Tick 6: Cloned bullet off-screen safety auto-despawn + exact counter reconciliation
+        arm.arm_write16(kPoolBase + 48u * kStride + 0x06u, static_cast<uint16_t>(500)); // off-screen!
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(arm.arm_read16(kPoolBase + 48u * kStride) == 0u);
+        EXPECT(arm.arm_read16(0x18000002u) == 2u);
+        EXPECT(arm.arm_read16(0x18000006u) == 2u);
+
+        // Tick 7: 80-slot safe cap & 12/frame burst cap (48 free slots always reserved for 36-cmd boss queue!)
+        for (uint32_t s = 0; s < 128u; ++s) {
+            arm.arm_write16(kPoolBase + s * kStride, 0u);
+            arm.arm_write16(0x48001500u + s * 16u, 0u);
+        }
+        arm.arm_write32(0x18000088u, kPoolBase);
+        eng.tick(mach, tel, map, cfg); // clear
+        // Spawn 20 brand-new native bullets in one frame -> max 12 clones added (never spikes!)
+        for (uint32_t s = 1; s <= 20u; ++s) {
+            write_bullet(s, 260, 100, -960, 0, 0x80u, 0x0280u);
+        }
+        arm.arm_write16(0x18000002u, 20u);
+        arm.arm_write16(0x18000006u, 20u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(arm.arm_read16(0x18000002u) == 32u); // 20 native + 12 per-frame cap!
+        EXPECT(arm.arm_read16(0x18000006u) == 32u);
     }
 
     // 4. FirepowerMode INI persistence roundtrip

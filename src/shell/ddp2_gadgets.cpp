@@ -1359,9 +1359,11 @@ void Ddp2GameplayRulesEngine::reset() {
     arm_pool_primed_ = false;
     prev_bullet_state_.fill(0);
     bullet_cloned_.fill(false);
+    bullet_clone_age_.fill(0);
     bullet_wave_phase_ = 0;
     bullet_spawn_serial_ = 0;
     extra_bullets_spawned_ = 0;
+    bullet_diag_logs_ = 0;
 }
 
 double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty /*diff*/) {
@@ -1421,47 +1423,99 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         arm_pool_primed_ = false;
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
+        bullet_clone_age_.fill(0);
         return;
     }
 
     // Hardware-verified IGS027A ARM7 Enemy Bullet Pool (identical across V1.00, V1.01, V1.02 & all 6 regions!):
-    //   - 0x18000002 (u16 LE): total active bullet slots (state != 0)
-    //   - 0x18000006 (u16 LE): standard enemy bullet slots (state == 2)
+    //   - 0x18000002 (u16 LE): total active bullet slots (state != 0) -> mirrored to 68K 0xD01F02 (AMTOBJACT)
+    //   - 0x18000006 (u16 LE): standard enemy bullet slots (state == 2) -> mirrored to 68K 0xD01F06
+    //   - 0x18000088 (u32 LE): ARM7 forward ring-buffer allocator pointer into [0x18000090..0x18002290)
     //   - 0x18000090 .. 0x1800228F: 128 flat slots x 0x44 bytes (zero internal pointers!)
-    //     +0x00 u16 state (0=free, 2=std bullet, 4=special), +0x06 s16 x, +0x08 s16 y,
+    //     +0x00 u16 state (0=free, 2=std bullet, 4=special, 5=missile), +0x06 s16 x, +0x08 s16 y,
     //     +0x10 s16 vx, +0x12 s16 vy, +0x14 s16 x_sub, +0x16 s16 y_sub, +0x18 u16 angle (0..255), +0x1A u16 speed (8.8)
+    //   - 0x48001500 .. 0x48001CFF: shareram 128 x 16-byte mirror read by 68000
+    //   - 0x48001F02 / 0x48001F06: shareram mirror of cnt_all / cnt_std read by 68000 (CEST.C!)
     constexpr uint32_t kPoolBase    = 0x18000090u;
     constexpr uint32_t kSlotStride  = 0x44u;
     constexpr uint32_t kSlotCount   = 128u;
     constexpr uint32_t kCntAllAddr  = 0x18000002u;
     constexpr uint32_t kCntStdAddr  = 0x18000006u;
-    constexpr uint32_t kSafeCap     = 112u; // Always reserve >= 16 free slots for native boss volleys!
+    constexpr uint32_t kCursorAddr  = 0x18000088u;
+    constexpr uint32_t kSharePool   = 0x48001500u;
+    constexpr uint32_t kShareCntAll = 0x48001F02u;
+    constexpr uint32_t kShareCntStd = 0x48001F06u;
+    constexpr uint32_t kSafeCap     = 80u;  // Reserve 48 full slots (> entire 36-cmd 68K boss queue) & stay < 100!
+    constexpr uint32_t kMaxPerFrame = 12u;  // Bound single-frame extra spawns so huge boss volleys never spike the pool
+    constexpr uint16_t kMaxCloneAge = 480u; // 8-second TTL guarantee so no cloned bullet can ever leak a slot
     constexpr double   kTwoPi       = 6.28318530717958647692;
     constexpr double   kPgmAspectX  = 1.5;  // Verified IGS027A non-square pixel aspect ratio (448x224 -> 4:3)
 
     auto& arm = machine.prot();
-    uint16_t cnt_all = arm.arm_read16(kCntAllAddr);
-    uint16_t cnt_std = arm.arm_read16(kCntStdAddr);
-    if (cnt_all > kSlotCount || cnt_std > kSlotCount) {
-        arm_pool_primed_ = false;
-        return;
-    }
 
+    // 1. Scan the live 128-slot pool and enforce clone TTL / off-screen safety cleanup
     std::array<uint16_t, kSlotCount> cur_state{};
-    uint32_t active_now = 0;
+    uint32_t actual_all = 0;
+    uint32_t actual_std = 0;
     for (uint32_t i = 0; i < kSlotCount; ++i) {
-        const uint16_t st = arm.arm_read16(kPoolBase + i * kSlotStride);
+        const uint32_t slot_addr = kPoolBase + i * kSlotStride;
+        uint16_t st = arm.arm_read16(slot_addr);
+        if (bullet_cloned_[i] && st != 0u) {
+            ++bullet_clone_age_[i];
+            const int16_t bx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x06u));
+            const int16_t by = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x08u));
+            if (bullet_clone_age_[i] > kMaxCloneAge || bx < -32 || bx > 480 || by < -32 || by > 256) {
+                arm.arm_write16(slot_addr, 0u);
+                st = 0u;
+                bullet_cloned_[i] = false;
+                bullet_clone_age_[i] = 0u;
+            }
+        }
         cur_state[i] = st;
         if (st != 0u) {
-            ++active_now;
+            ++actual_all;
+            if (st == 2u) ++actual_std;
         } else {
             bullet_cloned_[i] = false;
+            bullet_clone_age_[i] = 0u;
         }
+    }
+
+    // 2. Self-healing invariant check: across all 11 hardware-verified savestates (v1.00/v1.01/v1.02),
+    //    0x18000002 ALWAYS == actual_all and 0x18000006 ALWAYS == actual_std at frame end!
+    //    Reconciling immediately prevents ANY drift, leak, or 0xFFFF unsigned underflow that would
+    //    block bullet spawning in Stage 2 or trip CEST.C:397 (_ESTWAPTR->AMTOBJACT <= MAX_...).
+    const uint16_t cnt_all = arm.arm_read16(kCntAllAddr);
+    const uint16_t cnt_std = arm.arm_read16(kCntStdAddr);
+    if (cnt_all != actual_all || cnt_std != actual_std) {
+        if (bullet_diag_logs_ < 16u) {
+            std::printf("[ARM7-Bullet] Healed counter drift: cnt_all=%u->%u cnt_std=%u->%u (stage=%d)\n",
+                        static_cast<unsigned>(cnt_all), static_cast<unsigned>(actual_all),
+                        static_cast<unsigned>(cnt_std), static_cast<unsigned>(actual_std), tel.stage);
+            std::fflush(stdout);
+            ++bullet_diag_logs_;
+        }
+        arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
+        arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
+    }
+    const uint16_t sh_all = arm.arm_read16(kShareCntAll);
+    const uint16_t sh_std = arm.arm_read16(kShareCntStd);
+    if (sh_all > kSlotCount || sh_std > kSlotCount) {
+        if (bullet_diag_logs_ < 16u) {
+            std::printf("[ARM7-Bullet] Healed shareram counter: sh_all=%u->%u sh_std=%u->%u (stage=%d)\n",
+                        static_cast<unsigned>(sh_all), static_cast<unsigned>(actual_all),
+                        static_cast<unsigned>(sh_std), static_cast<unsigned>(actual_std), tel.stage);
+            std::fflush(stdout);
+            ++bullet_diag_logs_;
+        }
+        arm.arm_write16(kShareCntAll, static_cast<uint16_t>(actual_all));
+        arm.arm_write16(kShareCntStd, static_cast<uint16_t>(actual_std));
     }
 
     if (!arm_pool_primed_) {
         prev_bullet_state_ = cur_state;
         bullet_cloned_.fill(false);
+        bullet_clone_age_.fill(0);
         arm_pool_primed_ = true;
         return;
     }
@@ -1485,18 +1539,29 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         out_vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvy)), -1600, 1600));
     };
 
+    // Read ARM7's live forward ring-buffer allocator cursor so we allocate maximally BEHIND it
+    // (127, 126, ... steps away from ARM7's next allocation!) while also leaving slot 0 untouched
+    // and requiring the shareram 16-byte mirror (0x48001500) to be clear too.
+    uint32_t cursor_slot = 0u;
+    const uint32_t cursor_ptr = arm.arm_read32(kCursorAddr);
+    if (cursor_ptr >= kPoolBase && cursor_ptr < kPoolBase + kSlotCount * kSlotStride) {
+        cursor_slot = (cursor_ptr - kPoolBase) / kSlotStride;
+    }
+
+    uint32_t spawned_this_frame = 0;
     auto alloc_free_slot = [&]() -> int {
-        if (active_now >= kSafeCap) return -1;
-        // Scan backward from upper pool (127 -> 0) so we stay clear of ARM7's forward allocator cursor!
-        for (int s = static_cast<int>(kSlotCount) - 1; s >= 0; --s) {
-            if (cur_state[static_cast<size_t>(s)] == 0u && !bullet_cloned_[static_cast<size_t>(s)]) {
-                return s;
+        if (actual_all >= kSafeCap || spawned_this_frame >= kMaxPerFrame) return -1;
+        for (uint32_t step = 1u; step < kSlotCount; ++step) {
+            const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
+            if (s == 0u) continue; // Keep slot 0 reserved for Stage Boss special (state==4) objects
+            if (cur_state[s] == 0u && !bullet_cloned_[s] &&
+                arm.arm_read16(kSharePool + s * 16u) == 0u) {
+                return static_cast<int>(s);
             }
         }
         return -1;
     };
 
-    uint32_t spawned_this_frame = 0;
     for (uint32_t i = 0; i < kSlotCount; ++i) {
         // Trigger ONLY on freshly spawned native standard enemy bullets (0 -> 2, never our own clones!)
         if (prev_bullet_state_[i] != 0u || cur_state[i] != 2u || bullet_cloned_[i]) continue;
@@ -1579,17 +1644,17 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
 
             cur_state[static_cast<size_t>(dst)] = 2u;
             bullet_cloned_[static_cast<size_t>(dst)] = true;
-            ++active_now;
+            bullet_clone_age_[static_cast<size_t>(dst)] = 1u;
+            ++actual_all;
+            ++actual_std;
             ++spawned_this_frame;
             ++extra_bullets_spawned_;
         }
     }
 
     if (spawned_this_frame > 0u) {
-        const uint16_t next_all = static_cast<uint16_t>(std::min<uint32_t>(kSlotCount, static_cast<uint32_t>(cnt_all) + spawned_this_frame));
-        const uint16_t next_std = static_cast<uint16_t>(std::min<uint32_t>(kSlotCount, static_cast<uint32_t>(cnt_std) + spawned_this_frame));
-        arm.arm_write16(kCntAllAddr, next_all);
-        arm.arm_write16(kCntStdAddr, next_std);
+        arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
+        arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
     }
 
     prev_bullet_state_ = cur_state;
@@ -1655,6 +1720,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         arm_pool_primed_ = false;
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
+        bullet_clone_age_.fill(0);
         return ev;
     }
 
@@ -1663,6 +1729,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         arm_pool_primed_ = false;
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
+        bullet_clone_age_.fill(0);
         return ev;
     }
 
@@ -1685,7 +1752,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         arm_pool_primed_ = false;
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
+        bullet_clone_age_.fill(0);
         extra_bullets_spawned_ = 0;
+        bullet_diag_logs_ = 0;
 
         // Apply Starting Lives (1..5 -> reserve ships 0..4) in ALL game modes (verified P1 block only!)
         // CRITICAL: Write ONLY map.lives_off (0x815A74 / 0x815976). NEVER write lives_off - 2!
@@ -1729,6 +1798,17 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         if (tel.score < prev_score_ && tel.stage >= 2) {
             // Score reset mid-stage (Continue used)
             used_continue_ = true;
+        }
+        if (tel.stage != prev_stage_ && (is_black_label || is_death_label)) {
+            auto& arm = machine.prot();
+            std::printf("[ARM7-Bullet] Stage %d -> %d | cnt_all=%u cnt_std=%u sh_all=%u extra_total=%u\n",
+                        prev_stage_, tel.stage,
+                        static_cast<unsigned>(arm.arm_read16(0x18000002u)),
+                        static_cast<unsigned>(arm.arm_read16(0x18000006u)),
+                        static_cast<unsigned>(arm.arm_read16(0x48001F02u)),
+                        static_cast<unsigned>(extra_bullets_spawned_));
+            std::fflush(stdout);
+            arm_pool_primed_ = false;
         }
 
         // ARRANGE MODE Respawn Power Recovery: never drop below Power LV 3 after losing a ship!
