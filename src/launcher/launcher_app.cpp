@@ -247,7 +247,7 @@ LauncherSelection LauncherApp::run_once() {
     int setting_idx = 0;
     int setting_scroll = 0;
     int about_page = 0;
-    constexpr int kSettingCount = 21;
+    constexpr int kSettingCount = 22;
     constexpr int kVisibleSettings = 12;
 
     // Cached scoreboard & per-mode/difficulty stage records for the currently selected ROM set
@@ -309,65 +309,70 @@ LauncherSelection LauncherApp::run_once() {
                 break;
             }
             case 2: {
+                int fp = (static_cast<int>(config_.firepower_mode) + delta + 4) % 4;
+                config_.firepower_mode = static_cast<FirepowerMode>(fp);
+                break;
+            }
+            case 3: {
                 int d = (static_cast<int>(config_.difficulty) + delta + 4) % 4;
                 config_.difficulty = static_cast<GameDifficulty>(d);
                 break;
             }
-            case 3: {
+            case 4: {
                 int dm = (static_cast<int>(config_.difficulty_mode) + delta + 3) % 3;
                 config_.difficulty_mode = static_cast<DifficultyMode>(dm);
                 break;
             }
-            case 4:
+            case 5:
                 config_.starting_lives = std::clamp(config_.starting_lives + delta, 1, 5);
                 break;
-            case 5: {
+            case 6: {
                 int em = (static_cast<int>(config_.extend_mode) + delta + 6) % 6;
                 config_.extend_mode = static_cast<ExtendMode>(em);
                 break;
             }
-            case 6:
+            case 7:
                 config_.unlock_stage7_tlb = !config_.unlock_stage7_tlb;
                 break;
-            case 7: {
+            case 8: {
                 int lg = (static_cast<int>(config_.language) + delta + 6) % 6;
                 config_.language = static_cast<UiLanguage>(lg);
                 break;
             }
-            case 8:
+            case 9:
                 config_.fullscreen = !config_.fullscreen;
                 SDL_SetWindowFullscreen(window, config_.fullscreen
                                                     ? static_cast<uint32_t>(SDL_WINDOW_FULLSCREEN_DESKTOP)
                                                     : 0u);
                 break;
-            case 9: config_.tate_mode = !config_.tate_mode; break;
-            case 10:
+            case 10: config_.tate_mode = !config_.tate_mode; break;
+            case 11:
                 config_.tate_rotation = (config_.tate_rotation == TateRotation::Ccw270)
                                             ? TateRotation::Cw90
                                             : TateRotation::Ccw270;
                 break;
-            case 11: config_.arcade_aspect = !config_.arcade_aspect; break;
-            case 12: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
-            case 13: {
+            case 12: config_.arcade_aspect = !config_.arcade_aspect; break;
+            case 13: config_.display_zoom_percent = std::clamp(config_.display_zoom_percent + delta * 5, 75, 150); break;
+            case 14: {
                 int gf = (static_cast<int>(config_.gfx_filter) + delta + 5) % 5;
                 config_.gfx_filter = static_cast<GraphicsFilter>(gf);
                 break;
             }
-            case 14: {
+            case 15: {
                 int sm = (static_cast<int>(config_.scanlines) + delta + 3) % 3;
                 config_.scanlines = static_cast<ScanlineMode>(sm);
                 break;
             }
-            case 15: config_.side_gadgets = !config_.side_gadgets; break;
-            case 16: {
+            case 16: config_.side_gadgets = !config_.side_gadgets; break;
+            case 17: {
                 int af = (static_cast<int>(config_.autofire_rate) + delta + 5) % 5;
                 config_.autofire_rate = static_cast<AutofireRate>(af);
                 break;
             }
-            case 17: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
-            case 18: config_.freeplay = !config_.freeplay; break;
-            case 19: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
-            case 20: config_.prefer_native = !config_.prefer_native; break;
+            case 18: config_.volume_percent = std::clamp(config_.volume_percent + delta * 10, 0, 100); break;
+            case 19: config_.freeplay = !config_.freeplay; break;
+            case 20: config_.bios = (config_.bios == PgmBiosVersion::V2) ? PgmBiosVersion::V1 : PgmBiosVersion::V2; break;
+            case 21: config_.prefer_native = !config_.prefer_native; break;
             default: break;
         }
         save_launcher_config(config_path_, config_);
@@ -812,6 +817,8 @@ LauncherSelection LauncherApp::run_once() {
                   tr_game_mode(config_.game_mode, ui_lang), -1.0f },
                 { tr(StrId::LblCaveSlowdown, ui_lang),
                   tr_slowdown_mode(config_.slowdown_mode, ui_lang), -1.0f },
+                { tr(StrId::LblFirepower, ui_lang),
+                  firepower_mode_name(config_.firepower_mode), -1.0f },
                 { tr(StrId::LblDifficulty, ui_lang),
                   localized_difficulty_label(config_.difficulty, ui_lang), -1.0f },
                 { tr(StrId::LblDifficultyMode, ui_lang),
@@ -836,7 +843,9 @@ LauncherSelection LauncherApp::run_once() {
                 { tr(StrId::LblTateRotation, ui_lang),
                   tate_rotation_name(config_.tate_rotation), -1.0f },
                 { tr(StrId::LblArcadeAspect, ui_lang),
-                  config_.arcade_aspect ? "3:4 Arcade CRT" : "1:2 Raw Pixel", -1.0f },
+                  config_.arcade_aspect
+                      ? (config_.tate_mode ? "4:3 Arcade CRT" : "3:4 Arcade CRT")
+                      : (config_.tate_mode ? "2:1 Raw Pixel" : "1:2 Raw Pixel"), -1.0f },
                 { tr(StrId::LblScreenZoom, ui_lang),
                   std::to_string(config_.display_zoom_percent) + "%",
                   static_cast<float>(config_.display_zoom_percent - 75) / 75.0f },
@@ -1106,6 +1115,7 @@ int LauncherApp::run_session(const std::filesystem::path& miss_trace_out_path,
         scfg.autofire_rate = config_.autofire_rate;
         scfg.game_mode = config_.game_mode;
         scfg.slowdown_mode = config_.slowdown_mode;
+        scfg.firepower_mode = config_.firepower_mode;
         scfg.hitbox_overlay = config_.hitbox_overlay;
         scfg.enable_audio = config_.enable_audio;
         scfg.volume_percent = config_.volume_percent;

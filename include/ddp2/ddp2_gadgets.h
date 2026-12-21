@@ -223,6 +223,7 @@ struct GameplayRuleConfig {
     ExtendMode     extend_mode = ExtendMode::Off;
     bool           unlock_stage7_tlb = false;
     GameMode       game_mode = GameMode::Arcade;
+    FirepowerMode  firepower_mode = FirepowerMode::Auto;
 };
 
 struct GameplayRuleEvent {
@@ -239,7 +240,8 @@ struct GameplayRuleEvent {
 };
 
 /// Real-time in-game GameMode (Arcade / Arrange / Black Label / Death Label), Difficulty
-/// (Arcade Operator SRAM + Recomp Overdrive), Starting Lives, Score Extend & Stage 7 TLB engine.
+/// (Arcade Operator SRAM + Recomp Overdrive), Ship-Aware Firepower Balance, ARM7 Dynamic
+/// Extra-Bullet Engine (128-slot pool @ 0x18000090), Starting Lives, Score Extend & Stage 7 TLB engine.
 class Ddp2GameplayRulesEngine {
 public:
     void reset();
@@ -260,7 +262,19 @@ public:
     /// Arrange Mode built-in bonus extend ladder when user ExtendMode is Off (20M / 60M / 120M / 200M).
     static uint64_t next_arrange_extend_threshold(int extends_awarded);
 
+    /// Ship-Aware Firepower bonus percentage (+0..+45%) based on FirepowerMode, GameMode,
+    /// Fighter IDTYPE (0=Type-A wide, 1=Type-B narrow, 2=Type-C balanced), and target tier.
+    static int ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
+                                        int fighter_type, bool is_boss_or_midboss);
+
+    /// Diagnostic counter of extra bullets injected into the ARM7 pool during this run.
+    uint32_t extra_bullets_spawned() const { return extra_bullets_spawned_; }
+
 private:
+    void tick_arm7_bullet_engine(hw::PgmMachine& machine,
+                                 const Ddp2LiveTelemetry& tel,
+                                 const GameplayRuleConfig& cfg);
+
     bool     prev_in_game_ = false;
     bool     used_continue_ = false;
     bool     tlb_boost_applied_ = false;
@@ -274,7 +288,17 @@ private:
     int      extends_awarded_ = 0;
     uint32_t prev_energy_raw_ = 0;
     std::array<int32_t, 16> last_ent_hp_{};
+    std::array<int32_t, 16> ent_spawn_hp_{};
+    std::array<int32_t, 16> ent_dmg_carry_{};
     std::array<bool, 16>    ent_scaled_{};
+
+    // IGS027A ARM7 Enemy Bullet Pool tracker (0x18000090, 128 slots x 0x44 bytes, identical across V100/V101/V102!)
+    bool                        arm_pool_primed_ = false;
+    std::array<uint16_t, 128>   prev_bullet_state_{};
+    std::array<bool, 128>       bullet_cloned_{};
+    uint32_t                    bullet_wave_phase_ = 0;
+    uint32_t                    bullet_spawn_serial_ = 0;
+    uint32_t                    extra_bullets_spawned_ = 0;
 };
 
 /// CLI helper: compare 68000 Main RAM across two `.ddp2state` files and print candidate addresses.

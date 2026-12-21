@@ -81,6 +81,7 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
     { "Soundtrack (SCDC-00126)",   "サウンドトラック",     "사운드트랙",          "原聲音樂",         "原声音乐" },
     { "Trigger Track Test",        "トラック再生テスト",   "트랙 재생 테스트",    "試聽音軌",         "试听音轨" },
     { "Reset Stage Bests",         "各面ベスト初期化",     "스테이지 기록 초기화", "重置關卡最佳",     "重置关卡最佳" },
+    { "Ship Firepower",            "自機火力バランス",     "기체 화력 밸런스",    "戰機火力平衡",     "战机火力平衡" },
 
     // Display & System Settings
     { "Fullscreen Mode",           "フルスクリーン",       "전체 화면",           "全螢幕模式",       "全屏模式" },
@@ -106,8 +107,8 @@ constexpr std::array<LangRow, static_cast<size_t>(StrId::Count)> kStrings = {{
       "按键设置 - [ENTER/A] 重新绑定  [DEL/Y] 清除" },
     { "ACTION",                    "操作項目",             "동작",                "動作",             "动作" },
     { "KEYBOARD",                  "キーボード",           "키보드",              "鍵盤",             "键盘" },
-    { "GAMEPAD",                   "ゲームパッド",         "게임패드",            "手把",             "手柄" },
-    { "ARCADE STICK",              "アケコン",             "아케이드 스틱",       "街機搖桿",         "街机摇杆" },
+    { "XINPUT / PAD",              "XInput/パッド",        "XInput/패드",         "XInput/手把",      "XInput/手柄" },
+    { "DINPUT / STICK",            "DInput/アケコン",      "DInput/스틱",         "DInput/搖桿",      "DInput/摇杆" },
     { "Reset All Controls to Default", "操作設定を初期化", "모든 조작 초기화",    "重設所有按鍵為預設", "重置所有按键为默认" },
     { "STAGE & BOSS BOOKMARKS  [S/X: Save] [A/ENT: Warp]",
       "面・ボスブックマーク [S/X:保存] [A/ENT:移動]",

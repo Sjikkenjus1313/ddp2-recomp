@@ -62,6 +62,7 @@ struct PauseMenuView {
     // Gameplay rules & localization (v1.2 / v1.3)
     GameMode       game_mode = GameMode::Arcade;
     SlowdownMode   slowdown_mode = SlowdownMode::AutoCave;
+    FirepowerMode  firepower_mode = FirepowerMode::Auto;
     int            arrange_wav_count = 0;
     GameDifficulty difficulty = GameDifficulty::Normal;
     DifficultyMode difficulty_mode = DifficultyMode::ArcadeOperator;

@@ -267,6 +267,34 @@ inline const char* game_mode_short(GameMode m) {
     return "ARC";
 }
 
+/// Ship-Aware Firepower Balance setting (balances dense Black/Death Label curtains without sponginess).
+enum class FirepowerMode : uint8_t {
+    Auto      = 0, // 1.0x in Arcade/Arrange; automatic Ship-Aware Strong balance in Black/Death Label
+    Arcade    = 1, // Pure 1.0x original arcade firepower in all modes
+    Strong    = 2, // Ship-Aware Strong (+30%/+15% Type-A, +20% Type-B, +25% Type-C) in all modes
+    Overdrive = 3, // Ship-Aware Overdrive (+45%/+30% Type-A, +35% Type-B, +40% Type-C)
+};
+
+inline const char* firepower_mode_name(FirepowerMode m) {
+    switch (m) {
+        case FirepowerMode::Auto:      return "AUTO (Ship-Aware BL/DL)";
+        case FirepowerMode::Arcade:    return "ARCADE (1.0x Pure)";
+        case FirepowerMode::Strong:    return "STRONG (Ship-Aware)";
+        case FirepowerMode::Overdrive: return "OVERDRIVE (+35~45%)";
+    }
+    return "AUTO (Ship-Aware BL/DL)";
+}
+
+inline const char* firepower_mode_short(FirepowerMode m) {
+    switch (m) {
+        case FirepowerMode::Auto:      return "AUTO";
+        case FirepowerMode::Arcade:    return "1.0x";
+        case FirepowerMode::Strong:    return "STRG";
+        case FirepowerMode::Overdrive: return "OVRD";
+    }
+    return "AUTO";
+}
+
 inline const char* slowdown_mode_name(SlowdownMode s) {
     switch (s) {
         case SlowdownMode::AutoCave: return "AUTO (Black/Death Label)";
@@ -287,22 +315,16 @@ inline const char* slowdown_mode_short(SlowdownMode s) {
     return "AUTO";
 }
 
-/// Authentic CAVE-style sprite-density Dynamic Slowdown & Black/Death Label Pace controller
-/// (100% audio-decoupled so Z80/ICS2115 music stays pitch-perfect at both turbo & slowdown!).
+/// Authentic CAVE-style sprite-density Dynamic Slowdown controller (locked 59.19 FPS base clock;
+/// 100% audio-decoupled so Z80/ICS2115 music stays pitch-perfect under dense bullet curtains!).
 class CaveSlowdownController {
 public:
     void reset() { smoothed_speed_ = 1.0; }
 
-    /// Base gameplay speed before bullet-curtain slowdown (audio-decoupled!).
-    static double base_mode_speed(GameMode game_mode, GameDifficulty diff) {
-        if (game_mode == GameMode::BlackLabel) {
-            static constexpr double kBlPace[4] = { 1.02, 1.05, 1.08, 1.12 };
-            return kBlPace[static_cast<int>(diff) & 3];
-        }
-        if (game_mode == GameMode::DeathLabel) {
-            static constexpr double kDlPace[4] = { 1.08, 1.12, 1.16, 1.20 };
-            return kDlPace[static_cast<int>(diff) & 3];
-        }
+    /// Base gameplay speed before bullet-curtain slowdown: locked 1.0x (59.1856 Hz) across ALL modes!
+    /// Black Label & Death Label intensity comes from genuine ARM7 extra bullets, dynamic pattern drift,
+    /// and native bullet velocity scaling — never from artificial FPS speedup.
+    static double base_mode_speed(GameMode /*game_mode*/, GameDifficulty /*diff*/) {
         return 1.0;
     }
 
@@ -344,8 +366,8 @@ public:
             return smoothed_speed_;
         }
 
-        // High-threshold CAVE slowdown: light/medium waves stay FAST & intense, and
-        // slowdown ONLY engages during genuine dense bullet curtains!
+        // High-threshold CAVE slowdown: normal waves stay locked 59.19 FPS, and authentic
+        // CAVE bullet-curtain slowdown engages smoothly when extra bullets flood the screen!
         const int eff_sprites = sprite_count + (boss_active ? 10 : 0);
 
         double start_spr = 115.0;
@@ -355,10 +377,10 @@ public:
             start_spr = 115.0;
             full_spr  = 220.0;
             min_speed = (diff == GameDifficulty::VeryHard) ? 0.76 : 0.78;
-        } else if (profile == 3) { // Death Label / Heavy CAVE DOJ curve (only under extreme bullet curtains!)
-            start_spr = (game_mode == GameMode::DeathLabel) ? 140.0 : 95.0;
-            full_spr  = (game_mode == GameMode::DeathLabel) ? 235.0 : 205.0;
-            min_speed = (game_mode == GameMode::DeathLabel) ? 0.72 : 0.66;
+        } else if (profile == 3) { // Death Label / Heavy CAVE DOJ curve
+            start_spr = (game_mode == GameMode::DeathLabel) ? 125.0 : 95.0;
+            full_spr  = (game_mode == GameMode::DeathLabel) ? 225.0 : 205.0;
+            min_speed = (game_mode == GameMode::DeathLabel) ? 0.70 : 0.66;
         }
 
         double target = base_spd;

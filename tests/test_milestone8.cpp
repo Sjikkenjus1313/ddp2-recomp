@@ -463,15 +463,15 @@ void test_cave_slowdown_controller() {
         const double sp = ctl.update(200, true, true, GameMode::Arcade, SlowdownMode::AutoCave);
         EXPECT(sp == 1.0);
     }
-    // Death Label VeryHard on light/medium wave (80 sprites) -> stays in intense +20% TURBO!
+    // Death Label VeryHard on light/medium wave (80 sprites) -> stays locked at 1.00 (59.19 FPS, zero FPS speedup!)
     ctl.reset();
-    double sp_turbo = 1.0;
+    double sp_light = 1.0;
     for (int i = 0; i < 60; ++i) {
-        sp_turbo = ctl.update(80, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
+        sp_light = ctl.update(80, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_turbo >= 1.18 && sp_turbo <= 1.21);
-    EXPECT(ctl.turbo_active());
-    EXPECT(ctl.turbo_percent() >= 18);
+    EXPECT(sp_light >= 0.995 && sp_light <= 1.005);
+    EXPECT(!ctl.turbo_active());
+    EXPECT(!ctl.active());
 
     // Black Label + AutoCave under massive bullet curtain (225 sprites + boss) -> smooth slowdown ~0.78
     ctl.reset();
@@ -483,28 +483,28 @@ void test_cave_slowdown_controller() {
     EXPECT(ctl.active());
     EXPECT(ctl.slowdown_percent() >= 20);
 
-    // Death Label + AutoCave under extreme bullet curtain (240 sprites + boss) -> smooth CAVE DOJ slowdown ~0.72
+    // Death Label + AutoCave under extreme bullet curtain (240 sprites + boss) -> smooth CAVE DOJ slowdown ~0.70
     double sp_dl = 1.0;
     for (int i = 0; i < 40; ++i) {
         sp_dl = ctl.update(240, true, true, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_dl >= 0.70 && sp_dl <= 0.75);
+    EXPECT(sp_dl >= 0.68 && sp_dl <= 0.73);
 
-    // Clear bullets -> smoothly recovers back to Death Label Turbo pace (~1.20)
+    // Clear bullets -> smoothly recovers back to locked 1.00 (59.19 FPS)
     double sp_rec = sp_dl;
     for (int i = 0; i < 100; ++i) {
         sp_rec = ctl.update(20, true, false, GameMode::DeathLabel, SlowdownMode::AutoCave, GameDifficulty::VeryHard);
     }
-    EXPECT(sp_rec > 1.18);
+    EXPECT(sp_rec > 0.99 && sp_rec <= 1.005);
 
-    // SlowdownMode::Off in Death Label Normal -> keeps +12% Death Label base pace with zero slowdown
+    // SlowdownMode::Off in Death Label Normal -> strictly locked 1.00 (59.19 FPS)
     ctl.reset();
     double sp_off = 1.0;
     for (int i = 0; i < 40; ++i) {
         sp_off = ctl.update(250, true, true, GameMode::DeathLabel, SlowdownMode::Off, GameDifficulty::Normal);
     }
-    EXPECT(sp_off >= 1.11 && sp_off <= 1.13);
-    std::cout << "  [PASS] Audio-decoupled CaveSlowdownController (Death Label Turbo + high-threshold CAVE slowdown)\n";
+    EXPECT(sp_off >= 0.995 && sp_off <= 1.005);
+    std::cout << "  [PASS] Audio-decoupled CaveSlowdownController (Locked 59.19 FPS + dense-curtain CAVE slowdown)\n";
 }
 
 void test_arrange_audio_wav_player() {
@@ -817,6 +817,158 @@ void test_v14_phase1_tate_triggers_and_energy() {
     std::cout << "  [PASS] V1.4 Phase 1 (TATE/Landscape migration, XInput LT/RT + DInput axes, Energy HUD fallback, 3D metallic gadgets)\n";
 }
 
+void test_v14_phase2_arm7_bullets_and_firepower() {
+    // 1. Ship-Aware Firepower Balance table verification
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Auto, GameMode::Arcade, 0, true) == 0);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Auto, GameMode::Arrange, 2, false) == 0);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Auto, GameMode::BlackLabel, 0, true) == 30);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Auto, GameMode::BlackLabel, 0, false) == 15);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Auto, GameMode::DeathLabel, 1, true) == 20);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Auto, GameMode::DeathLabel, 2, false) == 25);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Arcade, GameMode::DeathLabel, 0, true) == 0);
+    EXPECT(Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode::Overdrive, GameMode::Arcade, 0, true) == 45);
+
+    // 2. Live Ship-Aware Firepower damage boost + >= 1 HP kill-blow clamp
+    {
+        hw::PgmMachine mach;
+        const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+
+        // Select Fighter Type-A (IDTYPE = 0 at lives_off - 2)
+        mach.bus_write8(0x800000u + map.lives_off - 2u, 0u);
+        mach.bus_write8(0x800000u + map.lives_off, 2u);
+
+        // Spawn a boss entity (HP = 10000 -> scaled in BL Normal +40% = 14000)
+        const uint32_t ent0 = map.entity_table_off;
+        mach.bus_write16(0x800000u + ent0, 1u);
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 10000u);
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.score = 100000ull;
+        tel.stage = 1;
+        tel.lives = 2;
+
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::BlackLabel;
+        cfg.difficulty = GameDifficulty::Normal;
+        cfg.firepower_mode = FirepowerMode::Auto; // Auto -> Strong (+30% Type-A vs Boss)
+
+        eng.tick(mach, tel, map, cfg);
+        const int32_t after_spawn = static_cast<int32_t>(mach.bus_read32(0x800000u + ent0 + map.entity_hp_field));
+        EXPECT(after_spawn == 14000);
+
+        // Player deals 1000 raw damage -> Type-A Strong adds +30% (+300) -> 12700 HP!
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 13000u);
+        eng.tick(mach, tel, map, cfg);
+        const int32_t after_hit = static_cast<int32_t>(mach.bus_read32(0x800000u + ent0 + map.entity_hp_field));
+        EXPECT(after_hit == 12700);
+
+        // Near-kill clamp test: drop HP from 12700 -> 100 (delta 12600 > 8000 ignored? Use 1000 -> 200)
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 500u); // Jump handled
+        // Reset entity to 500 HP cleanly
+        mach.bus_write16(0x800000u + ent0, 0u);
+        eng.tick(mach, tel, map, cfg);
+        mach.bus_write16(0x800000u + ent0, 1u);
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2500u);
+        eng.tick(mach, tel, map, cfg); // scaled to 3500
+        // Deal 3400 dmg (HP -> 100); +30% extra (+1020) must clamp to 1 HP (never <= 0)!
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 100u);
+        eng.tick(mach, tel, map, cfg);
+        const int32_t clamped = static_cast<int32_t>(mach.bus_read32(0x800000u + ent0 + map.entity_hp_field));
+        EXPECT(clamped == 1);
+    }
+
+    // 3. IGS027A ARM7 Dynamic Extra-Bullet Engine (0x18000090, 128 slots x 0x44 bytes)
+    {
+        hw::PgmMachine mach;
+        const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+
+        constexpr uint32_t kPoolBase = 0x18000090u;
+        constexpr uint32_t kStride   = 0x44u;
+        auto& arm = mach.prot();
+
+        auto write_bullet = [&](uint32_t slot, int16_t x, int16_t y, int16_t vx, int16_t vy, uint16_t ang, uint16_t spd) {
+            const uint32_t a = kPoolBase + slot * kStride;
+            arm.arm_write16(a + 0x00u, 2u);      // active standard enemy bullet
+            arm.arm_write16(a + 0x02u, 0x0023u); // needle type
+            arm.arm_write16(a + 0x06u, static_cast<uint16_t>(x));
+            arm.arm_write16(a + 0x08u, static_cast<uint16_t>(y));
+            arm.arm_write16(a + 0x10u, static_cast<uint16_t>(vx));
+            arm.arm_write16(a + 0x12u, static_cast<uint16_t>(vy));
+            arm.arm_write16(a + 0x14u, static_cast<uint16_t>(vx));
+            arm.arm_write16(a + 0x16u, static_cast<uint16_t>(vy));
+            arm.arm_write16(a + 0x18u, ang);
+            arm.arm_write16(a + 0x1Au, spd);
+            arm.arm_write32(a + 0x20u, 0xBA1F170Au); // sprite attr/mask preserved on clone
+        };
+
+        // Pre-existing bullet in slot 0 before priming
+        write_bullet(0, 200, 110, -960, 0, 0x80u, 0x0280u);
+        arm.arm_write16(0x18000002u, 1u);
+        arm.arm_write16(0x18000006u, 1u);
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.score = 500000ull;
+        tel.stage = 1;
+        tel.lives = 2;
+
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::DeathLabel;
+        cfg.difficulty = GameDifficulty::VeryHard;
+        cfg.firepower_mode = FirepowerMode::Auto;
+
+        // Tick 1: primes pool without mutating pre-existing slot 0
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(eng.extra_bullets_spawned() == 0u);
+        EXPECT(arm.arm_read16(0x18000002u) == 1u);
+
+        // Tick 2: game spawns 2 brand-new bullets in slots 1 & 2 -> Death Label VeryHard clones +2 flanks EACH (+4 total!)
+        write_bullet(1, 300, 100, -960, 0, 0x80u, 0x0280u);
+        write_bullet(2, 300, 124, -960, 0, 0x80u, 0x0280u);
+        arm.arm_write16(0x18000002u, 3u);
+        arm.arm_write16(0x18000006u, 3u);
+
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(eng.extra_bullets_spawned() == 4u);
+        EXPECT(arm.arm_read16(0x18000002u) == 7u);
+        EXPECT(arm.arm_read16(0x18000006u) == 7u);
+        // Cloned bullets live in upper slots 127..124, preserve sprite mask, and have angled non-zero VY spread!
+        const uint32_t c127 = kPoolBase + 127u * kStride;
+        const uint32_t c126 = kPoolBase + 126u * kStride;
+        EXPECT(arm.arm_read16(c127 + 0x00u) == 2u);
+        EXPECT(arm.arm_read32(c127 + 0x20u) == 0xBA1F170Au);
+        const int16_t vy127 = static_cast<int16_t>(arm.arm_read16(c127 + 0x12u));
+        const int16_t vy126 = static_cast<int16_t>(arm.arm_read16(c126 + 0x12u));
+        EXPECT(vy127 != vy126); // Symmetrical opposite spread angles!
+
+        // Tick 3: no new native bullets -> ZERO recursive re-cloning!
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(eng.extra_bullets_spawned() == 4u);
+        EXPECT(arm.arm_read16(0x18000002u) == 7u);
+    }
+
+    // 4. FirepowerMode INI persistence roundtrip
+    {
+        const auto tmp = std::filesystem::temp_directory_path() / "ddp2_test_v14_p2_cfg.ini";
+        LauncherConfig cfg{};
+        cfg.firepower_mode = FirepowerMode::Overdrive;
+        EXPECT(save_launcher_config(tmp, cfg));
+        LauncherConfig loaded{};
+        EXPECT(load_launcher_config(tmp, loaded));
+        EXPECT(loaded.firepower_mode == FirepowerMode::Overdrive);
+        std::filesystem::remove(tmp);
+    }
+
+    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower Balance + IGS027A ARM7 Dynamic Bullet Engine + INI roundtrip)\n";
+}
+
 } // namespace
 
 int main() {
@@ -828,6 +980,7 @@ int main() {
     test_v13_localization_and_cjk_coverage();
     test_tx_hud_exact_lives_bombs_energy();
     test_v14_phase1_tate_triggers_and_energy();
+    test_v14_phase2_arm7_bullets_and_firepower();
     if (g_failures > 0) {
         std::fprintf(stderr, "[FAIL] Milestone 8 tests had %d failure(s).\n", g_failures);
         return 1;

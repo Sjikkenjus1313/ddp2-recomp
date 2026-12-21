@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1352,7 +1353,15 @@ void Ddp2GameplayRulesEngine::reset() {
     extends_awarded_ = 0;
     prev_energy_raw_ = 0;
     last_ent_hp_.fill(0);
+    ent_spawn_hp_.fill(0);
+    ent_dmg_carry_.fill(0);
     ent_scaled_.fill(false);
+    arm_pool_primed_ = false;
+    prev_bullet_state_.fill(0);
+    bullet_cloned_.fill(false);
+    bullet_wave_phase_ = 0;
+    bullet_spawn_serial_ = 0;
+    extra_bullets_spawned_ = 0;
 }
 
 double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty /*diff*/) {
@@ -1378,6 +1387,213 @@ uint64_t Ddp2GameplayRulesEngine::next_arrange_extend_threshold(int extends_awar
     };
     if (extends_awarded < 0 || extends_awarded >= 4) return 0ull;
     return kArrangeExtends[extends_awarded];
+}
+
+int Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
+                                                      int fighter_type, bool is_boss_or_midboss) {
+    FirepowerMode eff = mode;
+    if (eff == FirepowerMode::Auto) {
+        eff = (gmode == GameMode::BlackLabel || gmode == GameMode::DeathLabel)
+                  ? FirepowerMode::Strong
+                  : FirepowerMode::Arcade;
+    }
+    if (eff == FirepowerMode::Arcade) return 0;
+
+    // Ship-Aware Balance (fighter_type: 0 = Type-A 270 deg wide, 1 = Type-B 90 deg narrow, 2 = Type-C 180 deg balanced)
+    const int ship = std::clamp(fighter_type, 0, 2);
+    if (eff == FirepowerMode::Strong) {
+        if (ship == 0) return is_boss_or_midboss ? 30 : 15; // Type-A: stronger vs armored bosses so fights never drag
+        if (ship == 1) return 20;                           // Type-B: crisp +20% overall
+        return 25;                                          // Type-C: balanced +25% overall
+    }
+    // FirepowerMode::Overdrive
+    if (ship == 0) return is_boss_or_midboss ? 45 : 30;
+    if (ship == 1) return 35;
+    return 40;
+}
+
+void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
+                                                      const Ddp2LiveTelemetry& tel,
+                                                      const GameplayRuleConfig& cfg) {
+    const bool is_black_label = (cfg.game_mode == GameMode::BlackLabel);
+    const bool is_death_label = (cfg.game_mode == GameMode::DeathLabel);
+    if (!tel.in_game || (!is_black_label && !is_death_label)) {
+        arm_pool_primed_ = false;
+        prev_bullet_state_.fill(0);
+        bullet_cloned_.fill(false);
+        return;
+    }
+
+    // Hardware-verified IGS027A ARM7 Enemy Bullet Pool (identical across V1.00, V1.01, V1.02 & all 6 regions!):
+    //   - 0x18000002 (u16 LE): total active bullet slots (state != 0)
+    //   - 0x18000006 (u16 LE): standard enemy bullet slots (state == 2)
+    //   - 0x18000090 .. 0x1800228F: 128 flat slots x 0x44 bytes (zero internal pointers!)
+    //     +0x00 u16 state (0=free, 2=std bullet, 4=special), +0x06 s16 x, +0x08 s16 y,
+    //     +0x10 s16 vx, +0x12 s16 vy, +0x14 s16 x_sub, +0x16 s16 y_sub, +0x18 u16 angle (0..255), +0x1A u16 speed (8.8)
+    constexpr uint32_t kPoolBase    = 0x18000090u;
+    constexpr uint32_t kSlotStride  = 0x44u;
+    constexpr uint32_t kSlotCount   = 128u;
+    constexpr uint32_t kCntAllAddr  = 0x18000002u;
+    constexpr uint32_t kCntStdAddr  = 0x18000006u;
+    constexpr uint32_t kSafeCap     = 112u; // Always reserve >= 16 free slots for native boss volleys!
+    constexpr double   kTwoPi       = 6.28318530717958647692;
+    constexpr double   kPgmAspectX  = 1.5;  // Verified IGS027A non-square pixel aspect ratio (448x224 -> 4:3)
+
+    auto& arm = machine.prot();
+    uint16_t cnt_all = arm.arm_read16(kCntAllAddr);
+    uint16_t cnt_std = arm.arm_read16(kCntStdAddr);
+    if (cnt_all > kSlotCount || cnt_std > kSlotCount) {
+        arm_pool_primed_ = false;
+        return;
+    }
+
+    std::array<uint16_t, kSlotCount> cur_state{};
+    uint32_t active_now = 0;
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
+        const uint16_t st = arm.arm_read16(kPoolBase + i * kSlotStride);
+        cur_state[i] = st;
+        if (st != 0u) {
+            ++active_now;
+        } else {
+            bullet_cloned_[i] = false;
+        }
+    }
+
+    if (!arm_pool_primed_) {
+        prev_bullet_state_ = cur_state;
+        bullet_cloned_.fill(false);
+        arm_pool_primed_ = true;
+        return;
+    }
+
+    const int d_idx = std::clamp(static_cast<int>(cfg.difficulty), 0, 3);
+    static constexpr double kBlSpeedMul[4] = { 1.08, 1.11, 1.14, 1.18 };
+    static constexpr double kDlSpeedMul[4] = { 1.15, 1.19, 1.23, 1.28 };
+    const double base_spd_mul = is_death_label ? kDlSpeedMul[d_idx] : kBlSpeedMul[d_idx];
+    const double drift_amp = is_death_label ? (3.0 + d_idx * 0.7) : (2.0 + d_idx * 0.5); // in 1/256-turn units
+
+    auto rotate_scale_vec = [&](int16_t vx, int16_t vy, double d_ang_256, double spd_mul,
+                                int16_t& out_vx, int16_t& out_vy) {
+        const double rad = d_ang_256 * (kTwoPi / 256.0);
+        const double ux = static_cast<double>(vx) / kPgmAspectX;
+        const double uy = static_cast<double>(vy);
+        const double c = std::cos(rad);
+        const double s = std::sin(rad);
+        const double nvx = (ux * c - uy * s) * spd_mul * kPgmAspectX;
+        const double nvy = (ux * s + uy * c) * spd_mul;
+        out_vx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvx)), -2400, 2400));
+        out_vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvy)), -1600, 1600));
+    };
+
+    auto alloc_free_slot = [&]() -> int {
+        if (active_now >= kSafeCap) return -1;
+        // Scan backward from upper pool (127 -> 0) so we stay clear of ARM7's forward allocator cursor!
+        for (int s = static_cast<int>(kSlotCount) - 1; s >= 0; --s) {
+            if (cur_state[static_cast<size_t>(s)] == 0u && !bullet_cloned_[static_cast<size_t>(s)]) {
+                return s;
+            }
+        }
+        return -1;
+    };
+
+    uint32_t spawned_this_frame = 0;
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
+        // Trigger ONLY on freshly spawned native standard enemy bullets (0 -> 2, never our own clones!)
+        if (prev_bullet_state_[i] != 0u || cur_state[i] != 2u || bullet_cloned_[i]) continue;
+
+        const uint32_t src_addr = kPoolBase + i * kSlotStride;
+        const int16_t x = static_cast<int16_t>(arm.arm_read16(src_addr + 0x06u));
+        const int16_t y = static_cast<int16_t>(arm.arm_read16(src_addr + 0x08u));
+        const int16_t vx = static_cast<int16_t>(arm.arm_read16(src_addr + 0x10u));
+        const int16_t vy = static_cast<int16_t>(arm.arm_read16(src_addr + 0x12u));
+        const uint16_t ang = arm.arm_read16(src_addr + 0x18u);
+        const uint16_t spd = arm.arm_read16(src_addr + 0x1Au);
+
+        if (x < 6 || x > 442 || y < 6 || y > 218) continue;
+        if (spd < 0x0080u || spd > 0x0900u) continue;
+        if (std::abs(static_cast<int>(vx)) + std::abs(static_cast<int>(vy)) < 64) continue;
+
+        const uint32_t serial = bullet_spawn_serial_++;
+
+        // 1. Dynamic Pattern Drift + Native Bullet Speed Boost (Zero FPS change!)
+        const double phase = static_cast<double>(bullet_wave_phase_) * 0.085 + static_cast<double>(serial) * 0.63;
+        const double drift = drift_amp * std::sin(phase);
+        const uint16_t new_spd = static_cast<uint16_t>(
+            std::clamp(static_cast<int>(std::lround(static_cast<double>(spd) * base_spd_mul)), 0x0080, 0x0780));
+        const double eff_mul = static_cast<double>(new_spd) / static_cast<double>(spd);
+
+        int16_t mvx = vx, mvy = vy;
+        rotate_scale_vec(vx, vy, drift, eff_mul, mvx, mvy);
+        const uint16_t mang = static_cast<uint16_t>((static_cast<int>(ang) + static_cast<int>(std::lround(drift))) & 0xFF);
+        arm.arm_write16(src_addr + 0x10u, static_cast<uint16_t>(mvx));
+        arm.arm_write16(src_addr + 0x12u, static_cast<uint16_t>(mvy));
+        arm.arm_write16(src_addr + 0x14u, static_cast<uint16_t>(mvx));
+        arm.arm_write16(src_addr + 0x16u, static_cast<uint16_t>(mvy));
+        arm.arm_write16(src_addr + 0x18u, mang);
+        arm.arm_write16(src_addr + 0x1Au, new_spd);
+
+        // 2. Extra Bullet Spawning (Spread Splits & Layered Curtains)
+        int extra_n = 0;
+        double spread_256 = 8.0; // ~11.25 deg
+        double layer_lo = 0.94;
+        double layer_hi = 1.04;
+        if (is_black_label) {
+            if (d_idx == 0)      { extra_n = ((serial % 3u) == 0u) ? 1 : 0; spread_256 = 7.5; }
+            else if (d_idx == 1) { extra_n = ((serial % 2u) == 0u) ? 1 : 0; spread_256 = 8.0; }
+            else if (d_idx == 2) { extra_n = ((serial % 2u) == 0u) ? 2 : 0; spread_256 = 8.0; }
+            else                 { extra_n = ((serial % 3u) != 2u) ? 2 : 0; spread_256 = 8.5; layer_lo = 0.92; layer_hi = 1.06; }
+        } else { // Death Label
+            if (d_idx == 0)      { extra_n = ((serial % 2u) == 0u) ? 1 : 0; spread_256 = 8.0; }
+            else if (d_idx == 1) { extra_n = ((serial % 2u) == 0u) ? 2 : 0; spread_256 = 8.5; }
+            else if (d_idx == 2) { extra_n = ((serial % 3u) != 2u) ? 2 : 0; spread_256 = 9.0; layer_lo = 0.90; layer_hi = 1.06; }
+            else                 { extra_n = 2;                             spread_256 = 9.5; layer_lo = 0.88; layer_hi = 1.08; }
+        }
+
+        for (int k = 0; k < extra_n; ++k) {
+            const int dst = alloc_free_slot();
+            if (dst < 0) break;
+
+            const uint32_t dst_addr = kPoolBase + static_cast<uint32_t>(dst) * kSlotStride;
+            // Exact 68-byte clone of the ARM7-initialized bullet struct (0x44 / 4 = 17 dwords)
+            for (uint32_t w = 0; w < kSlotStride; w += 4u) {
+                arm.arm_write32(dst_addr + w, arm.arm_read32(src_addr + w));
+            }
+
+            const double sign = (extra_n == 1) ? (((serial & 1u) == 0u) ? 1.0 : -1.0)
+                                               : ((k == 0) ? -1.0 : 1.0);
+            const double c_mul = (k == 0) ? layer_lo : layer_hi;
+            const double d_ang = sign * spread_256;
+
+            int16_t cvx = mvx, cvy = mvy;
+            rotate_scale_vec(mvx, mvy, d_ang, c_mul, cvx, cvy);
+            const uint16_t cang = static_cast<uint16_t>((static_cast<int>(mang) + static_cast<int>(std::lround(d_ang))) & 0xFF);
+            const uint16_t cspd = static_cast<uint16_t>(
+                std::clamp(static_cast<int>(std::lround(static_cast<double>(new_spd) * c_mul)), 0x0080, 0x0780));
+
+            arm.arm_write16(dst_addr + 0x10u, static_cast<uint16_t>(cvx));
+            arm.arm_write16(dst_addr + 0x12u, static_cast<uint16_t>(cvy));
+            arm.arm_write16(dst_addr + 0x14u, static_cast<uint16_t>(cvx));
+            arm.arm_write16(dst_addr + 0x16u, static_cast<uint16_t>(cvy));
+            arm.arm_write16(dst_addr + 0x18u, cang);
+            arm.arm_write16(dst_addr + 0x1Au, cspd);
+
+            cur_state[static_cast<size_t>(dst)] = 2u;
+            bullet_cloned_[static_cast<size_t>(dst)] = true;
+            ++active_now;
+            ++spawned_this_frame;
+            ++extra_bullets_spawned_;
+        }
+    }
+
+    if (spawned_this_frame > 0u) {
+        const uint16_t next_all = static_cast<uint16_t>(std::min<uint32_t>(kSlotCount, static_cast<uint32_t>(cnt_all) + spawned_this_frame));
+        const uint16_t next_std = static_cast<uint16_t>(std::min<uint32_t>(kSlotCount, static_cast<uint32_t>(cnt_std) + spawned_this_frame));
+        arm.arm_write16(kCntAllAddr, next_all);
+        arm.arm_write16(kCntStdAddr, next_std);
+    }
+
+    prev_bullet_state_ = cur_state;
+    ++bullet_wave_phase_;
 }
 
 GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
@@ -1436,11 +1652,17 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             ev.finished_max_chain = peak_chain_;
         }
         prev_in_game_ = false;
+        arm_pool_primed_ = false;
+        prev_bullet_state_.fill(0);
+        bullet_cloned_.fill(false);
         return ev;
     }
 
     if (!tel.in_game) {
         prev_in_game_ = false;
+        arm_pool_primed_ = false;
+        prev_bullet_state_.fill(0);
+        bullet_cloned_.fill(false);
         return ev;
     }
 
@@ -1457,7 +1679,13 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         extends_awarded_ = 0;
         prev_energy_raw_ = (map.p1_block_verified && map.energy_off) ? ram_be32(ram, map.energy_off) : 0u;
         last_ent_hp_.fill(0);
+        ent_spawn_hp_.fill(0);
+        ent_dmg_carry_.fill(0);
         ent_scaled_.fill(false);
+        arm_pool_primed_ = false;
+        prev_bullet_state_.fill(0);
+        bullet_cloned_.fill(false);
+        extra_bullets_spawned_ = 0;
 
         // Apply Starting Lives (1..5 -> reserve ships 0..4) in ALL game modes (verified P1 block only!)
         // CRITICAL: Write ONLY map.lives_off (0x815A74 / 0x815976). NEVER write lives_off - 2!
@@ -1552,48 +1780,84 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
     }
 
-    // Live entity spawn HP scaling (strictly one-time per entity spawn, verified entity table ONLY!):
-    // - On v1.02 (fixed verified pool 0x80EFE2): scales all 16 active enemy/boss entity slots.
-    // - On auto-calibrated v1.01/v1.00: scales ONLY the exact live boss/part pointers read from
-    //   the verified boss_ptr_table_off (guaranteed boss entities — ZERO risk of touching CFIGHTER.C!).
+    // Read live Fighter IDTYPE (0=Type-A wide, 1=Type-B narrow, 2=Type-C balanced) at lives_off - 2!
+    int fighter_type = 2; // Safe balanced default
+    if (map.p1_block_verified && map.lives_off >= 2u) {
+        const uint8_t raw_id = ram_u8(ram, map.lives_off - 2u);
+        if (raw_id <= 2u) fighter_type = static_cast<int>(raw_id);
+    }
+
+    // Live entity spawn HP scaling + Ship-Aware Firepower damage boost (verified entity table ONLY!):
     const bool do_hp_scale = is_arrange || is_black_label || is_death_label ||
                              (use_recomp_rules && cfg.difficulty != GameDifficulty::Normal);
-    if (do_hp_scale && map.entity_table_verified && map.entity_stride >= 0xD0u) {
-        auto scale_entity_slot = [&](uint32_t slot_idx, uint32_t ent_off) {
+    const bool do_firepower = (ship_firepower_bonus_pct(cfg.firepower_mode, cfg.game_mode, fighter_type, true) > 0);
+    if ((do_hp_scale || do_firepower) && map.entity_table_verified && map.entity_stride >= 0xD0u) {
+        auto process_entity_slot = [&](uint32_t slot_idx, uint32_t ent_off) {
             if (slot_idx >= 16u || ent_off + map.entity_hp_field + 4u > 0x20000u) return;
             const uint16_t flags = ram_be16(ram, ent_off);
             const int32_t hp = ram_s32(ram, ent_off + map.entity_hp_field);
             if (flags == 0u || hp <= 0 || hp > 10000000) {
                 ent_scaled_[slot_idx] = false;
                 last_ent_hp_[slot_idx] = 0;
+                ent_spawn_hp_[slot_idx] = 0;
+                ent_dmg_carry_[slot_idx] = 0;
                 return;
             }
             // Detect fresh spawn (was inactive, or HP jumped upward on phase/respawn)
             if (!ent_scaled_[slot_idx] || hp > last_ent_hp_[slot_idx] + 500) {
                 int32_t scaled_hp = hp;
-                if (is_arrange) {
-                    if (hp >= 2000) scaled_hp = (hp * 7) / 5; // +40% Boss/Midboss HP
-                } else if (is_black_label) {
-                    static constexpr int kBlPct[4] = { 120, 140, 155, 170 };
-                    if (hp >= 150) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kBlPct[static_cast<int>(cfg.difficulty)]) / 100);
-                } else if (is_death_label) {
-                    static constexpr int kDlPct[4] = { 150, 175, 200, 230 };
-                    if (hp >= 100) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kDlPct[static_cast<int>(cfg.difficulty)]) / 100);
-                } else if (use_recomp_rules) {
-                    if (cfg.difficulty == GameDifficulty::Easy && hp >= 200) {
-                        scaled_hp = std::max<int32_t>(1, (hp * 3) / 4); // -25% HP
-                    } else if (cfg.difficulty == GameDifficulty::Hard && hp >= 200) {
-                        scaled_hp = (hp * 5) / 4; // +25% HP
-                    } else if (cfg.difficulty == GameDifficulty::VeryHard && hp >= 150) {
-                        scaled_hp = (hp * 3) / 2; // +50% HP
+                if (do_hp_scale) {
+                    if (is_arrange) {
+                        if (hp >= 2000) scaled_hp = (hp * 7) / 5; // +40% Boss/Midboss HP
+                    } else if (is_black_label) {
+                        static constexpr int kBlPct[4] = { 120, 140, 155, 170 };
+                        if (hp >= 150) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kBlPct[static_cast<int>(cfg.difficulty)]) / 100);
+                    } else if (is_death_label) {
+                        static constexpr int kDlPct[4] = { 150, 175, 200, 230 };
+                        if (hp >= 100) scaled_hp = static_cast<int32_t>((static_cast<int64_t>(hp) * kDlPct[static_cast<int>(cfg.difficulty)]) / 100);
+                    } else if (use_recomp_rules) {
+                        if (cfg.difficulty == GameDifficulty::Easy && hp >= 200) {
+                            scaled_hp = std::max<int32_t>(1, (hp * 3) / 4); // -25% HP
+                        } else if (cfg.difficulty == GameDifficulty::Hard && hp >= 200) {
+                            scaled_hp = (hp * 5) / 4; // +25% HP
+                        } else if (cfg.difficulty == GameDifficulty::VeryHard && hp >= 150) {
+                            scaled_hp = (hp * 3) / 2; // +50% HP
+                        }
+                    }
+                    if (scaled_hp != hp) {
+                        machine.bus_write32(0x800000u + ent_off + map.entity_hp_field,
+                                            static_cast<uint32_t>(scaled_hp));
                     }
                 }
-                if (scaled_hp != hp) {
-                    machine.bus_write32(0x800000u + ent_off + map.entity_hp_field,
-                                        static_cast<uint32_t>(scaled_hp));
-                }
                 ent_scaled_[slot_idx] = true;
+                ent_spawn_hp_[slot_idx] = scaled_hp;
+                ent_dmg_carry_[slot_idx] = 0;
                 last_ent_hp_[slot_idx] = scaled_hp;
+            } else if (do_firepower && hp < last_ent_hp_[slot_idx] && hp > 1) {
+                // Enemy took player damage this frame -> apply Ship-Aware bonus damage!
+                // Clamp at >= 1 HP so the 68000's own collision code ALWAYS triggers the killing blow,
+                // guaranteeing authentic kill score, chain hits, item drops, and boss phase transitions.
+                const int32_t delta = last_ent_hp_[slot_idx] - hp;
+                if (delta > 0 && delta <= 8000) {
+                    const bool is_armored = (ent_spawn_hp_[slot_idx] >= 2000);
+                    const int bonus_pct = ship_firepower_bonus_pct(cfg.firepower_mode, cfg.game_mode,
+                                                                   fighter_type, is_armored);
+                    if (bonus_pct > 0) {
+                        const int64_t total_num = static_cast<int64_t>(delta) * bonus_pct + ent_dmg_carry_[slot_idx];
+                        const int32_t extra = static_cast<int32_t>(total_num / 100);
+                        ent_dmg_carry_[slot_idx] = static_cast<int32_t>(total_num % 100);
+                        if (extra > 0) {
+                            const int32_t boosted_hp = std::max<int32_t>(1, hp - extra);
+                            if (boosted_hp != hp) {
+                                machine.bus_write32(0x800000u + ent_off + map.entity_hp_field,
+                                                    static_cast<uint32_t>(boosted_hp));
+                                last_ent_hp_[slot_idx] = boosted_hp;
+                                return;
+                            }
+                        }
+                    }
+                }
+                last_ent_hp_[slot_idx] = hp;
             } else {
                 last_ent_hp_[slot_idx] = hp;
             }
@@ -1602,7 +1866,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         if (!map.auto_calibrated && map.entity_table_off != 0u) {
             const uint32_t max_ents = std::min<uint32_t>(map.entity_count, 16u);
             for (uint32_t i = 0; i < max_ents; ++i) {
-                scale_entity_slot(i, map.entity_table_off + i * map.entity_stride);
+                process_entity_slot(i, map.entity_table_off + i * map.entity_stride);
             }
         } else if (map.auto_calibrated && map.boss_ptr_table_off != 0u && tel.boss_active) {
             for (uint32_t i = 0; i < 12u; ++i) {
@@ -1610,12 +1874,17 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 if (ptr < 0x804000u || ptr > 0x816000u || (ptr & 1u) != 0u) {
                     ent_scaled_[i] = false;
                     last_ent_hp_[i] = 0;
+                    ent_spawn_hp_[i] = 0;
+                    ent_dmg_carry_[i] = 0;
                     continue;
                 }
-                scale_entity_slot(i, ptr - 0x800000u);
+                process_entity_slot(i, ptr - 0x800000u);
             }
         }
     }
+
+    // IGS027A ARM7 Dynamic Extra-Bullet & Pattern-Weave Engine (Black Label & Death Label, locked 59.19 FPS!)
+    tick_arm7_bullet_engine(machine, tel, cfg);
 
     // Energy / Hyper gauge charge tuning (verified P1 block + Energy Style only!):
     // - Arrange Mode: 2.0x Energy charge (nonstop Hyper fun!)

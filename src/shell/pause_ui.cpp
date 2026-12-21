@@ -349,9 +349,12 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
                               : (v.game_mode == GameMode::Arrange)    ? Theme::kEmerald : Theme::kCyan;
 
         struct GameRow { const char* lbl; std::string val; uint32_t col; };
-        const GameRow rows[11] = {
+        const GameRow rows[12] = {
             { tr(StrId::LblGameMode, L),        tr_game_mode(v.game_mode, L), gm_col },
             { tr(StrId::LblCaveSlowdown, L),    tr_slowdown_mode(v.slowdown_mode, L), Theme::kCyan },
+            { tr(StrId::LblFirepower, L),       firepower_mode_name(v.firepower_mode),
+              (v.firepower_mode == FirepowerMode::Overdrive) ? Theme::kCrimson
+              : (v.firepower_mode == FirepowerMode::Arcade) ? Theme::kTextMid : Theme::kEmerald },
             { tr(StrId::LblDifficulty, L),      localized_diff(v.difficulty, L),
               (v.difficulty == GameDifficulty::VeryHard) ? Theme::kCrimson
               : (v.difficulty == GameDifficulty::Hard) ? Theme::kAmberBright : Theme::kEmerald },
@@ -370,18 +373,18 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             { tr(StrId::LblResetStageBests, L), rst_val, v.confirm_reset_bests ? Theme::kCrimson : Theme::kAmber },
         };
 
-        for (int i = 0; i < 11; ++i) {
-            const int ry = body_y + 26 + i * 30;
+        for (int i = 0; i < 12; ++i) {
+            const int ry = body_y + 24 + i * 27;
             const bool sel = (v.cursor == i);
-            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 26, sel);
-            draw_text_shadow(buf, W, H, body_x + 18, ry + 8,
+            draw_row_bg(buf, W, H, body_x + 12, ry, left_w - 24, 24, sel);
+            draw_text_shadow(buf, W, H, body_x + 18, ry + 7,
                              (sel ? "> " : "  ") + std::string(rows[i].lbl),
                              sel ? Theme::kAmberBright : Theme::kTextHi, 1);
-            const bool is_action = (i >= 9);
-            const uint32_t vcol = (i == 10 && v.confirm_reset_bests)
+            const bool is_action = (i >= 10);
+            const uint32_t vcol = (i == 11 && v.confirm_reset_bests)
                                       ? Theme::kCrimson
                                       : (sel ? Theme::kAmberBright : rows[i].col);
-            draw_text_shadow(buf, W, H, body_x + 196, ry + 8,
+            draw_text_shadow(buf, W, H, body_x + 196, ry + 7,
                              (is_action ? "" : "< ") + rows[i].val + (is_action ? "" : " >"),
                              vcol, 1);
         }
@@ -395,7 +398,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
             draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18, arr_note, Theme::kEmerald, 1);
         } else if (v.game_mode == GameMode::BlackLabel || v.game_mode == GameMode::DeathLabel) {
             draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18,
-                             "BL/DL: TLB Auto-Unlocked + Audio-Decoupled CAVE Dynamic Slowdown!", Theme::kAmberBright, 1);
+                             "BL/DL: ARM7 Extra Bullets (59.19 FPS) + Ship-Aware Firepower!", Theme::kAmberBright, 1);
         } else {
             draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18,
                              "Stage PBs are saved separately per Game Mode & Difficulty!", Theme::kCyan, 1);

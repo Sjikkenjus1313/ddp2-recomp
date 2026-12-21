@@ -660,6 +660,7 @@ ShellApp::ShellApp(const LoadedRomSet& roms, const ShellConfig& config)
       autofire_rate_(config.autofire_rate),
       game_mode_(config.game_mode),
       slowdown_mode_(config.slowdown_mode),
+      firepower_mode_(config.firepower_mode),
       difficulty_(config.difficulty),
       difficulty_mode_(config.difficulty_mode),
       starting_lives_(std::clamp(config.starting_lives, 1, 5)),
@@ -708,6 +709,7 @@ void ShellApp::save_live_config() const {
     lc.autofire_rate = autofire_rate_;
     lc.game_mode = game_mode_;
     lc.slowdown_mode = slowdown_mode_;
+    lc.firepower_mode = firepower_mode_;
     lc.difficulty = difficulty_;
     lc.difficulty_mode = difficulty_mode_;
     lc.starting_lives = std::clamp(starting_lives_, 1, 5);
@@ -1002,6 +1004,7 @@ int ShellApp::run() {
         const auto p = slot_path(state_slot_);
         if (machine_.load_state_file(p)) {
             replay_player.stop();
+            rules_engine.reset();
             audio_ring.clear();
             autofire_gen.reset();
             next_frame_tick = SDL_GetPerformanceCounter();
@@ -1027,6 +1030,7 @@ int ShellApp::run() {
         if (active_practice_preset >= 0 && active_practice_preset < kPracticePresetCount) {
             if (load_practice_preset(machine_, practice_dir, roms_.set_name, active_practice_preset)) {
                 replay_player.stop();
+                rules_engine.reset();
                 audio_ring.clear();
                 autofire_gen.reset();
                 next_frame_tick = SDL_GetPerformanceCounter();
@@ -1143,7 +1147,7 @@ int ShellApp::run() {
             case ui::kPauseTabPractice: return (practice_pane == 0)
                                                  ? kPracticePresetCount
                                                  : (6 + std::min<int>(5, static_cast<int>(saved_replays.size())));
-            case ui::kPauseTabGame:     return 11; // Game Mode, Slowdown, Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track, Reset Stage Bests
+            case ui::kPauseTabGame:     return 12; // Game Mode, Slowdown, Firepower, Diff, Diff Mode, Lives, Extend, TLB, Lang, OST Track, Play Track, Reset Stage Bests
             case ui::kPauseTabDisplay:  return 11;
             case ui::kPauseTabControls: return 16; // Autofire + 14 actions + Reset Defaults
             default:                    return 1;
@@ -1250,7 +1254,7 @@ int ShellApp::run() {
                 }
             }
         } else if (pause_tab == ui::kPauseTabGame) {
-            if (pause_cursor != 10) {
+            if (pause_cursor != 11) {
                 confirm_reset_bests = false;
             }
             switch (pause_cursor) {
@@ -1271,43 +1275,47 @@ int ShellApp::run() {
                     show_toast(std::string("CAVE SLOWDOWN: ") + slowdown_mode_name(slowdown_mode_), kColCyan);
                     break;
                 case 2:
+                    firepower_mode_ = static_cast<FirepowerMode>((static_cast<int>(firepower_mode_) + delta + 4) % 4);
+                    show_toast(std::string("SHIP FIREPOWER: ") + firepower_mode_name(firepower_mode_), kColGreen);
+                    break;
+                case 3:
                     difficulty_ = static_cast<GameDifficulty>((static_cast<int>(difficulty_) + delta + 4) % 4);
                     tracker.set_difficulty_bucket(difficulty_mode_, difficulty_, game_mode_);
                     show_toast(std::string("DIFFICULTY: ") + difficulty_name(difficulty_), kColAccent);
                     break;
-                case 3:
+                case 4:
                     difficulty_mode_ = static_cast<DifficultyMode>((static_cast<int>(difficulty_mode_) + delta + 3) % 3);
                     tracker.set_difficulty_bucket(difficulty_mode_, difficulty_, game_mode_);
                     show_toast(std::string("DIFFICULTY MODE: ") + difficulty_mode_name(difficulty_mode_), kColCyan);
                     break;
-                case 4:
+                case 5:
                     starting_lives_ = ((starting_lives_ - 1 + delta + 5) % 5) + 1;
                     show_toast("STARTING LIVES: " + std::to_string(starting_lives_) + " SHIPS", kColCyan);
                     break;
-                case 5:
+                case 6:
                     extend_mode_ = static_cast<ExtendMode>((static_cast<int>(extend_mode_) + delta + 6) % 6);
                     show_toast(std::string("BONUS EXTEND: ") + extend_mode_name(extend_mode_), kColGreen);
                     break;
-                case 6:
+                case 7:
                     unlock_stage7_tlb_ = !unlock_stage7_tlb_;
                     show_toast(unlock_stage7_tlb_ ? "STAGE 7 HIBACHI UNLOCK: ON" : "STAGE 7 HIBACHI UNLOCK: OFF",
                                unlock_stage7_tlb_ ? kColAccent : kColTitle);
                     break;
-                case 7:
+                case 8:
                     language_ = static_cast<UiLanguage>((static_cast<int>(language_) + delta + 6) % 6);
                     show_toast(std::string("LANGUAGE: ") + ui_language_name(language_), kColCyan);
                     break;
-                case 8:
+                case 9:
                     jukebox_track = (jukebox_track + delta + kSoundtrackCount) % kSoundtrackCount;
                     break;
-                case 9: {
+                case 10: {
                     const auto& trk = soundtrack_catalog()[static_cast<size_t>(jukebox_track)];
                     machine_.sound().m68k_latch_write(0, trk.pgm_cmd_hint);
                     machine_.sound().run_z80_cycles(512);
                     show_toast("JUKEBOX TRIGGER: TRK " + std::to_string(trk.track_num) + " - " + trk.title_en, kColCyan);
                     break;
                 }
-                case 10: {
+                case 11: {
                     if (!confirm_reset_bests) {
                         confirm_reset_bests = true;
                         show_toast("PRESS AGAIN TO RESET STAGE BESTS!", kColRed);
@@ -1486,7 +1494,7 @@ int ShellApp::run() {
             confirm_reset_bests = false;
         } else if (dx != 0) {
             if (pause_tab == ui::kPauseTabDisplay ||
-                (pause_tab == ui::kPauseTabGame && pause_cursor < 9) ||
+                (pause_tab == ui::kPauseTabGame && pause_cursor < 10) ||
                 (pause_tab == ui::kPauseTabResume && pause_cursor == 3) ||
                 (pause_tab == ui::kPauseTabControls && pause_cursor == 0)) {
                 execute_pause_confirm(dx);
@@ -1900,12 +1908,12 @@ int ShellApp::run() {
                                 if (idx >= 0 && idx < 8) { pause_cursor = idx; execute_pause_confirm(+1); }
                             }
                         } else if (pause_tab == ui::kPauseTabGame) {
-                            if (mx >= 30 && mx < 484 && my >= 130 && my < 460) {
-                                const int idx = (my - 130) / 30;
-                                if (idx >= 0 && idx < 11) {
+                            if (mx >= 30 && mx < 484 && my >= 128 && my < 452) {
+                                const int idx = (my - 128) / 27;
+                                if (idx >= 0 && idx < 12) {
                                     if (idx != pause_cursor) confirm_reset_bests = false;
                                     pause_cursor = idx;
-                                    execute_pause_confirm((mx < 320 && idx < 9) ? -1 : +1);
+                                    execute_pause_confirm((mx < 320 && idx < 10) ? -1 : +1);
                                 }
                             }
                         } else if (pause_tab == ui::kPauseTabDisplay) {
@@ -2266,7 +2274,7 @@ int ShellApp::run() {
 
         tracker.update(machine_, measured_fps, is_native);
         if (!paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
-            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_ };
+            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_, firepower_mode_ };
             const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
             if (rev.extend_awarded) {
                 show_toast("1UP! BONUS EXTEND AWARDED! (" + std::to_string(rev.new_lives) + " SHIPS)", kColGreen);
@@ -2535,6 +2543,7 @@ int ShellApp::run() {
                 }
                 pv.game_mode = game_mode_;
                 pv.slowdown_mode = slowdown_mode_;
+                pv.firepower_mode = firepower_mode_;
                 pv.arrange_wav_count = arrange_wav_count;
                 pv.difficulty = difficulty_;
                 pv.difficulty_mode = difficulty_mode_;
