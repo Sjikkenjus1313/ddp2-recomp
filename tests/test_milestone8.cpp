@@ -929,29 +929,39 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         EXPECT(eng.extra_bullets_spawned() == 0u);
         EXPECT(arm.arm_read16(0x18000002u) == 1u);
 
-        // Tick 2: game spawns 2 brand-new bullets in slots 1 & 2 -> Death Label VeryHard clones +2 flanks EACH (+4 total!)
+        // Tick 2: game spawns 2 brand-new bullets in slots 1 & 2 (serial 0 & 1) -> Death Label VeryHard clones +3 EACH (+6 total!)
+        // Place Player 1 at (48, 180) so the aimed magnet clone (slot 125 for bullet 1) fires noticeably toward +Y!
+        arm.arm_write16(0x18002FA4u, 48u);
+        arm.arm_write16(0x18002FA6u, 180u);
         write_bullet(1, 300, 100, -960, 0, 0x80u, 0x0280u);
         write_bullet(2, 300, 124, -960, 0, 0x80u, 0x0280u);
         arm.arm_write16(0x18000002u, 3u);
         arm.arm_write16(0x18000006u, 3u);
 
         eng.tick(mach, tel, map, cfg);
-        EXPECT(eng.extra_bullets_spawned() == 4u);
-        EXPECT(arm.arm_read16(0x18000002u) == 7u);
-        EXPECT(arm.arm_read16(0x18000006u) == 7u);
-        // Cloned bullets live in upper slots 127..124, preserve sprite mask, and have angled non-zero VY spread!
+        EXPECT(eng.extra_bullets_spawned() == 6u);
+        EXPECT(arm.arm_read16(0x18000002u) == 9u);
+        EXPECT(arm.arm_read16(0x18000006u) == 9u);
+        // Cloned bullets live in upper slots 127..122, preserve sprite mask, and include an aimed magnet shot toward P1!
         const uint32_t c127 = kPoolBase + 127u * kStride;
         const uint32_t c126 = kPoolBase + 126u * kStride;
+        const uint32_t c125 = kPoolBase + 125u * kStride; // k==2 aimed magnet sniper for bullet 1!
         EXPECT(arm.arm_read16(c127 + 0x00u) == 2u);
         EXPECT(arm.arm_read32(c127 + 0x20u) == 0xBA1F170Au);
         const int16_t vy127 = static_cast<int16_t>(arm.arm_read16(c127 + 0x12u));
         const int16_t vy126 = static_cast<int16_t>(arm.arm_read16(c126 + 0x12u));
-        EXPECT(vy127 != vy126); // Symmetrical opposite spread angles!
+        const int16_t vx125 = static_cast<int16_t>(arm.arm_read16(c125 + 0x10u));
+        const int16_t vy125 = static_cast<int16_t>(arm.arm_read16(c125 + 0x12u));
+        EXPECT(vy127 != vy126);              // Symmetrical opposite spread flanks!
+        EXPECT(vx125 < 0 && vy125 > 200);    // Aimed toward P1 at (48, 180) from (300, 100)!
 
-        // Tick 3: no new native bullets -> ZERO recursive re-cloning!
+        // Tick 3: move P1 upward to (48, 24) while bullet c125 is still far -> magnet gently steers VY downward!
+        arm.arm_write16(0x18002FA6u, 24u);
         eng.tick(mach, tel, map, cfg);
-        EXPECT(eng.extra_bullets_spawned() == 4u);
-        EXPECT(arm.arm_read16(0x18000002u) == 7u);
+        EXPECT(eng.extra_bullets_spawned() == 6u); // ZERO recursive re-cloning!
+        EXPECT(arm.arm_read16(0x18000002u) == 9u);
+        const int16_t vy125_curved = static_cast<int16_t>(arm.arm_read16(c125 + 0x12u));
+        EXPECT(vy125_curved < vy125); // Curved gently toward P1's new Y=24 position!
 
         // Tick 4: CEST.C:397 regression — simulate leaked/underflowed counters (0xFFFF in arm_ram & shareram)
         // when all slots clear between Stage 1 and Stage 2 -> MUST self-heal to 0!
@@ -968,9 +978,9 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         EXPECT(arm.arm_read16(0x48001F02u) == 0u);
         EXPECT(arm.arm_read16(0x48001F06u) == 0u);
 
-        // Tick 5: Cursor-behind allocation & shareram_1500 busy-slot avoidance
+        // Tick 5: Cursor-behind allocation & shareram_1500 busy-slot avoidance (serial=2 -> 3 clones: 48, 47, 46!)
         // Set ARM7 allocator cursor to slot 50 (0x18000090 + 50*0x44); mark slot 49 busy in shareram_1500!
-        // Next cloned bullets MUST land at slots 48 & 47 (skipping busy shareram slot 49).
+        // Next cloned bullets MUST land at slots 48, 47, 46 (skipping busy shareram slot 49).
         arm.arm_write32(0x18000088u, kPoolBase + 50u * kStride);
         arm.arm_write16(0x48001500u + 49u * 16u, 2u); // still active in 68K shareram mirror!
         write_bullet(50, 260, 110, -960, 0, 0x80u, 0x0280u);
@@ -980,32 +990,33 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         EXPECT(arm.arm_read16(kPoolBase + 49u * kStride) == 0u); // Never touched busy shareram slot!
         EXPECT(arm.arm_read16(kPoolBase + 48u * kStride) == 2u);
         EXPECT(arm.arm_read16(kPoolBase + 47u * kStride) == 2u);
-        EXPECT(arm.arm_read16(0x18000002u) == 3u);
-        EXPECT(arm.arm_read16(0x18000006u) == 3u);
+        EXPECT(arm.arm_read16(kPoolBase + 46u * kStride) == 2u);
+        EXPECT(arm.arm_read16(0x18000002u) == 4u);
+        EXPECT(arm.arm_read16(0x18000006u) == 4u);
 
         // Tick 6: Cloned bullet off-screen safety auto-despawn + exact counter reconciliation
         arm.arm_write16(kPoolBase + 48u * kStride + 0x06u, static_cast<uint16_t>(500)); // off-screen!
         eng.tick(mach, tel, map, cfg);
         EXPECT(arm.arm_read16(kPoolBase + 48u * kStride) == 0u);
-        EXPECT(arm.arm_read16(0x18000002u) == 2u);
-        EXPECT(arm.arm_read16(0x18000006u) == 2u);
+        EXPECT(arm.arm_read16(0x18000002u) == 3u);
+        EXPECT(arm.arm_read16(0x18000006u) == 3u);
 
-        // Tick 7: 80-slot safe cap & 12/frame burst cap (48 free slots always reserved for 36-cmd boss queue!)
+        // Tick 7: 98-slot DL safe cap & 24/frame burst cap (30 free slots always reserved for boss volleys!)
         for (uint32_t s = 0; s < 128u; ++s) {
             arm.arm_write16(kPoolBase + s * kStride, 0u);
             arm.arm_write16(0x48001500u + s * 16u, 0u);
         }
         arm.arm_write32(0x18000088u, kPoolBase);
         eng.tick(mach, tel, map, cfg); // clear
-        // Spawn 20 brand-new native bullets in one frame -> max 12 clones added (never spikes!)
+        // Spawn 20 brand-new native bullets in one frame -> max 24 clones added (never spikes!)
         for (uint32_t s = 1; s <= 20u; ++s) {
             write_bullet(s, 260, 100, -960, 0, 0x80u, 0x0280u);
         }
         arm.arm_write16(0x18000002u, 20u);
         arm.arm_write16(0x18000006u, 20u);
         eng.tick(mach, tel, map, cfg);
-        EXPECT(arm.arm_read16(0x18000002u) == 32u); // 20 native + 12 per-frame cap!
-        EXPECT(arm.arm_read16(0x18000006u) == 32u);
+        EXPECT(arm.arm_read16(0x18000002u) == 44u); // 20 native + 24 per-frame DL cap!
+        EXPECT(arm.arm_read16(0x18000006u) == 44u);
     }
 
     // 4. FirepowerMode INI persistence roundtrip

@@ -1360,6 +1360,7 @@ void Ddp2GameplayRulesEngine::reset() {
     prev_bullet_state_.fill(0);
     bullet_cloned_.fill(false);
     bullet_clone_age_.fill(0);
+    bullet_magnet_frames_.fill(0);
     bullet_wave_phase_ = 0;
     bullet_spawn_serial_ = 0;
     extra_bullets_spawned_ = 0;
@@ -1424,6 +1425,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
+        bullet_magnet_frames_.fill(0);
         return;
     }
 
@@ -1434,6 +1436,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     //   - 0x18000090 .. 0x1800228F: 128 flat slots x 0x44 bytes (zero internal pointers!)
     //     +0x00 u16 state (0=free, 2=std bullet, 4=special, 5=missile), +0x06 s16 x, +0x08 s16 y,
     //     +0x10 s16 vx, +0x12 s16 vy, +0x14 s16 x_sub, +0x16 s16 y_sub, +0x18 u16 angle (0..255), +0x1A u16 speed (8.8)
+    //   - 0x18002FA4 / 0x18002FA6 (s16 LE): live Player 1 ship (x, y) in exact ARM7 bullet coordinates (0..448 x 0..224)!
     //   - 0x48001500 .. 0x48001CFF: shareram 128 x 16-byte mirror read by 68000
     //   - 0x48001F02 / 0x48001F06: shareram mirror of cnt_all / cnt_std read by 68000 (CEST.C!)
     constexpr uint32_t kPoolBase    = 0x18000090u;
@@ -1442,18 +1445,51 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     constexpr uint32_t kCntAllAddr  = 0x18000002u;
     constexpr uint32_t kCntStdAddr  = 0x18000006u;
     constexpr uint32_t kCursorAddr  = 0x18000088u;
+    constexpr uint32_t kP1PosAddr   = 0x18002FA4u;
     constexpr uint32_t kSharePool   = 0x48001500u;
     constexpr uint32_t kShareCntAll = 0x48001F02u;
     constexpr uint32_t kShareCntStd = 0x48001F06u;
-    constexpr uint32_t kSafeCap     = 80u;  // Reserve 48 full slots (> entire 36-cmd 68K boss queue) & stay < 100!
-    constexpr uint32_t kMaxPerFrame = 12u;  // Bound single-frame extra spawns so huge boss volleys never spike the pool
     constexpr uint16_t kMaxCloneAge = 480u; // 8-second TTL guarantee so no cloned bullet can ever leak a slot
+    constexpr double   kPi          = 3.14159265358979323846;
     constexpr double   kTwoPi       = 6.28318530717958647692;
     constexpr double   kPgmAspectX  = 1.5;  // Verified IGS027A non-square pixel aspect ratio (448x224 -> 4:3)
 
+    // Reserve 30..36 free slots for native boss bursts while supporting dense BL (+30%) & DL (+20%+ elite) curtains
+    const uint32_t safe_cap      = is_death_label ? 98u : 92u;
+    const uint32_t max_per_frame = is_death_label ? 24u : 18u;
+    const int d_idx = std::clamp(static_cast<int>(cfg.difficulty), 0, 3);
+
     auto& arm = machine.prot();
 
-    // 1. Scan the live 128-slot pool and enforce clone TTL / off-screen safety cleanup
+    // Live Player 1 ship position in ARM7 bullet coordinate space (verified across v1.00 / v1.01 / v1.02)
+    const int16_t p1_x = static_cast<int16_t>(arm.arm_read16(kP1PosAddr));
+    const int16_t p1_y = static_cast<int16_t>(arm.arm_read16(kP1PosAddr + 2u));
+    const bool p1_pos_valid = (p1_x >= 8 && p1_x <= 440 && p1_y >= 8 && p1_y <= 216);
+
+    auto vec_to_arm_angle = [&](double ux, double uy) -> uint16_t {
+        const int a = static_cast<int>(std::lround(std::atan2(uy, ux) * (256.0 / kTwoPi)));
+        return static_cast<uint16_t>(a & 0xFF);
+    };
+
+    auto rotate_scale_vec = [&](int16_t vx, int16_t vy, double d_ang_256, double spd_mul,
+                                int16_t& out_vx, int16_t& out_vy) {
+        const double rad = d_ang_256 * (kTwoPi / 256.0);
+        const double ux = static_cast<double>(vx) / kPgmAspectX;
+        const double uy = static_cast<double>(vy);
+        const double c = std::cos(rad);
+        const double s = std::sin(rad);
+        const double nvx = (ux * c - uy * s) * spd_mul * kPgmAspectX;
+        const double nvy = (ux * s + uy * c) * spd_mul;
+        out_vx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvx)), -2400, 2400));
+        out_vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvy)), -1600, 1600));
+    };
+
+    // Per-frame gentle in-flight magnet curve rate (rad/frame) for tagged magnet bullets
+    static constexpr double kBlMagnetTurn[4] = { 0.0, 0.0, 0.009, 0.0135 };
+    static constexpr double kDlMagnetTurn[4] = { 0.0, 0.011, 0.0155, 0.021 };
+    const double magnet_turn_rad = is_death_label ? kDlMagnetTurn[d_idx] : kBlMagnetTurn[d_idx];
+
+    // 1. Scan the live 128-slot pool: apply gentle magnet curving to tagged clones + enforce TTL/bounds cleanup
     std::array<uint16_t, kSlotCount> cur_state{};
     uint32_t actual_all = 0;
     uint32_t actual_std = 0;
@@ -1469,6 +1505,40 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
                 st = 0u;
                 bullet_cloned_[i] = false;
                 bullet_clone_age_[i] = 0u;
+                bullet_magnet_frames_[i] = 0u;
+            } else if (st == 2u && bullet_magnet_frames_[i] > 0u && magnet_turn_rad > 0.0 && p1_pos_valid) {
+                --bullet_magnet_frames_[i];
+                const double dx = static_cast<double>(p1_x - bx);
+                const double dy = static_cast<double>(p1_y - by);
+                const double vdist = std::hypot(dx / kPgmAspectX, dy);
+                // Fairness cutoff: once within 68px or past the ship, lock dead-straight so dodging stays crisp & fair!
+                if (vdist < 68.0 || bx < p1_x - 10) {
+                    bullet_magnet_frames_[i] = 0u;
+                } else {
+                    const int16_t vx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x10u));
+                    const int16_t vy = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x12u));
+                    const double ux = static_cast<double>(vx) / kPgmAspectX;
+                    const double uy = static_cast<double>(vy);
+                    const double vmag = std::hypot(ux, uy);
+                    if (vmag >= 32.0) {
+                        const double cur_rad = std::atan2(uy, ux);
+                        const double tgt_rad = std::atan2(dy, dx / kPgmAspectX);
+                        double d_rad = tgt_rad - cur_rad;
+                        while (d_rad >  kPi) d_rad -= kTwoPi;
+                        while (d_rad < -kPi) d_rad += kTwoPi;
+                        const double step_rad = std::clamp(d_rad, -magnet_turn_rad, magnet_turn_rad);
+                        const double new_rad = cur_rad + step_rad;
+                        const int16_t nvx = static_cast<int16_t>(std::clamp(
+                            static_cast<int>(std::lround(std::cos(new_rad) * vmag * kPgmAspectX)), -2400, 2400));
+                        const int16_t nvy = static_cast<int16_t>(std::clamp(
+                            static_cast<int>(std::lround(std::sin(new_rad) * vmag)), -1600, 1600));
+                        arm.arm_write16(slot_addr + 0x10u, static_cast<uint16_t>(nvx));
+                        arm.arm_write16(slot_addr + 0x12u, static_cast<uint16_t>(nvy));
+                        arm.arm_write16(slot_addr + 0x14u, static_cast<uint16_t>(nvx));
+                        arm.arm_write16(slot_addr + 0x16u, static_cast<uint16_t>(nvy));
+                        arm.arm_write16(slot_addr + 0x18u, vec_to_arm_angle(std::cos(new_rad), std::sin(new_rad)));
+                    }
+                }
             }
         }
         cur_state[i] = st;
@@ -1478,6 +1548,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         } else {
             bullet_cloned_[i] = false;
             bullet_clone_age_[i] = 0u;
+            bullet_magnet_frames_[i] = 0u;
         }
     }
 
@@ -1516,28 +1587,15 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         prev_bullet_state_ = cur_state;
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
+        bullet_magnet_frames_.fill(0);
         arm_pool_primed_ = true;
         return;
     }
 
-    const int d_idx = std::clamp(static_cast<int>(cfg.difficulty), 0, 3);
-    static constexpr double kBlSpeedMul[4] = { 1.08, 1.11, 1.14, 1.18 };
-    static constexpr double kDlSpeedMul[4] = { 1.15, 1.19, 1.23, 1.28 };
+    static constexpr double kBlSpeedMul[4] = { 1.10, 1.14, 1.18, 1.23 };
+    static constexpr double kDlSpeedMul[4] = { 1.18, 1.23, 1.28, 1.35 };
     const double base_spd_mul = is_death_label ? kDlSpeedMul[d_idx] : kBlSpeedMul[d_idx];
-    const double drift_amp = is_death_label ? (3.0 + d_idx * 0.7) : (2.0 + d_idx * 0.5); // in 1/256-turn units
-
-    auto rotate_scale_vec = [&](int16_t vx, int16_t vy, double d_ang_256, double spd_mul,
-                                int16_t& out_vx, int16_t& out_vy) {
-        const double rad = d_ang_256 * (kTwoPi / 256.0);
-        const double ux = static_cast<double>(vx) / kPgmAspectX;
-        const double uy = static_cast<double>(vy);
-        const double c = std::cos(rad);
-        const double s = std::sin(rad);
-        const double nvx = (ux * c - uy * s) * spd_mul * kPgmAspectX;
-        const double nvy = (ux * s + uy * c) * spd_mul;
-        out_vx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvx)), -2400, 2400));
-        out_vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvy)), -1600, 1600));
-    };
+    const double drift_amp = is_death_label ? (3.2 + d_idx * 0.8) : (2.2 + d_idx * 0.6); // in 1/256-turn units
 
     // Read ARM7's live forward ring-buffer allocator cursor so we allocate maximally BEHIND it
     // (127, 126, ... steps away from ARM7's next allocation!) while also leaving slot 0 untouched
@@ -1550,7 +1608,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
 
     uint32_t spawned_this_frame = 0;
     auto alloc_free_slot = [&]() -> int {
-        if (actual_all >= kSafeCap || spawned_this_frame >= kMaxPerFrame) return -1;
+        if (actual_all >= safe_cap || spawned_this_frame >= max_per_frame) return -1;
         for (uint32_t step = 1u; step < kSlotCount; ++step) {
             const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
             if (s == 0u) continue; // Keep slot 0 reserved for Stage Boss special (state==4) objects
@@ -1584,7 +1642,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         const double phase = static_cast<double>(bullet_wave_phase_) * 0.085 + static_cast<double>(serial) * 0.63;
         const double drift = drift_amp * std::sin(phase);
         const uint16_t new_spd = static_cast<uint16_t>(
-            std::clamp(static_cast<int>(std::lround(static_cast<double>(spd) * base_spd_mul)), 0x0080, 0x0780));
+            std::clamp(static_cast<int>(std::lround(static_cast<double>(spd) * base_spd_mul)), 0x0080, 0x07C0));
         const double eff_mul = static_cast<double>(new_spd) / static_cast<double>(spd);
 
         int16_t mvx = vx, mvy = vy;
@@ -1597,22 +1655,66 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         arm.arm_write16(src_addr + 0x18u, mang);
         arm.arm_write16(src_addr + 0x1Au, new_spd);
 
-        // 2. Extra Bullet Spawning (Spread Splits & Layered Curtains)
+        // 2. Upgraded Bullet Density (+30% Black Label / +20%+ Elite Death Label) + Player-Aimed Magnet Snipers
         int extra_n = 0;
         double spread_256 = 8.0; // ~11.25 deg
-        double layer_lo = 0.94;
-        double layer_hi = 1.04;
+        double layer_lo = 0.92;
+        double layer_hi = 1.06;
+        bool want_aimed = false;
+        uint8_t magnet_ttl = 0u;
         if (is_black_label) {
-            if (d_idx == 0)      { extra_n = ((serial % 3u) == 0u) ? 1 : 0; spread_256 = 7.5; }
-            else if (d_idx == 1) { extra_n = ((serial % 2u) == 0u) ? 1 : 0; spread_256 = 8.0; }
-            else if (d_idx == 2) { extra_n = ((serial % 2u) == 0u) ? 2 : 0; spread_256 = 8.0; }
-            else                 { extra_n = ((serial % 3u) != 2u) ? 2 : 0; spread_256 = 8.5; layer_lo = 0.92; layer_hi = 1.06; }
+            if (d_idx == 0) {
+                extra_n = ((serial % 4u) != 3u) ? 1 : 0; // 1.75x (+31% vs prev 1.33x)
+                spread_256 = 7.5;
+                want_aimed = ((serial % 5u) == 0u);
+            } else if (d_idx == 1) {
+                extra_n = 1;                             // 2.00x (+33% vs prev 1.50x)
+                spread_256 = 8.0;
+                want_aimed = ((serial % 4u) == 0u);
+            } else if (d_idx == 2) {
+                extra_n = ((serial % 5u) < 3u) ? 2 : 1;  // 2.60x (+30% vs prev 2.00x)
+                spread_256 = 8.5;
+                layer_lo = 0.90; layer_hi = 1.06;
+                want_aimed = ((serial % 3u) == 0u);
+                magnet_ttl = 28u;
+            } else {
+                extra_n = 2;                             // 3.00x (+29% vs prev 2.33x — Expert gauntlet!)
+                spread_256 = 9.0;
+                layer_lo = 0.88; layer_hi = 1.08;
+                want_aimed = ((serial % 2u) == 0u);
+                magnet_ttl = 38u;
+            }
         } else { // Death Label
-            if (d_idx == 0)      { extra_n = ((serial % 2u) == 0u) ? 1 : 0; spread_256 = 8.0; }
-            else if (d_idx == 1) { extra_n = ((serial % 2u) == 0u) ? 2 : 0; spread_256 = 8.5; }
-            else if (d_idx == 2) { extra_n = ((serial % 3u) != 2u) ? 2 : 0; spread_256 = 9.0; layer_lo = 0.90; layer_hi = 1.06; }
-            else                 { extra_n = 2;                             spread_256 = 9.5; layer_lo = 0.88; layer_hi = 1.08; }
+            if (d_idx == 0) {
+                extra_n = ((serial % 5u) < 4u) ? 1 : 0;  // 1.80x (+20% vs prev 1.50x)
+                spread_256 = 8.0;
+                want_aimed = ((serial % 4u) == 0u);
+            } else if (d_idx == 1) {
+                extra_n = ((serial % 5u) < 2u) ? 2 : 1;  // 2.40x (+20% vs prev 2.00x)
+                spread_256 = 8.5;
+                layer_lo = 0.90; layer_hi = 1.07;
+                want_aimed = ((serial % 3u) == 0u);
+                magnet_ttl = 28u;
+            } else if (d_idx == 2) {
+                extra_n = ((serial % 5u) < 4u) ? 2 : 1;  // 2.80x (+20% vs prev 2.33x)
+                spread_256 = 9.0;
+                layer_lo = 0.88; layer_hi = 1.08;
+                want_aimed = ((serial % 2u) == 0u);
+                magnet_ttl = 38u;
+            } else {
+                extra_n = ((serial % 5u) < 3u) ? 3 : 2;  // 3.60x (+20% vs prev 3.00x — Elite-only Hell!)
+                spread_256 = 9.5;
+                layer_lo = 0.86; layer_hi = 1.10;
+                want_aimed = ((serial % 3u) != 2u);      // 67% aimed magnet snipers!
+                magnet_ttl = 48u;
+            }
         }
+
+        // Check safe snipe distance to Player 1 (>= 56px visual distance & bullet spawned ahead of player)
+        const double spawn_dx = static_cast<double>(p1_x - x);
+        const double spawn_dy = static_cast<double>(p1_y - y);
+        const double spawn_vdist = std::hypot(spawn_dx / kPgmAspectX, spawn_dy);
+        const bool can_aim_p1 = want_aimed && p1_pos_valid && (spawn_vdist >= 56.0) && (x > p1_x + 16);
 
         for (int k = 0; k < extra_n; ++k) {
             const int dst = alloc_free_slot();
@@ -1624,16 +1726,40 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
                 arm.arm_write32(dst_addr + w, arm.arm_read32(src_addr + w));
             }
 
-            const double sign = (extra_n == 1) ? (((serial & 1u) == 0u) ? 1.0 : -1.0)
-                                               : ((k == 0) ? -1.0 : 1.0);
-            const double c_mul = (k == 0) ? layer_lo : layer_hi;
-            const double d_ang = sign * spread_256;
-
             int16_t cvx = mvx, cvy = mvy;
-            rotate_scale_vec(mvx, mvy, d_ang, c_mul, cvx, cvy);
-            const uint16_t cang = static_cast<uint16_t>((static_cast<int>(mang) + static_cast<int>(std::lround(d_ang))) & 0xFF);
-            const uint16_t cspd = static_cast<uint16_t>(
-                std::clamp(static_cast<int>(std::lround(static_cast<double>(new_spd) * c_mul)), 0x0080, 0x0780));
+            uint16_t cang = mang;
+            uint16_t cspd = new_spd;
+            uint8_t clone_mag = 0u;
+
+            if (can_aim_p1 && k == extra_n - 1) {
+                // Dedicated Player-Aimed Magnet Sniper: fires directly along (p1_x - x, p1_y - y)
+                // so constant streaming / tap-dodging is required!
+                const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02) : (1.03 + d_idx * 0.015);
+                const double vmag = std::hypot(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
+                const double k_scale = (vmag * aim_mul) / spawn_vdist;
+                cvx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(spawn_dx * k_scale)), -2400, 2400));
+                cvy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(spawn_dy * k_scale)), -1600, 1600));
+                cang = vec_to_arm_angle(spawn_dx / kPgmAspectX, spawn_dy);
+                cspd = static_cast<uint16_t>(
+                    std::clamp(static_cast<int>(std::lround(static_cast<double>(new_spd) * aim_mul)), 0x0080, 0x07C0));
+                clone_mag = magnet_ttl;
+            } else if (extra_n == 3 && k == 2) {
+                // 3rd bullet on Death Label Very Hard (when not aimed): high-speed center chaser for layered curtains!
+                const double chaser_mul = 1.14;
+                rotate_scale_vec(mvx, mvy, 0.0, chaser_mul, cvx, cvy);
+                cang = mang;
+                cspd = static_cast<uint16_t>(
+                    std::clamp(static_cast<int>(std::lround(static_cast<double>(new_spd) * chaser_mul)), 0x0080, 0x07C0));
+            } else {
+                const double sign = (extra_n == 1) ? (((serial & 1u) == 0u) ? 1.0 : -1.0)
+                                                   : ((k == 0) ? -1.0 : 1.0);
+                const double c_mul = (k == 0) ? layer_lo : layer_hi;
+                const double d_ang = sign * spread_256;
+                rotate_scale_vec(mvx, mvy, d_ang, c_mul, cvx, cvy);
+                cang = static_cast<uint16_t>((static_cast<int>(mang) + static_cast<int>(std::lround(d_ang))) & 0xFF);
+                cspd = static_cast<uint16_t>(
+                    std::clamp(static_cast<int>(std::lround(static_cast<double>(new_spd) * c_mul)), 0x0080, 0x07C0));
+            }
 
             arm.arm_write16(dst_addr + 0x10u, static_cast<uint16_t>(cvx));
             arm.arm_write16(dst_addr + 0x12u, static_cast<uint16_t>(cvy));
@@ -1645,6 +1771,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
             cur_state[static_cast<size_t>(dst)] = 2u;
             bullet_cloned_[static_cast<size_t>(dst)] = true;
             bullet_clone_age_[static_cast<size_t>(dst)] = 1u;
+            bullet_magnet_frames_[static_cast<size_t>(dst)] = clone_mag;
             ++actual_all;
             ++actual_std;
             ++spawned_this_frame;
@@ -1721,6 +1848,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
+        bullet_magnet_frames_.fill(0);
         return ev;
     }
 
@@ -1730,6 +1858,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
+        bullet_magnet_frames_.fill(0);
         return ev;
     }
 
@@ -1753,6 +1882,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
+        bullet_magnet_frames_.fill(0);
         extra_bullets_spawned_ = 0;
         bullet_diag_logs_ = 0;
 

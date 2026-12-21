@@ -297,6 +297,7 @@ private:
     std::array<uint16_t, 128>   prev_bullet_state_{};
     std::array<bool, 128>       bullet_cloned_{};
     std::array<uint16_t, 128>   bullet_clone_age_{};
+    std::array<uint8_t, 128>    bullet_magnet_frames_{};
     uint32_t                    bullet_wave_phase_ = 0;
     uint32_t                    bullet_spawn_serial_ = 0;
     uint32_t                    extra_bullets_spawned_ = 0;
