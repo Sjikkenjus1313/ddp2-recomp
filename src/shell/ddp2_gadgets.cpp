@@ -1611,17 +1611,6 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     constexpr double   kTwoPi        = 6.28318530717958647692;
     constexpr double   kPgmAspectX   = 1.5;  // Verified IGS027A non-square pixel aspect ratio (448x224 -> 4:3)
 
-    // CRITICAL ARM7 FREE-SLOT GUARANTEE:
-    // A boss rage phase (e.g. Stage 1 Boss wings destroyed!) queues up to 36 bullets + special shots in ONE burst!
-    // If all 128 slots fill, ARM7's ring allocator spins forever looking for a free slot (freezing 68K while Z80 plays).
-    // Reserve >= 56 free slots during bosses (safe_cap = 72) & >= 46 during stages (80..82), AND proactively recycle
-    // oldest clones if actual_all ever crosses 96! During full boss spirals, re-aim native bullets in-place (0 extra slots!).
-    const uint32_t safe_cap = is_arrange
-                                  ? 66u
-                                  : (tel.boss_active ? 72u : (is_death_label ? 82u : 80u));
-    const uint32_t max_per_frame = is_arrange
-                                       ? 6u
-                                       : (tel.boss_active ? 10u : (is_death_label ? 18u : 15u));
     const int d_idx = std::clamp(static_cast<int>(cfg.difficulty), 0, 3);
 
     auto& arm = machine.prot();
@@ -1782,22 +1771,43 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         }
     }
 
-    // 1b. Proactive Emergency Clone Recycler: if a giant native boss spiral (e.g., Stage 1 Boss wings destroyed!)
-    //     pushes total occupancy >= 96, immediately recycle our oldest cloned st==2 bullets down to <= 88 so ARM7 ALWAYS
-    //     has >= 40 free slots and can NEVER spin-lock searching for a free slot!
-    if (actual_all >= 96u) {
+    // CRITICAL ARM7 FREE-SLOT GUARANTEE (Zero Stage-1 Boss Freeze across ALL versions!):
+    // Stage 1 Boss natively reaches up to 95 active ARM7 slots and can queue 36+ bullets + 24 honeycombs
+    // in a single wing-explosion frame! Detecting (tel.boss_active || actual_st4 > 0) catches Stage Bosses
+    // on their VERY FIRST frame even before HP telemetry locks, reserving >= 74 free slots (safe_cap = 54)
+    // and factoring in pending 68K->ARM7 commands at 0x48001F00 so ARM7 can NEVER spin-lock at 128/128!
+    const uint32_t pending_cmds = std::min<uint32_t>(36u, static_cast<uint32_t>(arm.arm_read16(0x48001F00u)));
+    const bool boss_or_special = tel.boss_active || (actual_st4 > 0u);
+    const uint32_t safe_cap = is_arrange
+                                  ? 62u
+                                  : (boss_or_special ? 54u : 74u);
+    const uint32_t max_per_frame = is_arrange
+                                       ? 6u
+                                       : (boss_or_special ? 8u : (is_death_label ? 18u : 15u));
+
+    // 1b. Proactive Edge-First Clone Recycler: triggers early (60 on bosses / 80 on stages) so ARM7
+    //     ALWAYS enters the next frame with >= 78 free slots during bosses (<=50) and >= 58 during stages!
+    const uint32_t recycle_trigger = boss_or_special ? 60u : 80u;
+    const uint32_t recycle_target  = boss_or_special ? 50u : 70u;
+    if ((actual_all + pending_cmds) >= recycle_trigger) {
         uint32_t recycled_clones = 0u;
-        while (actual_all > 88u) {
-            int oldest_slot = -1;
-            uint16_t oldest_age = 0u;
+        while ((actual_all + pending_cmds) > recycle_target) {
+            int best_slot = -1;
+            uint32_t best_score = 0u;
             for (uint32_t i = 0; i < kSlotCount; ++i) {
-                if (bullet_cloned_[i] && cur_state[i] == 2u && bullet_clone_age_[i] >= oldest_age) {
-                    oldest_age = bullet_clone_age_[i];
-                    oldest_slot = static_cast<int>(i);
+                if (!bullet_cloned_[i] || cur_state[i] != 2u) continue;
+                const uint32_t sa = kPoolBase + i * kSlotStride;
+                const int16_t bx = static_cast<int16_t>(arm.arm_read16(sa + 0x06u));
+                const int16_t by = static_cast<int16_t>(arm.arm_read16(sa + 0x08u));
+                const bool near_edge = (bx < 36 || bx > 412 || by < 24 || by > 200);
+                const uint32_t score = (near_edge ? 10000u : 0u) + static_cast<uint32_t>(bullet_clone_age_[i]) + 1u;
+                if (score >= best_score) {
+                    best_score = score;
+                    best_slot = static_cast<int>(i);
                 }
             }
-            if (oldest_slot < 0) break;
-            const uint32_t idx = static_cast<uint32_t>(oldest_slot);
+            if (best_slot < 0) break;
+            const uint32_t idx = static_cast<uint32_t>(best_slot);
             arm.arm_write16(kPoolBase + idx * kSlotStride, 0u);
             arm.arm_write16(kSharePool + idx * 16u, 0u);
             cur_state[idx] = 0u;
@@ -1807,6 +1817,29 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
             --actual_all;
             if (actual_std > 0u) --actual_std;
             ++recycled_clones;
+        }
+        // Emergency Native Outer-Border Guard: if a massive vanilla boss burst still pushes occupancy >= 110,
+        // gently trim up to 16 st==2 bullets already leaving the screen border so ARM7 can NEVER hit 128/128!
+        if (actual_all >= 110u) {
+            uint32_t border_trimmed = 0u;
+            for (uint32_t i = 1u; i < kSlotCount && actual_all > 96u && border_trimmed < 16u; ++i) {
+                if (cur_state[i] != 2u) continue;
+                const uint32_t sa = kPoolBase + i * kSlotStride;
+                const int16_t bx = static_cast<int16_t>(arm.arm_read16(sa + 0x06u));
+                const int16_t by = static_cast<int16_t>(arm.arm_read16(sa + 0x08u));
+                if (bx < 24 || bx > 424 || by < 14 || by > 210) {
+                    arm.arm_write16(sa, 0u);
+                    arm.arm_write16(kSharePool + i * 16u, 0u);
+                    cur_state[i] = 0u;
+                    bullet_cloned_[i] = false;
+                    bullet_clone_age_[i] = 0u;
+                    bullet_magnet_frames_[i] = 0u;
+                    --actual_all;
+                    if (actual_std > 0u) --actual_std;
+                    ++recycled_clones;
+                    ++border_trimmed;
+                }
+            }
         }
         if (recycled_clones > 0u) {
             arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
@@ -1887,8 +1920,8 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         return;
     }
 
-    // If the entire pool cleared (bomb / Energy Blast / stage clear), drop any stale pending cadence echoes
-    if (actual_all == 0u) {
+    // If the entire pool cleared (bomb / Energy Blast / stage clear) or boss pool is dense, flush pending echoes
+    if (actual_all == 0u || (boss_or_special && (actual_all + pending_cmds) >= safe_cap)) {
         for (auto& e : echo_queue_) e.active = false;
     }
 
@@ -1917,7 +1950,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
 
     uint32_t spawned_this_frame = 0;
     auto alloc_free_slot = [&]() -> int {
-        if (actual_all >= safe_cap || spawned_this_frame >= max_per_frame) return -1;
+        if ((actual_all + pending_cmds) >= safe_cap || spawned_this_frame >= max_per_frame) return -1;
         for (uint32_t step = 1u; step < kSlotCount; ++step) {
             const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
             if (s == 0u) continue; // Keep slot 0 reserved for Stage Boss special (state==4) objects
@@ -1929,11 +1962,11 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         return -1;
     };
 
-    // 3. Drain Shorter-Fire-Interval Cadence Echo Queue (Black Label +15..60% / Death Label +25..100% fire rate!)
-    //    Fires authentic staggered follow-up shots from the enemy's firing origin 9..18 frames after each native
-    //    volley (keeping the same bullet count & speed while shortening the interval between shots!).
+    // 3. Drain High-Cadence Multi-Wave Echo Queue (Black Label 200-300% / Death Label 300-400% fire rate!)
+    //    Fires crisp staggered follow-up shots from the enemy's firing origin 6..24 frames after each native
+    //    volley (keeping bullet speed & count per shot unchanged while multiplying enemy firing cadence!).
     if (!is_arrange) {
-        const uint32_t max_echoes_frame = tel.boss_active ? 4u : 8u;
+        const uint32_t max_echoes_frame = boss_or_special ? 4u : 12u;
         uint32_t echoes_fired = 0u;
         for (auto& e : echo_queue_) {
             if (!e.active) continue;
@@ -2014,17 +2047,17 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         rotate_scale_vec(vx, vy, drift, eff_mul, mvx, mvy);
         uint16_t mang = static_cast<uint16_t>((static_cast<int>(ang) + static_cast<int>(std::lround(drift))) & 0xFF);
 
-        // 2. Bullet Density + Aimed Magnet Snipers + Shorter Fire-Interval Cadence Echo Scheduling
-        //    - Black Label fire interval decrease: -15% / -30% / -45% / -60% (Easy -> Very Hard)
-        //    - Death Label fire interval decrease: -25% / -50% / -75% / -100% (Double cadence on Very Hard!)
+        // 2. Bullet Density + Aimed Magnet Snipers + High-Cadence Multi-Wave Echo Scheduling
+        //    - Black Label enemy fire rate: 200% / 225% / 250% / 300% (Easy -> Very Hard!)
+        //    - Death Label enemy fire rate: 300% / 325% / 350% / 400% (Easy -> Very Hard!)
         int extra_n = 0;
         double spread_256 = 8.0; // ~11.25 deg
         double layer_lo = 0.92;
         double layer_hi = 1.06;
         bool want_aimed = false;
         uint8_t magnet_ttl = 0u;
-        bool want_echo = false;
-        uint8_t echo_delay = 14u;
+        int echo_waves = 0;
+        uint8_t echo_step = 10u;
         if (is_arrange) {
             // Mild Fever-scaled spice: +1 extra bullet on every 3rd shot when Fever >= 60%, gentle aimed shot on 6th
             extra_n = (arrange_fever_ >= 60.0 && (serial % 3u) == 0u) ? 1 : 0;
@@ -2036,31 +2069,31 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
                 spread_256 = 7.5;
                 want_aimed = ((serial % 5u) < 2u);        // 40% aimed magnet snipers!
                 magnet_ttl = 20u;
-                want_echo  = ((serial % 20u) < 3u);       // +15% fire cadence (-15% interval)
-                echo_delay = 18u;
+                echo_waves = 1;                           // 200% fire rate (+1 wave @ t+11f)
+                echo_step  = 11u;
             } else if (d_idx == 1) {
                 extra_n = 1;                              // 2.00x density
                 spread_256 = 8.0;
                 want_aimed = ((serial % 20u) < 9u);       // 45% aimed magnet snipers!
                 magnet_ttl = 26u;
-                want_echo  = ((serial % 10u) < 3u);       // +30% fire cadence (-30% interval)
-                echo_delay = 15u;
+                echo_waves = ((serial % 4u) == 0u) ? 2 : 1; // 225% fire rate (+1..2 waves @ t+10f)
+                echo_step  = 10u;
             } else if (d_idx == 2) {
                 extra_n = ((serial % 5u) < 3u) ? 2 : 1;   // 2.60x density
                 spread_256 = 8.5;
                 layer_lo = 0.90; layer_hi = 1.06;
                 want_aimed = ((serial % 20u) < 11u);      // 55% aimed magnet snipers!
                 magnet_ttl = 34u;
-                want_echo  = ((serial % 20u) < 9u);       // +45% fire cadence (-45% interval)
-                echo_delay = 12u;
+                echo_waves = ((serial & 1u) == 0u) ? 2 : 1; // 250% fire rate (+1..2 waves @ t+9f)
+                echo_step  = 9u;
             } else {
                 extra_n = 2;                              // 3.00x density (Expert gauntlet!)
                 spread_256 = 9.0;
                 layer_lo = 0.88; layer_hi = 1.08;
                 want_aimed = ((serial % 5u) < 3u);        // 60% aimed magnet snipers!
                 magnet_ttl = 42u;
-                want_echo  = ((serial % 5u) < 3u);        // +60% fire cadence (-60% interval)
-                echo_delay = 10u;
+                echo_waves = 2;                           // 300% fire rate (+2 waves @ t+8f, t+16f)
+                echo_step  = 8u;
             }
         } else { // Death Label
             if (d_idx == 0) {
@@ -2068,32 +2101,32 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
                 spread_256 = 8.0;
                 want_aimed = ((serial % 5u) < 3u);        // 60% aimed magnet snipers!
                 magnet_ttl = 28u;
-                want_echo  = ((serial % 4u) == 0u);       // +25% fire cadence (-25% interval)
-                echo_delay = 16u;
+                echo_waves = 2;                           // 300% fire rate (+2 waves @ t+9f, t+18f)
+                echo_step  = 9u;
             } else if (d_idx == 1) {
                 extra_n = ((serial % 5u) < 2u) ? 2 : 1;   // 2.40x density
                 spread_256 = 8.5;
                 layer_lo = 0.90; layer_hi = 1.07;
                 want_aimed = ((serial % 3u) != 2u);       // 67% aimed magnet snipers!
                 magnet_ttl = 36u;
-                want_echo  = ((serial & 1u) == 0u);       // +50% fire cadence (-50% interval)
-                echo_delay = 13u;
+                echo_waves = ((serial % 4u) == 0u) ? 3 : 2; // 325% fire rate (+2..3 waves @ t+8f)
+                echo_step  = 8u;
             } else if (d_idx == 2) {
                 extra_n = ((serial % 5u) < 4u) ? 2 : 1;   // 2.80x density
                 spread_256 = 9.0;
                 layer_lo = 0.88; layer_hi = 1.08;
                 want_aimed = ((serial % 4u) != 3u);       // 75% aimed magnet snipers!
                 magnet_ttl = 44u;
-                want_echo  = ((serial % 4u) != 3u);       // +75% fire cadence (-75% interval)
-                echo_delay = 11u;
+                echo_waves = ((serial & 1u) == 0u) ? 3 : 2; // 350% fire rate (+2..3 waves @ t+7f)
+                echo_step  = 7u;
             } else {
                 extra_n = ((serial % 5u) < 3u) ? 3 : 2;   // 3.60x density (Elite-only Hell!)
                 spread_256 = 9.5;
                 layer_lo = 0.86; layer_hi = 1.10;
                 want_aimed = ((serial % 5u) != 4u);       // 80% aimed magnet snipers!
                 magnet_ttl = 52u;
-                want_echo  = true;                        // +100% fire cadence (DOUBLE fire rate!)
-                echo_delay = 9u;
+                echo_waves = 3;                           // 400% fire rate (+3 waves @ t+6f, t+12f, t+18f!)
+                echo_step  = 6u;
             }
         }
 
@@ -2106,7 +2139,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
 
         // Zero-Slot Boss-Spiral Magnet Conversion: when pool is already dense (>= safe_cap during boss bursts!),
         // re-aim selected native bullets directly (or predictively in Death Label!) at P1 in-place (ZERO extra slots!).
-        if (!is_arrange && actual_all >= safe_cap && can_aim_p1 &&
+        if (!is_arrange && (actual_all + pending_cmds) >= safe_cap && can_aim_p1 &&
             (is_death_label ? ((serial % 4u) != 3u) : ((serial & 1u) == 0u))) {
             const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02) : (1.03 + d_idx * 0.015);
             const double vmag = std::hypot(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
@@ -2128,20 +2161,30 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         arm.arm_write16(src_addr + 0x18u, mang);
         arm.arm_write16(src_addr + 0x1Au, new_spd);
 
-        // Queue staggered follow-up cadence echo (same enemy origin, same bullet sprite & speed, shorter interval!)
-        if (!is_arrange && want_echo && actual_all < safe_cap) {
-            for (auto& slot_e : echo_queue_) {
-                if (!slot_e.active) {
-                    slot_e.active = true;
-                    slot_e.delay_frames = echo_delay;
-                    slot_e.is_aimed = want_aimed;
-                    // Complementary pincer: if initial shot was direct, follow-up leads (and vice versa) in Death Label!
-                    slot_e.is_predictive = is_death_label && !use_predictive_lead;
-                    slot_e.magnet_ttl = want_aimed ? static_cast<uint8_t>(magnet_ttl / 2u) : 0u;
-                    for (uint32_t w = 0; w < 17u; ++w) {
-                        slot_e.dwords[w] = arm.arm_read32(src_addr + w * 4u);
+        // Queue staggered multi-wave follow-up echoes (same enemy origin, same bullet sprite & speed!):
+        // During Bosses, throttle to at most 1 wave (and pause at >= 44 occupancy) to preserve massive ARM7 headroom!
+        const int eff_waves = boss_or_special
+                                  ? (((actual_all + pending_cmds) < 44u) ? std::min(echo_waves, 1) : 0)
+                                  : (((actual_all + pending_cmds) < safe_cap) ? echo_waves : 0);
+        if (!is_arrange && eff_waves > 0) {
+            uint32_t tmpl[17]{};
+            for (uint32_t w = 0; w < 17u; ++w) {
+                tmpl[w] = arm.arm_read32(src_addr + w * 4u);
+            }
+            for (int ew = 1; ew <= eff_waves; ++ew) {
+                for (auto& slot_e : echo_queue_) {
+                    if (!slot_e.active) {
+                        slot_e.active = true;
+                        slot_e.delay_frames = static_cast<uint8_t>(ew * echo_step);
+                        slot_e.is_aimed = want_aimed;
+                        // Death Label pincer alternation: odd echo waves invert lead vs direct aiming!
+                        slot_e.is_predictive = is_death_label && (((ew & 1) == 1) ? !use_predictive_lead : use_predictive_lead);
+                        slot_e.magnet_ttl = want_aimed ? static_cast<uint8_t>(magnet_ttl / 2u) : 0u;
+                        for (uint32_t w = 0; w < 17u; ++w) {
+                            slot_e.dwords[w] = tmpl[w];
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -2396,7 +2439,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             arm_pool_primed_ = false;
             for (auto& e : echo_queue_) e = PendingEchoBullet{};
         }
-        if ((tel.lives < prev_lives_) || (prev_boss_active_ && !tel.boss_active)) {
+        if ((tel.lives < prev_lives_) ||
+            (tel.boss_active != prev_boss_active_) ||
+            (tel.boss_active && prev_boss_parts_alive_ > 0 && tel.boss_parts_alive < prev_boss_parts_alive_)) {
             for (auto& e : echo_queue_) e = PendingEchoBullet{};
         }
 

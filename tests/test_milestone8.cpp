@@ -1082,8 +1082,8 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         EXPECT(arm.arm_read16(0x18000008u) == 0u);
         EXPECT(arm.arm_read16(0x48001F08u) == 0u);
 
-        // Tick 10: Shorter Enemy Fire Intervals (Cadence Echoes) & Death Label Predictive Lead-Intercept Aiming
-        // 10a. Death Label Very Hard (+100% double cadence, delay = 9 frames) spawns follow-up volley after 9 ticks!
+        // Tick 10: High-Cadence Multi-Wave Echoes (200-300% BL / 300-400% DL), DL Predictive Lead, & Boss Anti-Freeze!
+        // 10a. Death Label Very Hard (400% = +3 staggered waves @ t+6, t+12, t+18) & Black Label Easy (200% = +1 @ t+11)!
         {
             Ddp2GameplayRulesEngine cad_eng;
             cad_eng.reset();
@@ -1109,18 +1109,41 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
             wr_b(1, 320, 112, -960, 0);
             carm.arm_write16(0x18000002u, 1u);
             carm.arm_write16(0x18000006u, 1u);
-            cad_eng.tick(cad_mach, tel, map, cfg); // initial spawn (+3 clones + 1 queued echo delay=9)
+            cad_eng.tick(cad_mach, tel, map, cfg); // initial spawn (+3 clones + 3 staggered echoes @ t+6, t+12, t+18)
             const uint32_t after_init = cad_eng.extra_bullets_spawned();
             EXPECT(after_init == 3u);
 
-            // Tick 8 frames: echo not yet due
-            for (int f = 0; f < 8; ++f) cad_eng.tick(cad_mach, tel, map, cfg);
-            EXPECT(cad_eng.extra_bullets_spawned() == after_init);
-
-            // Frame 9: follow-up cadence echo fires!
-            cad_eng.tick(cad_mach, tel, map, cfg);
+            for (int f = 0; f < 5; ++f) cad_eng.tick(cad_mach, tel, map, cfg);
+            EXPECT(cad_eng.extra_bullets_spawned() == after_init); // not yet due at t+5
+            cad_eng.tick(cad_mach, tel, map, cfg);                 // t+6 -> wave 1!
             EXPECT(cad_eng.extra_bullets_spawned() == after_init + 1u);
-            EXPECT(carm.arm_read16(0x18000002u) == 5u);
+            for (int f = 0; f < 6; ++f) cad_eng.tick(cad_mach, tel, map, cfg); // t+12 -> wave 2!
+            EXPECT(cad_eng.extra_bullets_spawned() == after_init + 2u);
+            for (int f = 0; f < 6; ++f) cad_eng.tick(cad_mach, tel, map, cfg); // t+18 -> wave 3 (400% total)!
+            EXPECT(cad_eng.extra_bullets_spawned() == after_init + 3u);
+            EXPECT(carm.arm_read16(0x18000002u) == 7u);
+
+            // Black Label Easy (200% = +1 staggered wave @ t+11)
+            Ddp2GameplayRulesEngine bl_eng;
+            bl_eng.reset();
+            hw::PgmMachine bl_mach;
+            auto& barm = bl_mach.prot();
+            GameplayRuleConfig bl_cfg = cfg;
+            bl_cfg.game_mode = GameMode::BlackLabel;
+            bl_cfg.difficulty = GameDifficulty::Easy;
+            barm.arm_write16(0x18002FA4u, 48u);
+            barm.arm_write16(0x18002FA6u, 112u);
+            bl_eng.tick(bl_mach, tel, map, bl_cfg); // prime
+            const uint32_t a1 = kPoolBase + kStride;
+            barm.arm_write16(a1 + 0x00u, 2u); barm.arm_write16(a1 + 0x06u, 320u); barm.arm_write16(a1 + 0x08u, 112u);
+            barm.arm_write16(a1 + 0x10u, static_cast<uint16_t>(-960)); barm.arm_write16(a1 + 0x18u, 0x80u); barm.arm_write16(a1 + 0x1Au, 0x0280u);
+            barm.arm_write16(0x18000002u, 1u); barm.arm_write16(0x18000006u, 1u);
+            bl_eng.tick(bl_mach, tel, map, bl_cfg); // +1 clone + 1 echo @ t+11
+            const uint32_t bl_init = bl_eng.extra_bullets_spawned();
+            for (int f = 0; f < 10; ++f) bl_eng.tick(bl_mach, tel, map, bl_cfg);
+            EXPECT(bl_eng.extra_bullets_spawned() == bl_init);
+            bl_eng.tick(bl_mach, tel, map, bl_cfg); // t+11 -> 200% follow-up fires!
+            EXPECT(bl_eng.extra_bullets_spawned() == bl_init + 1u);
         }
 
         // 10b. Death Label Predictive Lead-Intercept Aiming vs Stationary (and Black Label must NOT lead!)
@@ -1173,6 +1196,43 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
             const int16_t bl_move_vy = measure_odd_sniper_vy(GameMode::BlackLabel, true);
             EXPECT(bl_move_vy == bl_stat_vy); // Black Label NEVER applies predictive lead!
         }
+
+        // 10c. Stage 1 Boss Cold-Boot Anti-Freeze: st==4 Boss Object triggers 54-slot cap even BEFORE tel.boss_active,
+        //      proactive edge-first recycler trims >=60 down to <=50, AND load_nvram zeroes transient 0x804000..0x81FFFF!
+        {
+            hw::PgmMachine bmach;
+            Ddp2GameplayRulesEngine beng;
+            beng.reset();
+            auto& barm = bmach.prot();
+            Ddp2LiveTelemetry btel = tel;
+            btel.boss_active = false; // Simulate fresh startup BEFORE boss HP bar locks!
+            barm.arm_write16(kPoolBase, 4u); // Slot 0 = Stage Boss st==4 object!
+            barm.arm_write16(0x18000002u, 1u);
+            barm.arm_write16(0x1800000Au, 1u);
+            beng.tick(bmach, btel, map, cfg); // prime
+
+            // Spawn 55 native bullets with boss st==4 active -> boss_or_special cap=54 MUST prevent adding ANY clones!
+            for (uint32_t s = 1u; s <= 55u; ++s) {
+                const uint32_t a = kPoolBase + s * kStride;
+                barm.arm_write16(a + 0x00u, 2u); barm.arm_write16(a + 0x06u, 300u); barm.arm_write16(a + 0x08u, 100u);
+                barm.arm_write16(a + 0x10u, static_cast<uint16_t>(-960)); barm.arm_write16(a + 0x18u, 0x80u); barm.arm_write16(a + 0x1Au, 0x0280u);
+            }
+            barm.arm_write16(0x18000002u, 56u);
+            barm.arm_write16(0x18000006u, 55u);
+            beng.tick(bmach, btel, map, cfg);
+            EXPECT(beng.extra_bullets_spawned() == 0u); // Zero clones added (>=72 free slots preserved for boss burst!)
+
+            // Verify load_nvram preserves 0x803800 Operator SRAM & zeroes stale 0x815A6E gameplay RAM!
+            const auto nv_path = std::filesystem::temp_directory_path() / "ddp2_test_v14_clean_nv.nv";
+            bmach.bus_write8(0x803807u, 0x03u); // Operator Hardest
+            bmach.bus_write16(0x815A6Eu, 0x0101u); // Stale player_active from previous exit!
+            EXPECT(bmach.save_nvram(nv_path));
+            hw::PgmMachine bmach2;
+            EXPECT(bmach2.load_nvram(nv_path));
+            EXPECT(bmach2.bus_read8(0x803807u) == 0x03u);  // Operator SRAM preserved!
+            EXPECT(bmach2.bus_read16(0x815A6Eu) == 0x0000u); // Stale gameplay RAM cleaned!
+            std::filesystem::remove(nv_path);
+        }
     }
 
     // 4. FirepowerMode INI persistence roundtrip
@@ -1187,7 +1247,7 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         std::filesystem::remove(tmp);
     }
 
-    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower + ARM7 Cadence Echoes + DL Predictive Aiming + Boss Freeze Regression)\n";
+    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower + 200-400% Cadence + DL Predictive Aim + Cold-Boot Boss Safety)\n";
 }
 
 void test_v14_arrange_mode_mechanics() {

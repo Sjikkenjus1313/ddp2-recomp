@@ -339,7 +339,7 @@ private:
     std::array<bool, 128>       bullet_cloned_{};
     std::array<uint16_t, 128>   bullet_clone_age_{};
     std::array<uint8_t, 128>    bullet_magnet_frames_{};
-    std::array<PendingEchoBullet, 48> echo_queue_{};
+    std::array<PendingEchoBullet, 128> echo_queue_{};
     bool                        p1_vel_valid_ = false;
     int16_t                     prev_p1_x_ = 0;
     int16_t                     prev_p1_y_ = 0;

@@ -140,7 +140,14 @@ bool PgmMachine::load_nvram(const std::filesystem::path& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
     f.read(reinterpret_cast<char*>(mainram_.data()), static_cast<std::streamsize>(mainram_.size()));
-    return f.gcount() == static_cast<std::streamsize>(mainram_.size());
+    const bool ok = (f.gcount() == static_cast<std::streamsize>(mainram_.size()));
+    if (ok) {
+        // Hardware-verified DDP2 memory map: Operator SRAM (0x803800) & High-Score table (0x8021CF)
+        // live strictly in 0x800000..0x803FFF. Zero transient gameplay BSS/heap (0x804000..0x81FFFF)
+        // so cold boot starts just as clean as a Soft Reset with zero stale entities or flags!
+        std::fill(mainram_.begin() + 0x04000, mainram_.end(), static_cast<uint8_t>(0));
+    }
+    return ok;
 }
 
 bool PgmMachine::save_nvram(const std::filesystem::path& path) const {

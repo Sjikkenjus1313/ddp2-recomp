@@ -2280,8 +2280,10 @@ int ShellApp::run() {
             prev_audio_tick = SDL_GetPerformanceCounter();
         }
 
-        tracker.update(machine_, measured_fps, is_native);
-        if (!paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
+        if (machine_.reached_cart_code()) {
+            tracker.update(machine_, measured_fps, is_native);
+        }
+        if (machine_.reached_cart_code() && !paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
             const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_, firepower_mode_ };
             const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
             tracker.set_arrange_hud(rules_engine.arrange_fever_pct(),
