@@ -47,56 +47,61 @@ void draw_lines(uint32_t* buf, int w, int h, int x, int& ty, int step,
 }
 
 constexpr L5 kPageTitles[kAboutPageCount] = {
-    {{ "1/10  HISTORY & DEVELOPERS",
-       "1/10  歴史と開発スタッフ",
-       "1/10  역사 및 개발진",
-       "1/10  歷史與開發團隊",
-       "1/10  历史与开发团队" }},
-    {{ "2/10  SHIPS & COMBAT STYLES",
-       "2/10  自機タイプと戦闘スタイル",
-       "2/10  기체 및 전투 스타일",
-       "2/10  戰機介紹與戰鬥風格",
-       "2/10  战机介绍与战斗风格" }},
-    {{ "3/10  SCORING, CHAIN & STAGE 7 TLB",
-       "3/10  コンボ・蜂アイテム・7面真ボス",
-       "3/10  스코어링·체인 및 7면 진보스",
-       "3/10  連段計分與第7關真頭目",
-       "3/10  连段计分与第7关真头目" }},
-    {{ "4/10  ROM VERSIONS (100/101/102) & 6 REGIONS",
-       "4/10  ROMバージョン(100/101/102)と6地域版",
-       "4/10  ROM 버전(100/101/102) 및 6개 지역",
-       "4/10  ROM版本(100/101/102)與六大地區",
-       "4/10  ROM版本(100/101/102)与六大地区" }},
-    {{ "5/10  IGS PGM HARDWARE & RECOMPILATION",
-       "5/10  IGS PGM基板と静的再コンパイル",
-       "5/10  IGS PGM 기판 및 정적 재컴파일",
-       "5/10  IGS PGM硬體架構與靜態重編譯",
-       "5/10  IGS PGM硬件架构与静态重编译" }},
-    {{ "6/10  PRACTICE MODE, REPLAYS & HOTKEYS",
-       "6/10  練習モード・リプレイ・ショートカット",
-       "6/10  연습 모드·리플레이 및 단축키",
-       "6/10  練習模式、重播與快捷鍵",
-       "6/10  练习模式、回放与快捷键" }},
-    {{ "7/10  SECRETS, HIDDEN 1UP, BEES & OST",
-       "7/10  隠し1UP・蜂アイテム・公式サントラ",
-       "7/10  숨겨진 1UP·황금벌 및 공식 OST",
-       "7/10  隱藏1UP、黃金蜂與官方原聲帶",
-       "7/10  隐藏1UP、黄金蜂与官方原声带" }},
-    {{ "8/10  DIFFICULTY: OPERATOR vs RECOMP",
-       "8/10  難易度: アーケード原作 vs リコンプ",
-       "8/10  난이도: 아케이드 원작 vs 리컴프",
-       "8/10  難度解析: 街機原版 vs 重編譯增強",
-       "8/10  难度解析: 街机原版 vs 重编译增强" }},
-    {{ "9/10  ARRANGE MODE & CUSTOM SOUNDTRACK",
-       "9/10  アレンジモード & カスタムBGM導入",
-       "9/10  어레인지 모드 및 커스텀 OST 가이드",
-       "9/10  編曲模式 (ARRANGE) 與自訂原聲音樂",
-       "9/10  编曲模式 (ARRANGE) 与自定义原声" }},
-    {{ "10/10 BLACK / DEATH LABEL & CAVE SLOWDOWN",
-       "10/10 ブラック/デスレーベル & CAVE処理落ち",
-       "10/10 블랙/데스 라벨 및 CAVE 슬로우다운",
-       "10/10 黑標/死標模式與 CAVE 動態慢動作",
-       "10/10 黑标/死标模式与 CAVE 动态慢动作" }},
+    {{ "1/11  HISTORY & DEVELOPERS",
+       "1/11  歴史と開発スタッフ",
+       "1/11  역사 및 개발진",
+       "1/11  歷史與開發團隊",
+       "1/11  历史与开发团队" }},
+    {{ "2/11  SHIPS & COMBAT STYLES",
+       "2/11  自機タイプと戦闘スタイル",
+       "2/11  기체 및 전투 스타일",
+       "2/11  戰機介紹與戰鬥風格",
+       "2/11  战机介绍与战斗风格" }},
+    {{ "3/11  SCORING, CHAIN & STAGE 7 TLB",
+       "3/11  コンボ・蜂アイテム・7面真ボス",
+       "3/11  스코어링·체인 및 7면 진보스",
+       "3/11  連段計分與第7關真頭目",
+       "3/11  连段计分与第7关真头目" }},
+    {{ "4/11  ROM VERSIONS (100/101/102) & 6 REGIONS",
+       "4/11  ROMバージョン(100/101/102)と6地域版",
+       "4/11  ROM 버전(100/101/102) 및 6개 지역",
+       "4/11  ROM版本(100/101/102)與六大地區",
+       "4/11  ROM版本(100/101/102)与六大地区" }},
+    {{ "5/11  IGS PGM HARDWARE & RECOMPILATION",
+       "5/11  IGS PGM基板と静的再コンパイル",
+       "5/11  IGS PGM 기판 및 정적 재컴파일",
+       "5/11  IGS PGM硬體架構與靜態重編譯",
+       "5/11  IGS PGM硬件架构与静态重编译" }},
+    {{ "6/11  PRACTICE MODE, REPLAYS & HOTKEYS",
+       "6/11  練習モード・リプレイ・ショートカット",
+       "6/11  연습 모드·리플레이 및 단축키",
+       "6/11  練習模式、重播與快捷鍵",
+       "6/11  练习模式、回放与快捷键" }},
+    {{ "7/11  SECRETS, HIDDEN 1UP, BEES & OST",
+       "7/11  隠し1UP・蜂アイテム・公式サントラ",
+       "7/11  숨겨진 1UP·황금벌 및 공식 OST",
+       "7/11  隱藏1UP、黃金蜂與官方原聲帶",
+       "7/11  隐藏1UP、黄金蜂与官方原声带" }},
+    {{ "8/11  DIFFICULTY: OPERATOR vs RECOMP",
+       "8/11  難易度: アーケード原作 vs リコンプ",
+       "8/11  난이도: 아케이드 원작 vs 리컴프",
+       "8/11  難度解析: 街機原版 vs 重編譯增強",
+       "8/11  难度解析: 街机原版 vs 重编译增强" }},
+    {{ "9/11  ARRANGE MODE & CUSTOM SOUNDTRACK",
+       "9/11  アレンジモード & カスタムBGM導入",
+       "9/11  어레인지 모드 및 커스텀 OST 가이드",
+       "9/11  編曲模式 (ARRANGE) 與自訂原聲音樂",
+       "9/11  编曲模式 (ARRANGE) 与自定义原声" }},
+    {{ "10/11 BLACK / DEATH LABEL & CAVE SLOWDOWN",
+       "10/11 ブラック/デスレーベル & CAVE処理落ち",
+       "10/11 블랙/데스 라벨 및 CAVE 슬로우다운",
+       "10/11 黑標/死標模式與 CAVE 動態慢動作",
+       "10/11 黑标/死标模式与 CAVE 动态慢动作" }},
+    {{ "11/11 A THANK YOU TO THE ORIGINAL CREATORS",
+       "11/11 原作クリエイターの皆様へ感謝を込めて",
+       "11/11 원작 제작진 여러분께 드리는 감사의 편지",
+       "11/11 致原作開發團隊的感謝信",
+       "11/11 致原作开发团队的感谢信" }},
 };
 
 } // namespace
@@ -888,8 +893,8 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
                        (i == 5) ? Theme::kCrimson : Theme::kAmberBright, 1);
         }
 
-    } else {
-        // PAGE 10 (NEW IN V1.3): BLACK LABEL / DEATH LABEL & CAVE DYNAMIC SLOWDOWN
+    } else if (page_idx == 9) {
+        // PAGE 10 (NEW IN V1.3/V1.4): BLACK LABEL / DEATH LABEL & CAVE DYNAMIC SLOWDOWN
         const int half_w = (rw - 12) / 2;
 
         // Left Card: Black Label & Death Label Modes
@@ -916,31 +921,31 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
                "상태로 ARM7 탄막 엔진을 실시간 확장합니다!",
                "直接強化 ARM7 動態彈幕引擎(維持原音高)!",
                "直接强化 ARM7 动态弹幕引擎(维持原音高)!" }},
-            {{ "* BLACK LABEL (+30% DYNAMIC & AIMED SHOTS):",
-               "* ブラックレーベル (動的拡張+自機狙い弾):",
-               "* 블랙 라벨 (+30% 동적 탄막 & 자기관통탄):",
-               "* 黑標模式 (+30%動態彈幕 + 追蹤狙擊彈):",
-               "* 黑标模式 (+30%动态弹幕 + 追踪狙击弹):" }},
-            {{ "  +1~2 ARM7 splits + player-aimed magnet shots,",
-               "  ARM7拡張弾(+1~2発)&自機狙いカーブ弾・高速化,",
-               "  ARM7 추가탄(+1~2발)·자기관통 유도탄·탄속 상향,",
-               "  ARM7多向加彈(+1~2發)+自機狙擊追蹤彈+彈速提升,",
-               "  ARM7多向加弹(+1~2发)+自机狙击追踪弹+弹速提升," }},
+            {{ "* BLACK LABEL (40-60% AIMED MAGNET SNIPERS):",
+               "* ブラックレーベル (自機狙い40-60% & 拡張弾):",
+               "* 블랙 라벨 (40-60% 자기관통 유도탄 & 추가탄):",
+               "* 黑標模式 (40-60%追蹤狙擊彈 + 動態彈幕):",
+               "* 黑标模式 (40-60%追踪狙击弹 + 动态弹幕):" }},
+            {{ "  +1~2 ARM7 splits + 40-60% curving snipers,",
+               "  ARM7拡張弾(+1~2発)&40-60%自機狙いカーブ弾,",
+               "  ARM7 추가탄(+1~2발)·40-60% 자기관통 유도탄,",
+               "  ARM7多向加彈(+1~2發)+40-60%自機追蹤曲線彈,",
+               "  ARM7多向加弹(+1~2发)+40-60%自机追踪曲线弹," }},
             {{ "  Ship-Aware Firepower (+15~30%), TLB unlocked.",
                "  機体別火力強化(+15~30%)・7面解放・処理落ち!",
                "  기체 전용 화력(+15~30%)·7면 해금·슬로우!",
                "  戰機專屬火力強化(+15~30%)・7關解鎖・慢動作!",
                "  战机专属火力强化(+15~30%)・7关解锁・慢动作!" }},
-            {{ "* DEATH LABEL (ELITE 3-WAY + MAGNET HELL):",
-               "* デスレーベル (極限3-WAY & 追跡弾幕地獄):",
-               "* 데스 라벨 (극한 3-WAY & 유도 탄막 지옥):",
-               "* 死亡標籤 (終極三向重疊 + 磁力狙擊地獄):",
-               "* 死亡标签 (终极三向重叠 + 磁力狙击地狱):" }},
-            {{ "  Hardest ROM + 3-way splits & homing snipers,",
-               "  最高難度+3方向拡張弾&自機追跡カーブ弾(高速),",
-               "  최고난이도+3방향 추가탄 & 자기관통 유도탄,",
-               "  最高難度+三向加彈與自機磁力追蹤彈(高速弾),",
-               "  最高难度+三向加弹与自机磁力追踪弹(高速弹)," }},
+            {{ "* DEATH LABEL (ELITE 60-80% MAGNET HELL):",
+               "* デスレーベル (極限60-80%追跡 & 3-WAY地獄):",
+               "* 데스 라벨 (극한 60-80% 유도탄 & 3-WAY 지옥):",
+               "* 死亡標籤 (終極60-80%磁力狙擊 + 三向地獄):",
+               "* 死亡标签 (终极60-80%磁力狙击 + 三向地狱):" }},
+            {{ "  Hardest ROM + 3-way splits & 60-80% snipers,",
+               "  最高難度+3方向拡張弾&60-80%自機追跡カーブ弾,",
+               "  최고난이도+3방향 추가탄 & 60-80% 유도탄,",
+               "  最高難度+三向加彈與60-80%自機磁力追蹤彈,",
+               "  最高难度+三向加弹与60-80%自机磁力追踪弹," }},
             {{ "  Type-A/B/C firepower balance, 1-Bomb Hard/VH!",
                "  A/B/C機体別火力補正・難/最難ボム1・極限処理!",
                "  A/B/C 기체 전용 화력 밸런스·폭탄1·극한 슬로우!",
@@ -1035,6 +1040,155 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
             draw_text_shadow(buf, w, h, gx + 8, gy + 4, "IGS023 SPRITE LOAD -> 68K SPEED (Z80 AUDIO = 100%)", Theme::kEmerald, 1);
             draw_slider_bar(buf, w, h, gx + 8, gy + 18, gw - 16, 10, 0.72f, Theme::kCyan);
         }
+
+    } else {
+        // PAGE 11 (FINAL PAGE): A THANK YOU LETTER TO THE ORIGINAL CREATORS
+        const int left_w = (rw * 65) / 100;
+        const int right_w = rw - left_w - 12;
+
+        // Left Card: Golden-Trimmed Heartfelt Thank You Letter
+        draw_tactical_card(buf, w, h, x, cy, left_w, ch, 0xFF141822u, Theme::kBorderAmber, Theme::kAmberBright);
+        int ty = cy + 14;
+        static constexpr L5 kThanksHdr = {{
+            "TO EVERYONE WHO CREATED DODONPACHI II: BEE STORM",
+            "『怒首領蜂II』を生み出した全てのクリエイターの皆様へ",
+            "도돈파치 II: 비 스톰을 만든 모든 제작진 여러분께",
+            "獻給所有打造《怒首領蜂II》的原作創作者們",
+            "献给所有打造《怒首领蜂II》的原作创作者们"
+        }};
+        draw_text_shadow(buf, w, h, x + 16, ty, kThanksHdr.get(lang), Theme::kAmberBright, 1);
+        ty += 22;
+
+        static constexpr L5 kLetterLines[] = {
+            {{ "My thanks go out to the original creators of the game.",
+               "原作の制作に携わった全ての皆様に心より感謝いたします。",
+               "이 게임의 원작 제작진 여러분께 진심으로 감사드립니다.",
+               "謹向所有參與本作開發的原作創作者們致上最誠摯的感謝。",
+               "谨向所有参与本作开发的原作创作者们致上最诚挚的感谢。" }},
+            {{ "You really made a great and fun game. The reason for this",
+               "本当に素晴らしく、最高に楽しい作品を作ってくださりました。",
+               "정말 훌륭하고 재미있는 게임을 만들어 주셨습니다.",
+               "你們真的打造了一款極為出色且充滿樂趣的經典射擊遊戲。",
+               "你们真的打造了一款极为出色且充满乐趣的经典射击游戏。" }},
+            {{ "static recomp is because I believe you and this game deserve",
+               "この静的リコンパイルを作ったのは、皆様と本作がもっと評価",
+               "이 정적 리컴파일을 만든 이유는 여러분과 이 작품이 더 많은",
+               "製作這個靜態重編譯計畫，是因為我相信你們與這款作品值得",
+               "制作这个静态重编译计划，是因为我相信你们与这款作品值得" }},
+            {{ "more recognition. I hope this recomp with additional gameplay",
+               "されるべきだと信じており、追加機能を通じて世界中のSTGファン",
+               "인정을 받아야 하며, 새로운 기능을 통해 더 많은 슈팅 팬들이",
+               "獲得更多肯定，希望這些新玩法能吸引更多射擊玩家前來體驗。",
+               "获得更多肯定，希望这些新玩法能吸引更多射击玩家前来体验。" }},
+            {{ "features stimulates shmup fans to try and play this game more often.",
+               "が本作を手に取って遊ぶきっかけになればと願っています。",
+               "이 게임을 자주 즐기게 되기를 바라는 마음 때문입니다.",
+               "",
+               "" }},
+            {{ "", "", "", "", "" }},
+            {{ "With that said, I do hope that one day this game gets a proper",
+               "そしていつの日か、本作が充実した追加機能やオンラインランキング",
+               "무엇보다 언젠가 이 게임이 멋진 추가 모드와 온라인 랭킹을 갖춘",
+               "同時，我衷心期盼有朝一日本作能在現代主機與平台上獲得正式",
+               "同时，我衷心期盼有朝一日本作能在现代主机与平台上获得正式" }},
+            {{ "re-release on modern systems with great additional gameplay features",
+               "を備えた正式な現行機移植として蘇る日を心から願っています。",
+               "정식 현대 기종 이식작으로 출시되기를 진심으로 바랍니다.",
+               "移植重製，並加入豐富的額外遊戲模式與線上高分排行榜功能。",
+               "移植重制，并加入丰富的额外游戏模式与线上高分排行榜功能。" }},
+            {{ "and online scores possibilities. As a big fan of M2 STG's work,",
+               "M2 ShotTriggers (M2 STG)の大ファンとして、M2ならば本作に",
+               "M2 STG의 열렬한 팬으로서 M2라면 이 작품에 걸맞은 애정을",
+               "身為 M2 STG 作品的忠實粉絲，我相信他們能給予本作應得的熱愛，",
+               "身为 M2 STG 作品的忠实粉丝，我相信他们能给予本作应得的热爱，" }},
+            {{ "I believe they can give the game the love it deserves, but I can",
+               "ふさわしい深い愛情を注いでくれると信じていますが、他の素晴らしい",
+               "담아줄 것이라 믿으며, 다른 훌륭한 팀들 또한 해낼 수 있을 것입니다.",
+               "當然我相信也有其他優秀團隊同樣能將它打磨得閃閃發光。",
+               "当然我相信也有其他优秀团队同样能将它打磨得闪闪发光。" }},
+            {{ "imagine there are others who can do it too.",
+               "開発チームにもきっとそれが出来ると期待しています。",
+               "",
+               "",
+               "" }},
+            {{ "", "", "", "", "" }},
+        };
+        const int line_step = (ch >= 300) ? 18 : 16;
+        draw_lines(buf, w, h, x + 16, ty, line_step, kLetterLines, 12, lang, Theme::kTextHi, Theme::kAmberBright);
+        static constexpr L5 kSigLine = {{
+            "Kind regards from a fan.",
+            "一ファンより、心からの敬意と感謝を込めて。",
+            "진심을 담아, 한 팬으로부터.",
+            "來自一位忠實粉絲的誠摯祝福。",
+            "来自一位忠实粉丝的诚挚祝福。"
+        }};
+        draw_text_shadow(buf, w, h, x + 16, ty, kSigLine.get(lang), Theme::kAmberBright, 1);
+
+        // Right Card: Honoring the Original 2001 Creators & Tribute Emblem
+        const int rx = x + left_w + 12;
+        draw_tactical_card(buf, w, h, rx, cy, right_w, ch, 0xFF101520u, Theme::kCyan, Theme::kAmber);
+        int ry = cy + 14;
+        static constexpr L5 kCredHdr = {{
+            "IN HONOR OF THE 2001 ORIGINAL",
+            "2001年 アーケード原作への敬意",
+            "2001년 아케이드 원작을 기리며",
+            "致敬 2001 年街機原作",
+            "致敬 2001 年街机原作"
+        }};
+        draw_text_shadow(buf, w, h, rx + 14, ry, kCredHdr.get(lang), Theme::kCyan, 1);
+        ry += 24;
+
+        // Miniature 3D Golden Bee emblem centered in top box
+        const int box_h = std::min(96, std::max(64, ch / 3));
+        fill_vgrad(buf, w, h, rx + 14, ry, right_w - 28, box_h, 0xFF1E2634u, 0xFF0E131Cu);
+        draw_rect_outline_argb(buf, w, h, rx + 14, ry, right_w - 28, box_h, Theme::kBorderAmber);
+        draw_wasp_emblem(buf, w, h, rx + right_w / 2, ry + box_h / 2, std::min(34, (box_h - 14) / 2));
+        ry += box_h + 14;
+
+        static constexpr L5 kCredLines[] = {
+            {{ "* DEVELOPMENT:",
+               "* 開発:",
+               "* 개발:",
+               "* 開發製作:",
+               "* 开发制作:" }},
+            {{ "  IGS (International Games System)",
+               "  IGS (International Games System)",
+               "  IGS (International Games System)",
+               "  IGS 鈊象電子 (Taiwan)",
+               "  IGS 鈊象电子 (台湾)" }},
+            {{ "* SUPERVISION & LICENSE:",
+               "* 監修・ライセンス:",
+               "* 감수 및 라이선스:",
+               "* 監修與授權:",
+               "* 监修与授权:" }},
+            {{ "  CAVE Co., Ltd. (2001)",
+               "  株式会社ケイブ (CAVE, 2001)",
+               "  CAVE Co., Ltd. (2001)",
+               "  CAVE Co., Ltd. (2001)",
+               "  CAVE Co., Ltd. (2001)" }},
+            {{ "* HARDWARE & AUDIO:",
+               "* 基板・音源:",
+               "* 기판 및 사운드:",
+               "* 硬體平台與音效:",
+               "* 硬件平台与音效:" }},
+            {{ "  IGS PGM / IGS023 / ICS2115",
+               "  IGS PGM / IGS023 / ICS2115",
+               "  IGS PGM / IGS023 / ICS2115",
+               "  IGS PGM / IGS023 / ICS2115",
+               "  IGS PGM / IGS023 / ICS2115" }},
+            {{ "* GADGET INSPIRATION:",
+               "* ガジェット着想:",
+               "* 가젯 영감:",
+               "* 側邊欄靈感致敬:",
+               "* 侧边栏灵感致敬:" }},
+            {{ "  M2 ShotTriggers (M2 STG)",
+               "  M2 ShotTriggers (M2 STG)",
+               "  M2 ShotTriggers (M2 STG)",
+               "  M2 ShotTriggers (M2 STG)",
+               "  M2 ShotTriggers (M2 STG)" }},
+        };
+        const int cstep = std::min(18, std::max(14, (cy + ch - ry - 10) / 8));
+        draw_lines(buf, w, h, rx + 14, ry, cstep, kCredLines, 8, lang, Theme::kTextMid, Theme::kAmberBright, "*");
     }
 }
 

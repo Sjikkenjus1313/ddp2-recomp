@@ -6,7 +6,7 @@
 
 namespace ddp2::ui {
 
-inline constexpr int kAboutPageCount = 10;
+inline constexpr int kAboutPageCount = 11;
 
 /// Render one of the 10 illustrated, 5-language "About DoDonPachi II: Bee Storm" encyclopedia pages
 /// inside the given rectangle (x, y, rw, rh) of an ARGB8888 canvas (w x h).

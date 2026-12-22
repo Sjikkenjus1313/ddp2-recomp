@@ -581,8 +581,8 @@ void test_v13_localization_and_cjk_coverage() {
         }
     }
 
-    // Verify all 10 About pages render cleanly in all 5 languages with non-empty localized titles
-    EXPECT(ui::kAboutPageCount == 10);
+    // Verify all 11 About pages render cleanly in all 5 languages with non-empty localized titles
+    EXPECT(ui::kAboutPageCount == 11);
     std::vector<uint32_t> canvas(860u * 420u, 0u);
     for (UiLanguage lang : kLangs) {
         for (int p = 0; p < ui::kAboutPageCount; ++p) {
@@ -1040,6 +1040,47 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
             if (vy > 200) { found_reaimed = true; break; }
         }
         EXPECT(found_reaimed);
+
+        // Tick 9: Stuck Honeycombs / Bonus Bees Regression (ddp2101_slot1/2/3 fix!)
+        // 9a. A cloned bullet converted by the game into a st==5 Honeycomb at x=-40 (scrolling off bottom)
+        //     or x=485 (spawning at top) MUST NEVER be deleted by clone cleanup!
+        tel.boss_active = false;
+        for (uint32_t s = 0; s < 128u; ++s) {
+            arm.arm_write16(kPoolBase + s * kStride, 0u);
+            arm.arm_write16(0x48001500u + s * 16u, 0u);
+        }
+        arm.arm_write32(0x18000088u, kPoolBase);
+        eng.tick(mach, tel, map, cfg); // clean slate
+        write_bullet(1, 260, 100, -960, 0, 0x80u, 0x0280u);
+        arm.arm_write16(0x18000002u, 1u);
+        arm.arm_write16(0x18000006u, 1u);
+        eng.tick(mach, tel, map, cfg); // spawns clones in slots 127, 126, 125
+        EXPECT(arm.arm_read16(kPoolBase + 127u * kStride) == 2u);
+        // Game converts clone slot 127 into st==5 Honeycomb at x=-40 & slot 126 into st==5 at x=485!
+        arm.arm_write16(kPoolBase + 127u * kStride, 5u);
+        arm.arm_write16(kPoolBase + 127u * kStride + 0x06u, static_cast<uint16_t>(-40));
+        arm.arm_write16(kPoolBase + 126u * kStride, 5u);
+        arm.arm_write16(kPoolBase + 126u * kStride + 0x06u, static_cast<uint16_t>(485));
+        arm.arm_write16(0x18000010u, 2u);
+        arm.arm_write16(0x48001F10u, 2u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(arm.arm_read16(kPoolBase + 127u * kStride) == 5u); // Still alive!
+        EXPECT(arm.arm_read16(kPoolBase + 126u * kStride) == 5u); // Still alive!
+        EXPECT(arm.arm_read16(0x18000010u) == 2u);
+
+        // 9b. Corrupted savestate auto-heal (ARM[0x10]=40, SH[0x1F10]=40, ARM[0x08]=2 with 0 live st==5/st==3)
+        for (uint32_t s = 0; s < 128u; ++s) {
+            arm.arm_write16(kPoolBase + s * kStride, 0u);
+        }
+        arm.arm_write16(0x18000010u, 40u);
+        arm.arm_write16(0x48001F10u, 40u);
+        arm.arm_write16(0x18000008u, 2u);
+        arm.arm_write16(0x48001F08u, 2u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(arm.arm_read16(0x18000010u) == 0u);
+        EXPECT(arm.arm_read16(0x48001F10u) == 0u);
+        EXPECT(arm.arm_read16(0x18000008u) == 0u);
+        EXPECT(arm.arm_read16(0x48001F08u) == 0u);
     }
 
     // 4. FirepowerMode INI persistence roundtrip

@@ -1482,6 +1482,8 @@ int Ddp2GameplayRulesEngine::cancel_arm7_bullets(hw::PgmMachine& machine, bool f
     if (cancelled > 0) {
         arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
         arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
+        arm.arm_write16(0x48001F02u, static_cast<uint16_t>(actual_all));
+        arm.arm_write16(0x48001F06u, static_cast<uint16_t>(actual_std));
     }
     return cancelled;
 }
@@ -1529,20 +1531,26 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     //   - 0x18002FA4 / 0x18002FA6 (s16 LE): live Player 1 ship (x, y) in exact ARM7 bullet coordinates (0..448 x 0..224)!
     //   - 0x48001500 .. 0x48001CFF: shareram 128 x 16-byte mirror read by 68000
     //   - 0x48001F02 / 0x48001F06: shareram mirror of cnt_all / cnt_std read by 68000 (CEST.C!)
-    constexpr uint32_t kPoolBase    = 0x18000090u;
-    constexpr uint32_t kSlotStride  = 0x44u;
-    constexpr uint32_t kSlotCount   = 128u;
-    constexpr uint32_t kCntAllAddr  = 0x18000002u;
-    constexpr uint32_t kCntStdAddr  = 0x18000006u;
-    constexpr uint32_t kCursorAddr  = 0x18000088u;
-    constexpr uint32_t kP1PosAddr   = 0x18002FA4u;
-    constexpr uint32_t kSharePool   = 0x48001500u;
-    constexpr uint32_t kShareCntAll = 0x48001F02u;
-    constexpr uint32_t kShareCntStd = 0x48001F06u;
-    constexpr uint16_t kMaxCloneAge = 480u; // 8-second TTL guarantee so no cloned bullet can ever leak a slot
-    constexpr double   kPi          = 3.14159265358979323846;
-    constexpr double   kTwoPi       = 6.28318530717958647692;
-    constexpr double   kPgmAspectX  = 1.5;  // Verified IGS027A non-square pixel aspect ratio (448x224 -> 4:3)
+    constexpr uint32_t kPoolBase     = 0x18000090u;
+    constexpr uint32_t kSlotStride   = 0x44u;
+    constexpr uint32_t kSlotCount    = 128u;
+    constexpr uint32_t kCntAllAddr   = 0x18000002u;
+    constexpr uint32_t kCntSt1Addr   = 0x18000004u;
+    constexpr uint32_t kCntStdAddr   = 0x18000006u;
+    constexpr uint32_t kCntSt3Addr   = 0x18000008u;
+    constexpr uint32_t kCntSt4Addr   = 0x1800000Au;
+    constexpr uint32_t kCntHoneyAddr = 0x18000010u; // Active st==5 Honeycombs / Bonus Bees!
+    constexpr uint32_t kCursorAddr   = 0x18000088u;
+    constexpr uint32_t kP1PosAddr    = 0x18002FA4u;
+    constexpr uint32_t kSharePool    = 0x48001500u;
+    constexpr uint32_t kShareCntAll  = 0x48001F02u;
+    constexpr uint32_t kShareCntStd  = 0x48001F06u;
+    constexpr uint32_t kShareCntSt3  = 0x48001F08u;
+    constexpr uint32_t kShareCntHoney= 0x48001F10u;
+    constexpr uint16_t kMaxCloneAge  = 480u; // 8-second TTL guarantee so no cloned bullet can ever leak a slot
+    constexpr double   kPi           = 3.14159265358979323846;
+    constexpr double   kTwoPi        = 6.28318530717958647692;
+    constexpr double   kPgmAspectX   = 1.5;  // Verified IGS027A non-square pixel aspect ratio (448x224 -> 4:3)
 
     // CRITICAL ARM7 FREE-SLOT GUARANTEE:
     // A boss rage phase (e.g. Stage 1 Boss wings destroyed!) queues up to 36 bullets + special shots in ONE burst!
@@ -1583,24 +1591,35 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     };
 
     // Per-frame gentle in-flight magnet curve rate (rad/frame) for tagged magnet bullets
-    static constexpr double kBlMagnetTurn[4] = { 0.0, 0.0, 0.009, 0.0135 };
-    static constexpr double kDlMagnetTurn[4] = { 0.0, 0.011, 0.0155, 0.021 };
+    static constexpr double kBlMagnetTurn[4] = { 0.007, 0.010, 0.013, 0.017 };
+    static constexpr double kDlMagnetTurn[4] = { 0.010, 0.014, 0.0185, 0.0235 };
     const double magnet_turn_rad = is_arrange ? 0.0
                                               : (is_death_label ? kDlMagnetTurn[d_idx] : kBlMagnetTurn[d_idx]);
 
-    // 1. Scan the live 128-slot pool: apply gentle magnet curving to tagged bullets + enforce TTL/bounds cleanup
+    // 1. Scan the live 128-slot pool: apply gentle magnet curving to tagged st==2 bullets + enforce st==2 TTL/bounds cleanup.
+    //    CRITICAL: NEVER despawn or touch st!=2 slots (especially st==5 Honeycombs/Bonus Bees & st==3 cancel animations,
+    //    which naturally drift down to x=-59 or spawn above x=485!). Release clone ownership immediately if st!=2!
     std::array<uint16_t, kSlotCount> cur_state{};
     uint32_t actual_all = 0;
+    uint32_t actual_st1 = 0;
     uint32_t actual_std = 0;
+    uint32_t actual_st3 = 0;
+    uint32_t actual_st4 = 0;
+    uint32_t actual_st5 = 0;
     for (uint32_t i = 0; i < kSlotCount; ++i) {
         const uint32_t slot_addr = kPoolBase + i * kSlotStride;
         uint16_t st = arm.arm_read16(slot_addr);
-        if (bullet_cloned_[i] && st != 0u) {
+        if (st != 2u) {
+            bullet_cloned_[i] = false;
+            bullet_clone_age_[i] = 0u;
+            bullet_magnet_frames_[i] = 0u;
+        } else if (bullet_cloned_[i]) {
             ++bullet_clone_age_[i];
             const int16_t bx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x06u));
             const int16_t by = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x08u));
-            if (bullet_clone_age_[i] > kMaxCloneAge || bx < -32 || bx > 480 || by < -32 || by > 256) {
+            if (bullet_clone_age_[i] > kMaxCloneAge || bx < -48 || bx > 496 || by < -48 || by > 272) {
                 arm.arm_write16(slot_addr, 0u);
+                arm.arm_write16(kSharePool + i * 16u, 0u);
                 st = 0u;
                 bullet_cloned_[i] = false;
                 bullet_clone_age_[i] = 0u;
@@ -1648,16 +1667,16 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         cur_state[i] = st;
         if (st != 0u) {
             ++actual_all;
-            if (st == 2u) ++actual_std;
-        } else {
-            bullet_cloned_[i] = false;
-            bullet_clone_age_[i] = 0u;
-            bullet_magnet_frames_[i] = 0u;
+            if (st == 1u)      ++actual_st1;
+            else if (st == 2u) ++actual_std;
+            else if (st == 3u) ++actual_st3;
+            else if (st == 4u) ++actual_st4;
+            else if (st == 5u) ++actual_st5;
         }
     }
 
     // 1b. Proactive Emergency Clone Recycler: if a giant native boss spiral (e.g., Stage 1 Boss wings destroyed!)
-    //     pushes total occupancy >= 96, immediately recycle our oldest cloned bullets down to <= 88 so ARM7 ALWAYS
+    //     pushes total occupancy >= 96, immediately recycle our oldest cloned st==2 bullets down to <= 88 so ARM7 ALWAYS
     //     has >= 40 free slots and can NEVER spin-lock searching for a free slot!
     if (actual_all >= 96u) {
         uint32_t recycled_clones = 0u;
@@ -1690,10 +1709,18 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         }
     }
 
-    // 2. Self-healing invariant check: across all 11 hardware-verified savestates (v1.00/v1.01/v1.02),
-    //    0x18000002 ALWAYS == actual_all and 0x18000006 ALWAYS == actual_std at frame end!
-    const uint16_t cnt_all = arm.arm_read16(kCntAllAddr);
-    const uint16_t cnt_std = arm.arm_read16(kCntStdAddr);
+    // 2. Full Self-Healing Counter Reconciliation across ALL ARM7 states (st1..st5)!
+    //    Verified across all 12 hardware savestates (v1.00/v1.01/v1.02):
+    //      0x18000002 == actual_all, 0x18000004 == actual_st1, 0x18000006 == actual_std,
+    //      0x18000008 == actual_st3, 0x1800000A == actual_st4, 0x18000010 == actual_st5 (Honeycombs/Bonus Bees!)
+    //    Reconciling 0x18000010 & 0x48001F10 guarantees zero frozen ghost bees/honeycombs — and auto-heals
+    //    previously saved corrupted savestates on the very first frame!
+    const uint16_t cnt_all   = arm.arm_read16(kCntAllAddr);
+    const uint16_t cnt_st1   = arm.arm_read16(kCntSt1Addr);
+    const uint16_t cnt_std   = arm.arm_read16(kCntStdAddr);
+    const uint16_t cnt_st3   = arm.arm_read16(kCntSt3Addr);
+    const uint16_t cnt_st4   = arm.arm_read16(kCntSt4Addr);
+    const uint16_t cnt_honey = arm.arm_read16(kCntHoneyAddr);
     if (cnt_all != actual_all || cnt_std != actual_std) {
         if (bullet_diag_logs_ < 16u) {
             std::printf("[ARM7-Bullet] Healed counter drift: cnt_all=%u->%u cnt_std=%u->%u (stage=%d)\n",
@@ -1705,8 +1732,26 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
         arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
     }
-    const uint16_t sh_all = arm.arm_read16(kShareCntAll);
-    const uint16_t sh_std = arm.arm_read16(kShareCntStd);
+    if (cnt_st1 != actual_st1) arm.arm_write16(kCntSt1Addr, static_cast<uint16_t>(actual_st1));
+    if (cnt_st4 != actual_st4) arm.arm_write16(kCntSt4Addr, static_cast<uint16_t>(actual_st4));
+    if (cnt_st3 != actual_st3) {
+        arm.arm_write16(kCntSt3Addr, static_cast<uint16_t>(actual_st3));
+        arm.arm_write16(kShareCntSt3, static_cast<uint16_t>(actual_st3));
+    }
+    if (cnt_honey != actual_st5) {
+        if (bullet_diag_logs_ < 16u) {
+            std::printf("[ARM7-Bullet] Healed honeycomb counter: cnt_st5=%u->%u (stage=%d)\n",
+                        static_cast<unsigned>(cnt_honey), static_cast<unsigned>(actual_st5), tel.stage);
+            std::fflush(stdout);
+            ++bullet_diag_logs_;
+        }
+        arm.arm_write16(kCntHoneyAddr, static_cast<uint16_t>(actual_st5));
+        arm.arm_write16(kShareCntHoney, static_cast<uint16_t>(actual_st5));
+    }
+    const uint16_t sh_all   = arm.arm_read16(kShareCntAll);
+    const uint16_t sh_std   = arm.arm_read16(kShareCntStd);
+    const uint16_t sh_st3   = arm.arm_read16(kShareCntSt3);
+    const uint16_t sh_honey = arm.arm_read16(kShareCntHoney);
     if (sh_all > kSlotCount || sh_std > kSlotCount) {
         if (bullet_diag_logs_ < 16u) {
             std::printf("[ARM7-Bullet] Healed shareram counter: sh_all=%u->%u sh_std=%u->%u (stage=%d)\n",
@@ -1717,6 +1762,12 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         }
         arm.arm_write16(kShareCntAll, static_cast<uint16_t>(actual_all));
         arm.arm_write16(kShareCntStd, static_cast<uint16_t>(actual_std));
+    }
+    if (sh_st3 > kSlotCount || (actual_st3 == 0u && sh_st3 != 0u)) {
+        arm.arm_write16(kShareCntSt3, static_cast<uint16_t>(actual_st3));
+    }
+    if (sh_honey > kSlotCount || (actual_st5 == 0u && sh_honey != 0u)) {
+        arm.arm_write16(kShareCntHoney, static_cast<uint16_t>(actual_st5));
     }
 
     if (!arm_pool_primed_) {
@@ -1802,55 +1853,58 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         bool want_aimed = false;
         uint8_t magnet_ttl = 0u;
         if (is_arrange) {
-            // Mild Fever-scaled spice: +1 extra bullet on every 3rd-4th shot when Fever >= 60%, gentle aimed shot on 6th
+            // Mild Fever-scaled spice: +1 extra bullet on every 3rd shot when Fever >= 60%, gentle aimed shot on 6th
             extra_n = (arrange_fever_ >= 60.0 && (serial % 3u) == 0u) ? 1 : 0;
             spread_256 = 7.0;
             want_aimed = (arrange_fever_ >= 75.0 && (serial % 6u) == 0u);
         } else if (is_black_label) {
             if (d_idx == 0) {
-                extra_n = ((serial % 4u) != 3u) ? 1 : 0; // 1.75x (+31% vs prev 1.33x)
+                extra_n = ((serial % 4u) != 3u) ? 1 : 0;  // 1.75x density
                 spread_256 = 7.5;
-                want_aimed = ((serial % 5u) == 0u);
+                want_aimed = ((serial % 5u) < 2u);        // 40% aimed magnet snipers!
+                magnet_ttl = 20u;
             } else if (d_idx == 1) {
-                extra_n = 1;                             // 2.00x (+33% vs prev 1.50x)
+                extra_n = 1;                              // 2.00x density
                 spread_256 = 8.0;
-                want_aimed = ((serial % 4u) == 0u);
+                want_aimed = ((serial % 20u) < 9u);       // 45% aimed magnet snipers!
+                magnet_ttl = 26u;
             } else if (d_idx == 2) {
-                extra_n = ((serial % 5u) < 3u) ? 2 : 1;  // 2.60x (+30% vs prev 2.00x)
+                extra_n = ((serial % 5u) < 3u) ? 2 : 1;   // 2.60x density
                 spread_256 = 8.5;
                 layer_lo = 0.90; layer_hi = 1.06;
-                want_aimed = ((serial % 3u) == 0u);
-                magnet_ttl = 28u;
+                want_aimed = ((serial % 20u) < 11u);      // 55% aimed magnet snipers!
+                magnet_ttl = 34u;
             } else {
-                extra_n = 2;                             // 3.00x (+29% vs prev 2.33x — Expert gauntlet!)
+                extra_n = 2;                              // 3.00x density (Expert gauntlet!)
                 spread_256 = 9.0;
                 layer_lo = 0.88; layer_hi = 1.08;
-                want_aimed = ((serial % 2u) == 0u);
-                magnet_ttl = 38u;
+                want_aimed = ((serial % 5u) < 3u);        // 60% aimed magnet snipers!
+                magnet_ttl = 42u;
             }
         } else { // Death Label
             if (d_idx == 0) {
-                extra_n = ((serial % 5u) < 4u) ? 1 : 0;  // 1.80x (+20% vs prev 1.50x)
+                extra_n = ((serial % 5u) < 4u) ? 1 : 0;   // 1.80x density
                 spread_256 = 8.0;
-                want_aimed = ((serial % 4u) == 0u);
+                want_aimed = ((serial % 5u) < 3u);        // 60% aimed magnet snipers!
+                magnet_ttl = 28u;
             } else if (d_idx == 1) {
-                extra_n = ((serial % 5u) < 2u) ? 2 : 1;  // 2.40x (+20% vs prev 2.00x)
+                extra_n = ((serial % 5u) < 2u) ? 2 : 1;   // 2.40x density
                 spread_256 = 8.5;
                 layer_lo = 0.90; layer_hi = 1.07;
-                want_aimed = ((serial % 3u) == 0u);
-                magnet_ttl = 28u;
+                want_aimed = ((serial % 3u) != 2u);       // 67% aimed magnet snipers!
+                magnet_ttl = 36u;
             } else if (d_idx == 2) {
-                extra_n = ((serial % 5u) < 4u) ? 2 : 1;  // 2.80x (+20% vs prev 2.33x)
+                extra_n = ((serial % 5u) < 4u) ? 2 : 1;   // 2.80x density
                 spread_256 = 9.0;
                 layer_lo = 0.88; layer_hi = 1.08;
-                want_aimed = ((serial % 2u) == 0u);
-                magnet_ttl = 38u;
+                want_aimed = ((serial % 4u) != 3u);       // 75% aimed magnet snipers!
+                magnet_ttl = 44u;
             } else {
-                extra_n = ((serial % 5u) < 3u) ? 3 : 2;  // 3.60x (+20% vs prev 3.00x — Elite-only Hell!)
+                extra_n = ((serial % 5u) < 3u) ? 3 : 2;   // 3.60x density (Elite-only Hell!)
                 spread_256 = 9.5;
                 layer_lo = 0.86; layer_hi = 1.10;
-                want_aimed = ((serial % 3u) != 2u);      // 67% aimed magnet snipers!
-                magnet_ttl = 48u;
+                want_aimed = ((serial % 5u) != 4u);       // 80% aimed magnet snipers!
+                magnet_ttl = 52u;
             }
         }
 
@@ -1862,7 +1916,8 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
 
         // Zero-Slot Boss-Spiral Magnet Conversion: when pool is already dense (>= safe_cap during boss bursts!),
         // re-aim selected native bullets directly at P1 in-place (ZERO extra slots -> impossible to hang ARM7!).
-        if (!is_arrange && actual_all >= safe_cap && can_aim_p1 && (serial % 3u) == 0u) {
+        if (!is_arrange && actual_all >= safe_cap && can_aim_p1 &&
+            (is_death_label ? ((serial % 4u) != 3u) : ((serial & 1u) == 0u))) {
             const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02) : (1.03 + d_idx * 0.015);
             const double vmag = std::hypot(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
             const double k_scale = (vmag * aim_mul) / spawn_vdist;
