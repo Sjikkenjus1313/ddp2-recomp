@@ -1081,6 +1081,98 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         EXPECT(arm.arm_read16(0x48001F10u) == 0u);
         EXPECT(arm.arm_read16(0x18000008u) == 0u);
         EXPECT(arm.arm_read16(0x48001F08u) == 0u);
+
+        // Tick 10: Shorter Enemy Fire Intervals (Cadence Echoes) & Death Label Predictive Lead-Intercept Aiming
+        // 10a. Death Label Very Hard (+100% double cadence, delay = 9 frames) spawns follow-up volley after 9 ticks!
+        {
+            Ddp2GameplayRulesEngine cad_eng;
+            cad_eng.reset();
+            hw::PgmMachine cad_mach;
+            auto& carm = cad_mach.prot();
+            auto wr_b = [&](uint32_t slot, int16_t x, int16_t y, int16_t vx, int16_t vy) {
+                const uint32_t a = kPoolBase + slot * kStride;
+                carm.arm_write16(a + 0x00u, 2u);
+                carm.arm_write16(a + 0x02u, 0x0023u);
+                carm.arm_write16(a + 0x06u, static_cast<uint16_t>(x));
+                carm.arm_write16(a + 0x08u, static_cast<uint16_t>(y));
+                carm.arm_write16(a + 0x10u, static_cast<uint16_t>(vx));
+                carm.arm_write16(a + 0x12u, static_cast<uint16_t>(vy));
+                carm.arm_write16(a + 0x14u, static_cast<uint16_t>(vx));
+                carm.arm_write16(a + 0x16u, static_cast<uint16_t>(vy));
+                carm.arm_write16(a + 0x18u, 0x80u);
+                carm.arm_write16(a + 0x1Au, 0x0280u);
+            };
+            carm.arm_write16(0x18002FA4u, 48u);
+            carm.arm_write16(0x18002FA6u, 112u);
+            cad_eng.tick(cad_mach, tel, map, cfg); // prime
+
+            wr_b(1, 320, 112, -960, 0);
+            carm.arm_write16(0x18000002u, 1u);
+            carm.arm_write16(0x18000006u, 1u);
+            cad_eng.tick(cad_mach, tel, map, cfg); // initial spawn (+3 clones + 1 queued echo delay=9)
+            const uint32_t after_init = cad_eng.extra_bullets_spawned();
+            EXPECT(after_init == 3u);
+
+            // Tick 8 frames: echo not yet due
+            for (int f = 0; f < 8; ++f) cad_eng.tick(cad_mach, tel, map, cfg);
+            EXPECT(cad_eng.extra_bullets_spawned() == after_init);
+
+            // Frame 9: follow-up cadence echo fires!
+            cad_eng.tick(cad_mach, tel, map, cfg);
+            EXPECT(cad_eng.extra_bullets_spawned() == after_init + 1u);
+            EXPECT(carm.arm_read16(0x18000002u) == 5u);
+        }
+
+        // 10b. Death Label Predictive Lead-Intercept Aiming vs Stationary (and Black Label must NOT lead!)
+        {
+            auto measure_odd_sniper_vy = [&](GameMode mode, bool moving_down) -> int16_t {
+                Ddp2GameplayRulesEngine leng;
+                leng.reset();
+                hw::PgmMachine lmach;
+                auto& larm = lmach.prot();
+                GameplayRuleConfig lcfg = cfg;
+                lcfg.game_mode = mode;
+                lcfg.difficulty = GameDifficulty::VeryHard;
+                auto wr_b = [&](uint32_t slot, int16_t x, int16_t y) {
+                    const uint32_t a = kPoolBase + slot * kStride;
+                    larm.arm_write16(a + 0x00u, 2u);
+                    larm.arm_write16(a + 0x02u, 0x0023u);
+                    larm.arm_write16(a + 0x06u, static_cast<uint16_t>(x));
+                    larm.arm_write16(a + 0x08u, static_cast<uint16_t>(y));
+                    larm.arm_write16(a + 0x10u, static_cast<uint16_t>(-960));
+                    larm.arm_write16(a + 0x12u, 0u);
+                    larm.arm_write16(a + 0x14u, static_cast<uint16_t>(-960));
+                    larm.arm_write16(a + 0x16u, 0u);
+                    larm.arm_write16(a + 0x18u, 0x80u);
+                    larm.arm_write16(a + 0x1Au, 0x0280u);
+                };
+                // Establish smooth P1 velocity ending at (48, 96)
+                for (int step = 0; step < 6; ++step) {
+                    const int16_t py = moving_down ? static_cast<int16_t>(76 + step * 4) : 96;
+                    larm.arm_write16(0x18002FA4u, 48u);
+                    larm.arm_write16(0x18002FA6u, static_cast<uint16_t>(py));
+                    leng.tick(lmach, tel, map, lcfg);
+                }
+                // Spawn 2 native bullets (serial 0 = direct, serial 1 = predictive in Death Label!)
+                wr_b(1, 320, 96);
+                wr_b(2, 320, 96);
+                larm.arm_write16(0x18000002u, 2u);
+                larm.arm_write16(0x18000006u, 2u);
+                leng.tick(lmach, tel, map, lcfg);
+                // In DL VH (extra_n=3 each): bullet 1 uses slots 127,126,125; bullet 2 (serial=1) sniper is slot 122!
+                // In BL VH (extra_n=2 each): bullet 1 uses slots 127,126; bullet 2 (serial=1) sniper is slot 124!
+                const uint32_t sniper_slot = (mode == GameMode::DeathLabel) ? 122u : 124u;
+                return static_cast<int16_t>(larm.arm_read16(kPoolBase + sniper_slot * kStride + 0x12u));
+            };
+
+            const int16_t dl_stat_vy = measure_odd_sniper_vy(GameMode::DeathLabel, false);
+            const int16_t dl_move_vy = measure_odd_sniper_vy(GameMode::DeathLabel, true);
+            EXPECT(dl_move_vy > dl_stat_vy + 80); // Death Label leads significantly downward (+Y)!
+
+            const int16_t bl_stat_vy = measure_odd_sniper_vy(GameMode::BlackLabel, false);
+            const int16_t bl_move_vy = measure_odd_sniper_vy(GameMode::BlackLabel, true);
+            EXPECT(bl_move_vy == bl_stat_vy); // Black Label NEVER applies predictive lead!
+        }
     }
 
     // 4. FirepowerMode INI persistence roundtrip
@@ -1095,7 +1187,7 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         std::filesystem::remove(tmp);
     }
 
-    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower Balance + ARM7 Bullet Engine + Boss Freeze Regression)\n";
+    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower + ARM7 Cadence Echoes + DL Predictive Aiming + Boss Freeze Regression)\n";
 }
 
 void test_v14_arrange_mode_mechanics() {
@@ -1148,6 +1240,8 @@ void test_v14_arrange_mode_mechanics() {
     eng.tick(mach, tel, map, cfg);
 
     // 2. Auto-Bomb in Bomb Style: imminent lethal bullet at (104, 112) within 11.5px of P1 (100, 110)
+    //    Cancelled bullets MUST also queue real ARM7 Golden Honeycombs (0x000A 0x0001) at 0x48001F80!
+    arm.arm_write16(0x48001F00u, 0u);
     write_bullet(0, 104, 112, -960, 0);
     write_bullet(1, 300, 110, -960, 0);
     arm.arm_write16(0x18000002u, 2u);
@@ -1158,16 +1252,21 @@ void test_v14_arrange_mode_mechanics() {
     EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 2u);
     EXPECT(arm.arm_read16(0x18000002u) == 0u);
     EXPECT(eng.arrange_shield_active());
+    EXPECT(eng.honeycombs_spawned() == 2u);
+    EXPECT(arm.arm_read16(0x48001F00u) == 2u);
+    EXPECT(arm.arm_read16(0x48001F80u) == 0x000Au); // Official ARM7 Honeycomb spawn opcode!
+    EXPECT(arm.arm_read16(0x48001F82u) == 0x0001u); // Subtype 1 = Golden Honeycomb
 
-    // While 90-frame protective bubble is active, bullets inside 44px radius are auto-swept!
+    // While 72-frame protective bubble is active, bullets inside 36px radius are auto-swept!
+    arm.arm_write16(0x48001F00u, 0u);
     write_bullet(2, 120, 110, -960, 0);
     arm.arm_write16(0x18000002u, 1u);
     arm.arm_write16(0x18000006u, 1u);
     eng.tick(mach, tel, map, cfg);
     EXPECT(arm.arm_read16(0x18000002u) == 0u);
 
-    // 3. Auto-Shield in Energy Style (after 120-frame cooldown expires): consumes 50% Energy!
-    for (int f = 0; f < 125; ++f) eng.tick(mach, tel, map, cfg);
+    // 3. Auto-Shield in Energy Style (after 150-frame cooldown expires): consumes 50% Energy!
+    for (int f = 0; f < 155; ++f) eng.tick(mach, tel, map, cfg);
     EXPECT(!eng.arrange_shield_active());
     tel.is_energy_style = true;
     tel.bombs = 0;
@@ -1175,6 +1274,7 @@ void test_v14_arrange_mode_mechanics() {
     mach.bus_write8(0x800000u + map.bombs_off, 0u);
     mach.bus_write16(0x800000u + map.style_flag_off, 0u); // Energy Style
     mach.bus_write32(0x800000u + map.energy_off, map.energy_max); // 100% Energy
+    arm.arm_write16(0x48001F00u, 0u);
     write_bullet(0, 103, 110, -960, 0);
     arm.arm_write16(0x18000002u, 1u);
     arm.arm_write16(0x18000006u, 1u);
@@ -1184,45 +1284,72 @@ void test_v14_arrange_mode_mechanics() {
     EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max / 2u); // 50% consumed!
     EXPECT(arm.arm_read16(0x18000002u) == 0u);
 
-    // 4. Heavy Enemy / Boss Sub-Part "Deathtiny" Bullet Cancel + BCD Score Bonus + Fever Gain
+    // 4. Heavy Enemy / Boss Sub-Part "Deathtiny" Bullet Cancel -> Golden Honeycombs + tighter 145px radius!
     const uint32_t ent0 = map.entity_table_off;
     mach.bus_write16(0x800000u + ent0, 1u);
-    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u); // Heavy (>= 800)
+    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u); // Heavy (>= 1150)
     eng.tick(mach, tel, map, cfg); // spawns & scales +40% -> 2800 HP
-    for (uint32_t s = 0; s < 5u; ++s) write_bullet(s, 320, static_cast<int16_t>(60 + s * 20), -960, 0);
-    arm.arm_write16(0x18000002u, 5u);
-    arm.arm_write16(0x18000006u, 5u);
+    arm.arm_write16(0x48001F00u, 0u);
+    // 5 bullets at x=260 (visual dist 106.7px <= 145px) + 1 far bullet at x=380 (186.7px > 145px -> spared!)
+    for (uint32_t s = 0; s < 5u; ++s) write_bullet(s, 260, static_cast<int16_t>(70 + s * 18), -960, 0);
+    write_bullet(5, 380, 110, -960, 0);
+    arm.arm_write16(0x18000002u, 6u);
+    arm.arm_write16(0x18000006u, 6u);
     const int fever_before_kill = eng.arrange_fever_pct();
     const uint32_t score_bcd_before = mach.bus_read32(0x800000u + map.score_off);
-    // Destroy the heavy enemy -> cancels all 5 bullets + adds 50,000 BCD pts + boosts Fever!
+    const uint32_t honey_before_kill = eng.honeycombs_spawned();
+    // Destroy the heavy enemy -> cancels 5 nearby bullets into 5 Golden Honeycombs, spares far bullet!
     mach.bus_write16(0x800000u + ent0, 0u);
     ev = eng.tick(mach, tel, map, cfg);
     EXPECT(ev.arrange_cancel_burst == 5);
-    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(arm.arm_read16(0x18000002u) == 1u); // Far bullet outside tightened 145px radius remains active!
     EXPECT(eng.arrange_cancels_total() >= 5);
+    EXPECT(eng.honeycombs_spawned() == honey_before_kill + 5u);
+    EXPECT(arm.arm_read16(0x48001F00u) == 5u);
+    EXPECT(arm.arm_read16(0x48001F80u) == 0x000Au);
+    EXPECT(arm.arm_read16(0x48001F82u) == 0x0001u);
     EXPECT(eng.arrange_fever_pct() > fever_before_kill);
     EXPECT(mach.bus_read32(0x800000u + map.score_off) > score_bcd_before);
 
-    // 5. Point-Blank (+25% firepower & +30% Energy charge) + Dynamic Fever -> 100% HYPER BREAK!
+    // Clear the remaining far bullet cleanly
+    arm.arm_write16(kPoolBase + 5u * kStride, 0u);
+    arm.arm_write16(0x18000002u, 0u);
+    arm.arm_write16(0x18000006u, 0u);
+
+    // 5. Point-Blank (+25% firepower & +30% Energy charge) + Dynamic Fever -> 100% HYPER BREAK (Large Golden Bees)!
     arm.arm_write16(0x18002FA4u, 220u); // Close-range upper half (x >= 165)!
     arm.arm_write16(0x18002FA6u, 110u);
     eng.tick(mach, tel, map, cfg);
     EXPECT(eng.arrange_pointblank_active());
 
-    // Push Fever to 100% via repeated heavy kills -> triggers 6-second HYPER BREAK + screen cancel!
+    // Push Fever to 100% via repeated heavy kills -> triggers 5-second HYPER BREAK + Large Golden Bees (subtype 2)!
     bool break_triggered = false;
-    for (int k = 0; k < 8 && !break_triggered; ++k) {
+    bool large_bee_queued = false;
+    for (int k = 0; k < 10 && !break_triggered; ++k) {
+        arm.arm_write16(0x48001F00u, 0u);
         mach.bus_write16(0x800000u + ent0, 1u);
         mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u);
         eng.tick(mach, tel, map, cfg);
-        write_bullet(0, 340, 100, -960, 0);
-        arm.arm_write16(0x18000002u, 1u);
-        arm.arm_write16(0x18000006u, 1u);
+        write_bullet(0, 260, 100, -960, 0); // inside 145px heavy-kill radius -> Golden Honeycomb (subtype 1)
+        write_bullet(1, 420,  20, -960, 0); // on-screen (<=440) & 160.8px > 145px -> spared for HYPER BREAK Large Golden Bee (subtype 2)!
+        arm.arm_write16(0x18000002u, 2u);
+        arm.arm_write16(0x18000006u, 2u);
         mach.bus_write16(0x800000u + ent0, 0u);
         ev = eng.tick(mach, tel, map, cfg);
-        if (ev.arrange_break_activated) break_triggered = true;
+        if (ev.arrange_break_activated) {
+            break_triggered = true;
+            // Check queued commands for Large Golden Bee (0x000A 0x0002)!
+            const uint16_t qc = arm.arm_read16(0x48001F00u);
+            for (uint16_t qi = 0; qi < qc; ++qi) {
+                const uint32_t qa = 0x48001F80u + static_cast<uint32_t>(qi) * 24u;
+                if (arm.arm_read16(qa) == 0x000Au && arm.arm_read16(qa + 2u) == 0x0002u) {
+                    large_bee_queued = true;
+                }
+            }
+        }
     }
     EXPECT(break_triggered);
+    EXPECT(large_bee_queued);
     EXPECT(eng.arrange_break_active());
     EXPECT(arm.arm_read16(0x18000002u) == 0u);
 
@@ -1264,7 +1391,7 @@ void test_v14_arrange_mode_mechanics() {
         EXPECT(lbuf[0] != 0u);
     }
 
-    std::cout << "  [PASS] V1.4 Arrange Mode (Auto-Shield Bomb/Energy, Deathtiny Cancels, Fever/Hyper Break, Point-Blank, TLB)\n";
+    std::cout << "  [PASS] V1.4 Arrange Mode (Auto-Shield, Honeycomb/Bee Conversion, Fever/Hyper Break, Point-Blank, TLB)\n";
 }
 
 } // namespace

@@ -286,8 +286,9 @@ public:
     static int ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
                                         int fighter_type, bool is_boss_or_midboss);
 
-    /// Diagnostic counter of extra bullets injected into the ARM7 pool during this run.
+    /// Diagnostic counters of extra bullets & honeycombs injected into the ARM7 pool during this run.
     uint32_t extra_bullets_spawned() const { return extra_bullets_spawned_; }
+    uint32_t honeycombs_spawned() const { return honeycombs_spawned_; }
 
     /// Live Arrange Mode HUD telemetry getters.
     int  arrange_fever_pct() const { return static_cast<int>(arrange_fever_ + 0.5); }
@@ -297,12 +298,22 @@ public:
     int  arrange_cancels_total() const { return arrange_cancels_total_; }
 
 private:
+    struct PendingEchoBullet {
+        bool     active = false;
+        uint8_t  delay_frames = 0;
+        bool     is_aimed = false;
+        bool     is_predictive = false;
+        uint8_t  magnet_ttl = 0;
+        uint32_t dwords[17]{}; // Exact 68-byte (0x44) ARM7 bullet template captured at spawn
+    };
+
     void tick_arm7_bullet_engine(hw::PgmMachine& machine,
                                  const Ddp2LiveTelemetry& tel,
                                  const GameplayRuleConfig& cfg);
 
     int  cancel_arm7_bullets(hw::PgmMachine& machine, bool full_screen,
-                             int16_t cx, int16_t cy, double visual_radius);
+                             int16_t cx, int16_t cy, double visual_radius,
+                             bool spawn_honeycombs = false, uint16_t honey_subtype = 1u);
     void add_arrange_score_bonus(hw::PgmMachine& machine, const Ddp2RamMap& map, uint64_t bonus_pts);
 
     bool     prev_in_game_ = false;
@@ -328,9 +339,16 @@ private:
     std::array<bool, 128>       bullet_cloned_{};
     std::array<uint16_t, 128>   bullet_clone_age_{};
     std::array<uint8_t, 128>    bullet_magnet_frames_{};
+    std::array<PendingEchoBullet, 48> echo_queue_{};
+    bool                        p1_vel_valid_ = false;
+    int16_t                     prev_p1_x_ = 0;
+    int16_t                     prev_p1_y_ = 0;
+    double                      p1_vx_smooth_ = 0.0;
+    double                      p1_vy_smooth_ = 0.0;
     uint32_t                    bullet_wave_phase_ = 0;
     uint32_t                    bullet_spawn_serial_ = 0;
     uint32_t                    extra_bullets_spawned_ = 0;
+    uint32_t                    honeycombs_spawned_ = 0;
     uint32_t                    bullet_diag_logs_ = 0;
 
     // Arrange Mode CAVE-inspired mechanics (Auto-Shield, Deathtiny Cancels, Fever/Hyper Break, Point-Blank)
