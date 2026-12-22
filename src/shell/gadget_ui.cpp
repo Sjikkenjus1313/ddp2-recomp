@@ -281,6 +281,32 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                                 0xFF3A4854u, 0xFF070C10u, false);
             gad_text(buf, W, H, 232, 623, "BOMB STYLE", Theme::kTextDim, HiFontSize::Medium);
         }
+
+        // Arrange Mode Live FEVER / HYPER BREAK Gauge + Auto-Shield / Point-Blank / Cancel Badge (y: 648..668)
+        if (game_mode == GameMode::Arrange) {
+            const bool brk = tel.arrange_break_active;
+            gad_text(buf, W, H, 28, 650, brk ? "BREAK!" : "FEVER",
+                     brk ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Medium);
+            const uint32_t fcol = brk ? Theme::kCrimson
+                                : (tel.arrange_fever_pct >= 60 ? Theme::kAmberBright : Theme::kCyan);
+            draw_slider_bar(buf, W, H, 136, 649, 206, 18,
+                            static_cast<float>(std::clamp(tel.arrange_fever_pct, 0, 100)) / 100.0f,
+                            fcol);
+            char abuf[24];
+            uint32_t acol = Theme::kAmberBright;
+            if (tel.arrange_shield_active) {
+                std::snprintf(abuf, sizeof(abuf), "SHIELD");
+                acol = Theme::kCyan;
+            } else if (tel.arrange_pointblank_active) {
+                std::snprintf(abuf, sizeof(abuf), "PB +25%%");
+                acol = Theme::kEmerald;
+            } else {
+                std::snprintf(abuf, sizeof(abuf), "Cx%d", std::max(0, tel.arrange_cancels_total));
+                acol = (tel.arrange_cancels_total > 0) ? Theme::kAmberBright : Theme::kTextDim;
+            }
+            const int aw = measure_hi_text(abuf, HiFontSize::Medium);
+            gad_text(buf, W, H, std::max(348, W - 32 - aw), 650, abuf, acol, HiFontSize::Medium);
+        }
     } else {
         gad_text(buf, W, H, 28, 504, "DDP2 POWER: 4 LEVELS", Theme::kTextHi, HiFontSize::Medium);
         gad_text(buf, W, H, 28, 536, "Start LV1 -> +3 'P' = MAX", Theme::kCyan, HiFontSize::Medium);

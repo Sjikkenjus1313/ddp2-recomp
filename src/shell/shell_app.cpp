@@ -2184,12 +2184,20 @@ int ShellApp::run() {
                                                  tracker.telemetry().in_game,
                                                  tracker.telemetry().boss_active,
                                                  game_mode_, slowdown_mode_, difficulty_);
+                int slow_hud = cave_slowdown.slowdown_percent();
+                if (game_mode_ == GameMode::Arrange && rules_engine.arrange_break_active() &&
+                    slowdown_mode_ != SlowdownMode::Off) {
+                    // Brief 12% audio-decoupled "bullet-time focus" during Arrange HYPER BREAK!
+                    eff_speed = std::min(eff_speed, 0.88);
+                    slow_hud = std::max(slow_hud, 12);
+                }
                 eff_speed = std::clamp(eff_speed, 0.55, 1.35);
+                tracker.set_speed_hud(slow_hud, cave_slowdown.turbo_percent());
             } else {
                 cave_slowdown.reset();
                 eff_speed = 1.0;
+                tracker.set_speed_hud(0, 0);
             }
-            tracker.set_speed_hud(cave_slowdown.slowdown_percent(), cave_slowdown.turbo_percent());
 
             // Wall-Clock Measured Audio-Decoupled Frame Execution:
             // Instead of assuming the host hits target FPS (which starves audio on 60Hz DWM caps in
@@ -2276,8 +2284,22 @@ int ShellApp::run() {
         if (!paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
             const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_, firepower_mode_ };
             const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
+            tracker.set_arrange_hud(rules_engine.arrange_fever_pct(),
+                                    rules_engine.arrange_break_active(),
+                                    rules_engine.arrange_pointblank_active(),
+                                    rules_engine.arrange_shield_active(),
+                                    rules_engine.arrange_cancels_total());
             if (rev.extend_awarded) {
                 show_toast("1UP! BONUS EXTEND AWARDED! (" + std::to_string(rev.new_lives) + " SHIPS)", kColGreen);
+            }
+            if (rev.arrange_autobomb_triggered) {
+                show_toast(rev.arrange_autobomb_used_energy
+                               ? "AUTO-SHIELD SAVED! (-50% ENERGY)"
+                               : "AUTO-SHIELD SAVED! (-1 BOMB)",
+                           kColCyan);
+            }
+            if (rev.arrange_break_activated) {
+                show_toast("HYPER BREAK! +50% OVERDRIVE & BULLET CANCEL!", kColAccent);
             }
             if (rev.arrange_bomb_refilled) {
                 show_toast("ARRANGE STAGE CLEAR: +2 BOMBS REFILLED!", kColCyan);

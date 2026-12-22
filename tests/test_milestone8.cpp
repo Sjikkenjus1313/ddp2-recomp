@@ -1001,22 +1001,45 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         EXPECT(arm.arm_read16(0x18000002u) == 3u);
         EXPECT(arm.arm_read16(0x18000006u) == 3u);
 
-        // Tick 7: 98-slot DL safe cap & 24/frame burst cap (30 free slots always reserved for boss volleys!)
+        // Tick 7: Safe cap & 18/frame DL burst cap (56 free slots reserved during boss volleys!)
         for (uint32_t s = 0; s < 128u; ++s) {
             arm.arm_write16(kPoolBase + s * kStride, 0u);
             arm.arm_write16(0x48001500u + s * 16u, 0u);
         }
         arm.arm_write32(0x18000088u, kPoolBase);
         eng.tick(mach, tel, map, cfg); // clear
-        // Spawn 20 brand-new native bullets in one frame -> max 24 clones added (never spikes!)
+        // Spawn 20 brand-new native bullets in one frame -> max 18 clones added (never spikes!)
         for (uint32_t s = 1; s <= 20u; ++s) {
             write_bullet(s, 260, 100, -960, 0, 0x80u, 0x0280u);
         }
         arm.arm_write16(0x18000002u, 20u);
         arm.arm_write16(0x18000006u, 20u);
         eng.tick(mach, tel, map, cfg);
-        EXPECT(arm.arm_read16(0x18000002u) == 44u); // 20 native + 24 per-frame DL cap!
-        EXPECT(arm.arm_read16(0x18000006u) == 44u);
+        EXPECT(arm.arm_read16(0x18000002u) == 38u); // 20 native + 18 per-frame DL cap!
+        EXPECT(arm.arm_read16(0x18000006u) == 38u);
+
+        // Tick 8: Stage 1 Boss Freeze Regression (boss safe_cap=72 + zero-slot magnet + emergency recycler!)
+        // Simulate boss active with 18 existing clones (slots 127..110) + 86 native boss rage-spiral bullets = 104 >= 96!
+        tel.boss_active = true;
+        arm.arm_write16(0x18002FA4u, 48u);
+        arm.arm_write16(0x18002FA6u, 190u);
+        for (uint32_t s = 21u; s <= 86u; ++s) {
+            write_bullet(s, 300, 90, -960, 0, 0x80u, 0x0280u);
+        }
+        arm.arm_write16(0x18000002u, 104u);
+        arm.arm_write16(0x18000006u, 104u);
+        eng.tick(mach, tel, map, cfg);
+        // Emergency clone recycler MUST trim clones so total active <= 88 (leaving >= 40 free ARM7 slots!)
+        EXPECT(arm.arm_read16(0x18000002u) <= 88u);
+        EXPECT(arm.arm_read16(0x18000006u) == arm.arm_read16(0x18000002u));
+        EXPECT(arm.arm_read16(0x48001F02u) == arm.arm_read16(0x18000002u));
+        // Zero-slot boss-spiral magnet conversion must have re-aimed at least one new native bullet toward P1 (+Y)!
+        bool found_reaimed = false;
+        for (uint32_t s = 21u; s <= 86u; ++s) {
+            const int16_t vy = static_cast<int16_t>(arm.arm_read16(kPoolBase + s * kStride + 0x12u));
+            if (vy > 200) { found_reaimed = true; break; }
+        }
+        EXPECT(found_reaimed);
     }
 
     // 4. FirepowerMode INI persistence roundtrip
@@ -1031,7 +1054,176 @@ void test_v14_phase2_arm7_bullets_and_firepower() {
         std::filesystem::remove(tmp);
     }
 
-    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower Balance + IGS027A ARM7 Dynamic Bullet Engine + INI roundtrip)\n";
+    std::cout << "  [PASS] V1.4 Phase 2 (Ship-Aware Firepower Balance + ARM7 Bullet Engine + Boss Freeze Regression)\n";
+}
+
+void test_v14_arrange_mode_mechanics() {
+    hw::PgmMachine mach;
+    const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+    Ddp2GameplayRulesEngine eng;
+    eng.reset();
+
+    constexpr uint32_t kPoolBase = 0x18000090u;
+    constexpr uint32_t kStride   = 0x44u;
+    auto& arm = mach.prot();
+
+    auto write_bullet = [&](uint32_t slot, int16_t x, int16_t y, int16_t vx, int16_t vy) {
+        const uint32_t a = kPoolBase + slot * kStride;
+        arm.arm_write16(a + 0x00u, 2u);
+        arm.arm_write16(a + 0x02u, 0x0023u);
+        arm.arm_write16(a + 0x06u, static_cast<uint16_t>(x));
+        arm.arm_write16(a + 0x08u, static_cast<uint16_t>(y));
+        arm.arm_write16(a + 0x10u, static_cast<uint16_t>(vx));
+        arm.arm_write16(a + 0x12u, static_cast<uint16_t>(vy));
+        arm.arm_write16(a + 0x14u, static_cast<uint16_t>(vx));
+        arm.arm_write16(a + 0x16u, static_cast<uint16_t>(vy));
+        arm.arm_write16(a + 0x18u, 0x80u);
+        arm.arm_write16(a + 0x1Au, 0x0280u);
+    };
+
+    // Initialize Player 1 in Bomb Style (bombs=3, lives=2, score=0x00100000 BCD = 100,000)
+    mach.bus_write8(0x800000u + map.lives_off, 2u);
+    mach.bus_write8(0x800000u + map.bombs_off, 3u);
+    mach.bus_write16(0x800000u + map.style_flag_off, 1u); // Bomb Style
+    mach.bus_write32(0x800000u + map.score_off, 0x00100000u);
+    arm.arm_write16(0x18002FA4u, 100u);
+    arm.arm_write16(0x18002FA6u, 110u);
+
+    Ddp2LiveTelemetry tel{};
+    tel.ram_calibrated = true;
+    tel.in_game = true;
+    tel.is_energy_style = false;
+    tel.score = 100000ull;
+    tel.stage = 1;
+    tel.lives = 2;
+    tel.bombs = 3;
+
+    GameplayRuleConfig cfg{};
+    cfg.game_mode = GameMode::Arrange;
+    cfg.difficulty = GameDifficulty::Normal;
+    cfg.unlock_stage7_tlb = false; // Arrange MUST auto-unlock Stage 7 Hibachi!
+
+    // 1. Prime run
+    eng.tick(mach, tel, map, cfg);
+
+    // 2. Auto-Bomb in Bomb Style: imminent lethal bullet at (104, 112) within 11.5px of P1 (100, 110)
+    write_bullet(0, 104, 112, -960, 0);
+    write_bullet(1, 300, 110, -960, 0);
+    arm.arm_write16(0x18000002u, 2u);
+    arm.arm_write16(0x18000006u, 2u);
+    GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
+    EXPECT(ev.arrange_autobomb_triggered);
+    EXPECT(!ev.arrange_autobomb_used_energy);
+    EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 2u);
+    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(eng.arrange_shield_active());
+
+    // While 90-frame protective bubble is active, bullets inside 44px radius are auto-swept!
+    write_bullet(2, 120, 110, -960, 0);
+    arm.arm_write16(0x18000002u, 1u);
+    arm.arm_write16(0x18000006u, 1u);
+    eng.tick(mach, tel, map, cfg);
+    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+
+    // 3. Auto-Shield in Energy Style (after 120-frame cooldown expires): consumes 50% Energy!
+    for (int f = 0; f < 125; ++f) eng.tick(mach, tel, map, cfg);
+    EXPECT(!eng.arrange_shield_active());
+    tel.is_energy_style = true;
+    tel.bombs = 0;
+    tel.energy_pct = 100;
+    mach.bus_write8(0x800000u + map.bombs_off, 0u);
+    mach.bus_write16(0x800000u + map.style_flag_off, 0u); // Energy Style
+    mach.bus_write32(0x800000u + map.energy_off, map.energy_max); // 100% Energy
+    write_bullet(0, 103, 110, -960, 0);
+    arm.arm_write16(0x18000002u, 1u);
+    arm.arm_write16(0x18000006u, 1u);
+    ev = eng.tick(mach, tel, map, cfg);
+    EXPECT(ev.arrange_autobomb_triggered);
+    EXPECT(ev.arrange_autobomb_used_energy);
+    EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max / 2u); // 50% consumed!
+    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+
+    // 4. Heavy Enemy / Boss Sub-Part "Deathtiny" Bullet Cancel + BCD Score Bonus + Fever Gain
+    const uint32_t ent0 = map.entity_table_off;
+    mach.bus_write16(0x800000u + ent0, 1u);
+    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u); // Heavy (>= 800)
+    eng.tick(mach, tel, map, cfg); // spawns & scales +40% -> 2800 HP
+    for (uint32_t s = 0; s < 5u; ++s) write_bullet(s, 320, static_cast<int16_t>(60 + s * 20), -960, 0);
+    arm.arm_write16(0x18000002u, 5u);
+    arm.arm_write16(0x18000006u, 5u);
+    const int fever_before_kill = eng.arrange_fever_pct();
+    const uint32_t score_bcd_before = mach.bus_read32(0x800000u + map.score_off);
+    // Destroy the heavy enemy -> cancels all 5 bullets + adds 50,000 BCD pts + boosts Fever!
+    mach.bus_write16(0x800000u + ent0, 0u);
+    ev = eng.tick(mach, tel, map, cfg);
+    EXPECT(ev.arrange_cancel_burst == 5);
+    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(eng.arrange_cancels_total() >= 5);
+    EXPECT(eng.arrange_fever_pct() > fever_before_kill);
+    EXPECT(mach.bus_read32(0x800000u + map.score_off) > score_bcd_before);
+
+    // 5. Point-Blank (+25% firepower & +30% Energy charge) + Dynamic Fever -> 100% HYPER BREAK!
+    arm.arm_write16(0x18002FA4u, 220u); // Close-range upper half (x >= 165)!
+    arm.arm_write16(0x18002FA6u, 110u);
+    eng.tick(mach, tel, map, cfg);
+    EXPECT(eng.arrange_pointblank_active());
+
+    // Push Fever to 100% via repeated heavy kills -> triggers 6-second HYPER BREAK + screen cancel!
+    bool break_triggered = false;
+    for (int k = 0; k < 8 && !break_triggered; ++k) {
+        mach.bus_write16(0x800000u + ent0, 1u);
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u);
+        eng.tick(mach, tel, map, cfg);
+        write_bullet(0, 340, 100, -960, 0);
+        arm.arm_write16(0x18000002u, 1u);
+        arm.arm_write16(0x18000006u, 1u);
+        mach.bus_write16(0x800000u + ent0, 0u);
+        ev = eng.tick(mach, tel, map, cfg);
+        if (ev.arrange_break_activated) break_triggered = true;
+    }
+    EXPECT(break_triggered);
+    EXPECT(eng.arrange_break_active());
+    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+
+    // During HYPER BREAK + Point-Blank, damage boost (capped at +65%) accelerates enemy melting!
+    mach.bus_write16(0x800000u + ent0, 1u);
+    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 10000u);
+    eng.tick(mach, tel, map, cfg); // scaled to 14000
+    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 13000u); // 1000 raw dmg
+    eng.tick(mach, tel, map, cfg);
+    const int32_t hp_after_break = static_cast<int32_t>(mach.bus_read32(0x800000u + ent0 + map.entity_hp_field));
+    EXPECT(hp_after_break == 12350); // +65% bonus damage applied!
+
+    // 6. Stage 7 Hibachi TLB auto-unlock in Arrange Mode (even with unlock_stage7_tlb = false!)
+    tel.stage = 6;
+    tel.boss_active = true;
+    tel.boss_is_stage_boss = true;
+    tel.score = 100000000ull;
+    mach.bus_write32(0x800000u + map.score_off, 0x10000000u);
+    ev = eng.tick(mach, tel, map, cfg);
+    EXPECT(ev.tlb_unlocked_bonus);
+    EXPECT(mach.bus_read32(0x800000u + map.score_off) == 0x40000000u);
+
+    // 7. Smoke-test Left M2 Gadget rendering in Arrange Mode with FEVER / HYPER BREAK bar
+    {
+        std::vector<uint32_t> lbuf(ui::kGadgetPanelW * ui::kGadgetPanelH, 0u);
+        LoadedRomSet roms{};
+        roms.region = GameRegion::World;
+        roms.version = GameVersion::V102;
+        tel.arrange_fever_pct = 85;
+        tel.arrange_break_active = true;
+        tel.arrange_pointblank_active = true;
+        tel.arrange_cancels_total = 42;
+        Ddp2StageRecords rec{};
+        StateSlotMeta sm{};
+        ui::render_left_gadget_panel(lbuf.data(), roms, tel, rec, 0, sm,
+                                     PracticeSpeed::Full, AutofireRate::Hz30, false,
+                                     ScanlineMode::Off, false, GameDifficulty::Normal,
+                                     DifficultyMode::ArcadeOperator, UiLanguage::English, GameMode::Arrange);
+        EXPECT(lbuf[0] != 0u);
+    }
+
+    std::cout << "  [PASS] V1.4 Arrange Mode (Auto-Shield Bomb/Energy, Deathtiny Cancels, Fever/Hyper Break, Point-Blank, TLB)\n";
 }
 
 } // namespace
@@ -1046,6 +1238,7 @@ int main() {
     test_tx_hud_exact_lives_bombs_energy();
     test_v14_phase1_tate_triggers_and_energy();
     test_v14_phase2_arm7_bullets_and_firepower();
+    test_v14_arrange_mode_mechanics();
     if (g_failures > 0) {
         std::fprintf(stderr, "[FAIL] Milestone 8 tests had %d failure(s).\n", g_failures);
         return 1;

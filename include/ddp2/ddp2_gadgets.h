@@ -109,6 +109,13 @@ struct Ddp2LiveTelemetry {
     bool     is_native = false;
     int      slowdown_pct = 0;     // Live CAVE dynamic slowdown reduction (0..38%)
     int      turbo_pct = 0;        // Live Black/Death Label audio-decoupled turbo (+2..+28%)
+
+    // Live Arrange Mode HUD telemetry (Fever/Hyper Break, Point-Blank, Auto-Shield, Cancels)
+    int      arrange_fever_pct = 0;
+    bool     arrange_break_active = false;
+    bool     arrange_pointblank_active = false;
+    bool     arrange_shield_active = false;
+    int      arrange_cancels_total = 0;
 };
 
 /// Official DoDonPachi II: Bee Storm stage titles (Stages 1..7).
@@ -169,6 +176,14 @@ public:
     void sync_from_tx_hud(const std::array<uint16_t, 0x2000 / 2>& tx);
     void set_slowdown_pct(int pct) { tel_.slowdown_pct = pct; }
     void set_speed_hud(int slow_pct, int turbo_pct) { tel_.slowdown_pct = slow_pct; tel_.turbo_pct = turbo_pct; }
+    void set_arrange_hud(int fever_pct, bool break_active, bool pointblank_active,
+                         bool shield_active, int cancels_total) {
+        tel_.arrange_fever_pct = fever_pct;
+        tel_.arrange_break_active = break_active;
+        tel_.arrange_pointblank_active = pointblank_active;
+        tel_.arrange_shield_active = shield_active;
+        tel_.arrange_cancels_total = cancels_total;
+    }
 
     /// Cross-version runtime RAM signature scanner (locks shifted BSS offsets on v1.01/v1.00/any region).
     /// Returns true if Player/Weapon/Operator blocks were newly locked or updated.
@@ -231,6 +246,10 @@ struct GameplayRuleEvent {
     int  new_lives = 0;
     bool tlb_unlocked_bonus = false;
     bool arrange_bomb_refilled = false;
+    bool arrange_autobomb_triggered = false;
+    bool arrange_autobomb_used_energy = false;
+    bool arrange_break_activated = false;
+    int  arrange_cancel_burst = 0;
     bool run_finished = false;
     uint64_t finished_score = 0;
     int  finished_stage = 1;
@@ -270,10 +289,21 @@ public:
     /// Diagnostic counter of extra bullets injected into the ARM7 pool during this run.
     uint32_t extra_bullets_spawned() const { return extra_bullets_spawned_; }
 
+    /// Live Arrange Mode HUD telemetry getters.
+    int  arrange_fever_pct() const { return static_cast<int>(arrange_fever_ + 0.5); }
+    bool arrange_break_active() const { return arrange_break_frames_ > 0; }
+    bool arrange_pointblank_active() const { return arrange_pointblank_; }
+    bool arrange_shield_active() const { return arrange_shield_frames_ > 0; }
+    int  arrange_cancels_total() const { return arrange_cancels_total_; }
+
 private:
     void tick_arm7_bullet_engine(hw::PgmMachine& machine,
                                  const Ddp2LiveTelemetry& tel,
                                  const GameplayRuleConfig& cfg);
+
+    int  cancel_arm7_bullets(hw::PgmMachine& machine, bool full_screen,
+                             int16_t cx, int16_t cy, double visual_radius);
+    void add_arrange_score_bonus(hw::PgmMachine& machine, const Ddp2RamMap& map, uint64_t bonus_pts);
 
     bool     prev_in_game_ = false;
     bool     used_continue_ = false;
@@ -302,6 +332,17 @@ private:
     uint32_t                    bullet_spawn_serial_ = 0;
     uint32_t                    extra_bullets_spawned_ = 0;
     uint32_t                    bullet_diag_logs_ = 0;
+
+    // Arrange Mode CAVE-inspired mechanics (Auto-Shield, Deathtiny Cancels, Fever/Hyper Break, Point-Blank)
+    double   arrange_fever_ = 0.0;
+    int      arrange_break_frames_ = 0;
+    int      arrange_shield_frames_ = 0;
+    int      arrange_autobomb_cd_ = 0;
+    bool     arrange_pointblank_ = false;
+    int      arrange_cancels_total_ = 0;
+    int      prev_chain_hits_ = 0;
+    int      prev_boss_parts_alive_ = 0;
+    bool     prev_boss_active_ = false;
 };
 
 /// CLI helper: compare 68000 Main RAM across two `.ddp2state` files and print candidate addresses.
