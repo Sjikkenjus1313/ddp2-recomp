@@ -239,8 +239,6 @@ struct GameplayRuleConfig {
     bool           unlock_stage7_tlb = false;
     GameMode       game_mode = GameMode::Arcade;
     FirepowerMode  firepower_mode = FirepowerMode::Auto;
-    bool           p1_firing = false;
-    bool           p1_bomb_pressed = false;
 };
 
 struct GameplayRuleEvent {
@@ -260,31 +258,17 @@ struct GameplayRuleEvent {
     int  finished_max_chain = 0;
 };
 
-struct ArrangeDrone {
-    bool    active = false;
-    bool    exploding = false;
-    uint8_t variant = 0;        // 0 = Fast Interceptor, 1 = Heavy Twin-Cannon Gunship
-    uint8_t hit_flash = 0;
-    uint8_t explode_timer = 0;
-    int16_t hp = 0;
-    int16_t max_hp = 0;
-    double  x = 0.0;            // ARM7 / 448x224 vertical coord (448=top, 0=bottom)
-    double  y = 0.0;            // ARM7 / 448x224 horizontal coord (0=left, 224=right)
-    double  vx = 0.0;
-    double  vy = 0.0;
-    double  cruise_x = 300.0;
-    double  wave_phase = 0.0;
-    int     fire_cd = 6;
-    int     life_frames = 0;
-};
-
 /// Real-time in-game GameMode (Arcade / Arrange / Black Label / Death Label), Difficulty
 /// (Arcade Operator SRAM + Recomp Overdrive), Ship-Aware Firepower Balance, ARM7 Dynamic
-/// Extra-Bullet Engine (128-slot pool @ 0x18000090), Arrange Assault Fighters & In-Place
-/// Golden Honeycomb Conversion, Starting Lives, Score Extend & Stage 7 TLB engine.
+/// Extra-Bullet Engine (128-slot pool @ 0x18000090), Native Stage-Script Flying-Enemy Multiplier
+/// & In-Place Golden Honeycomb Conversion, Starting Lives, Score Extend & Stage 7 TLB engine.
 class Ddp2GameplayRulesEngine {
 public:
     void reset();
+
+    /// Immediately disarm any 1-frame Arrange native enemy replay overlay and restore the stage script
+    /// pointer right after PgmMachine::run_frame() (before pause, savestates, or telemetry reads!).
+    void post_frame_cleanup(hw::PgmMachine& machine);
 
     /// Tick once per emulated frame right after telemetry update.
     GameplayRuleEvent tick(hw::PgmMachine& machine,
@@ -305,20 +289,19 @@ public:
     /// Arrange Mode difficulty-scaled bullet cancel percentage (Easy 85% -> Normal 75% -> Hard 65% -> Very Hard 55%).
     static int arrange_cancel_percent(GameDifficulty diff);
 
+    /// Arrange Mode difficulty-scaled extra native flying-enemy percentage (Easy +50% / Normal +45% / Hard +40% / Very Hard +35%).
+    static int arrange_extra_enemy_percent(GameDifficulty diff);
+
     /// Ship-Aware Firepower bonus percentage (+0..+45%) based on FirepowerMode, GameMode,
     /// Fighter IDTYPE (0=Type-A wide, 1=Type-B narrow, 2=Type-C balanced), and target tier.
     static int ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
                                         int fighter_type, bool is_boss_or_midboss);
 
-    /// Render active Arrange Mode extra flying enemies & explosions onto the native 448x224 ARGB framebuffer.
-    bool has_visible_arrange_drones() const;
-    void render_arrange_drones(uint32_t* fb_448x224) const;
-
-    /// Diagnostic counters of extra bullets, honeycombs & Arrange flying enemies during this run.
+    /// Diagnostic counters of extra bullets, honeycombs & replayed native flying enemies during this run.
     uint32_t extra_bullets_spawned() const { return extra_bullets_spawned_; }
     uint32_t honeycombs_spawned() const { return honeycombs_spawned_; }
-    uint32_t arrange_drones_spawned() const { return arrange_drones_spawned_; }
-    uint32_t arrange_drones_killed() const { return arrange_drones_killed_; }
+    uint32_t arrange_extra_enemies_spawned() const { return arrange_extra_enemies_spawned_; }
+    int      stage_script_trigger_offset() const { return script_trigger_off_; }
 
     /// Live Arrange Mode HUD telemetry getters.
     int  arrange_fever_pct() const { return static_cast<int>(arrange_fever_ + 0.5); }
@@ -337,18 +320,25 @@ private:
         uint32_t dwords[17]{}; // Exact 68-byte (0x44) ARM7 bullet template captured at spawn
     };
 
+    struct PendingNativeEnemyReplay {
+        bool     active = false;
+        uint32_t rec_addr = 0u;     // Exact 22-byte ROM record address inside current stage script
+        uint32_t script_start = 0u; // Stage script start guard (drops cleanly on stage transition)
+        uint32_t rom_def = 0u;      // CNPC +0x04 pattern ID (ensures crisp formation spacing!)
+        uint8_t  delay_frames = 0u;
+        uint8_t  retry_frames = 0u;
+    };
+
+    struct PatternPace {
+        uint32_t rom_def = 0u;
+        uint32_t last_frame = 0u;
+    };
+
     void convert_slot_to_honeycomb(hw::Igs027aProt& arm, uint32_t slot_idx,
                                    int16_t bx, int16_t by, uint32_t seed);
-    bool spawn_arm7_honeycomb_slot(hw::PgmMachine& machine, int16_t bx, int16_t by, uint32_t seed);
-    bool spawn_arrange_drone_bullet(hw::PgmMachine& machine, int16_t bx, int16_t by,
-                                    int16_t p1_x, int16_t p1_y, bool p1_valid,
-                                    double spread_deg, double spd_mul);
-    void tick_arrange_drones(hw::PgmMachine& machine,
-                             const Ddp2LiveTelemetry& tel,
-                             const Ddp2RamMap& map,
-                             const GameplayRuleConfig& cfg,
-                             int16_t p1_x, int16_t p1_y, bool p1_valid,
-                             GameplayRuleEvent& ev);
+    void tick_arrange_native_waves(hw::PgmMachine& machine,
+                                   const Ddp2LiveTelemetry& tel,
+                                   const GameplayRuleConfig& cfg);
     void tick_arm7_bullet_engine(hw::PgmMachine& machine,
                                  const Ddp2LiveTelemetry& tel,
                                  const GameplayRuleConfig& cfg);
@@ -358,6 +348,8 @@ private:
                              bool spawn_honeycombs = false, int cancel_pct = 100,
                              double guaranteed_radius = 0.0);
     void add_arrange_score_bonus(hw::PgmMachine& machine, const Ddp2RamMap& map, uint64_t bonus_pts);
+    void record_pattern_pace(uint32_t rom_def, uint32_t frame);
+    uint32_t last_pattern_frame(uint32_t rom_def) const;
 
     bool     prev_in_game_ = false;
     bool     used_continue_ = false;
@@ -394,7 +386,7 @@ private:
     uint32_t                    honeycombs_spawned_ = 0;
     uint32_t                    bullet_diag_logs_ = 0;
 
-    // Arrange Mode CAVE-inspired mechanics (Auto-Shield, In-Place Honeycomb Cancels, Fever/Hyper Break, Extra Flying Enemies)
+    // Arrange Mode CAVE-inspired mechanics (Auto-Shield, In-Place Honeycomb Cancels, Fever/Hyper Break)
     double   arrange_fever_ = 0.0;
     int      arrange_break_frames_ = 0;
     int      arrange_shield_frames_ = 0;
@@ -407,13 +399,32 @@ private:
     int      prev_chain_hits_ = 0;
     int      prev_boss_parts_alive_ = 0;
     bool     prev_boss_active_ = false;
-    int      arrange_drone_spawn_cd_ = 0;
-    uint32_t arrange_drone_rng_ = 0x1337BEE5u;
-    uint32_t arrange_drones_spawned_ = 0;
-    uint32_t arrange_drones_killed_ = 0;
-    bool     has_arrange_bullet_tmpl_ = false;
-    std::array<uint32_t, 17>    arrange_bullet_tmpl_{};
-    std::array<ArrangeDrone, 12> arrange_drones_{};
+
+    // Arrange Mode Native Stage-Script Flying-Enemy Multiplier (replays authentic 22B ROM records!)
+    uint32_t stage_cnpc_base_ = 0u;
+    uint32_t prev_stage_script_start_ = 0u;
+    uint32_t prev_stage_script_ptr_ = 0u;
+    int      script_trigger_off_ = -1;
+    int      script_trigger_src_ = 0;
+    std::array<uint8_t, 11>  trig_votes_a_{};
+    std::array<uint8_t, 11>  trig_votes_b_{};
+    std::array<uint8_t, 11>  trig_votes_mono_{};
+    std::array<bool, 32>     prev_cnpc_active_{};
+    std::array<uint16_t, 32> prev_cnpc_age_{};
+    bool     cnpc_snapshot_valid_ = false;
+    uint32_t arrange_frame_clock_ = 0u;
+    int      arrange_enemy_accum_ = 0;
+    uint32_t arrange_extra_enemies_spawned_ = 0u;
+    uint32_t arrange_script_diag_logs_ = 0u;
+    std::array<PatternPace, 16>              pattern_paces_{};
+    std::array<PendingNativeEnemyReplay, 32> native_replay_queue_{};
+
+    // Active 1-frame replay overlay/pointer guard (cleared unconditionally in post_frame_cleanup!)
+    bool     replay_armed_ = false;
+    uint32_t replay_cnpc_base_ = 0u;
+    uint32_t replay_rec_addr_ = 0u;
+    uint32_t replay_saved_script_ptr_ = 0u;
+    uint32_t replay_rom_def_ = 0u;
 };
 
 /// CLI helper: compare 68000 Main RAM across two `.ddp2state` files and print candidate addresses.

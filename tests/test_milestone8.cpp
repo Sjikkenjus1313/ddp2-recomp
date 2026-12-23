@@ -1457,37 +1457,119 @@ void test_v14_arrange_mode_mechanics() {
     const int32_t hp_after_break = static_cast<int32_t>(mach.bus_read32(0x800000u + ent0 + map.entity_hp_field));
     EXPECT(hp_after_break == 12350); // +65% bonus damage applied!
 
-    // 5b. Arrange Extra Flying Assault Fighters: spawn on stage, fire non-stop real ARM7 bullets straight away,
-    //     render onto native 448x224 framebuffer, and burst into Golden Honeycombs when blasted!
+    // 5b. Arrange Native Stage-Script Flying-Enemy Multiplier (+50% Easy / +45% Norm / +40% Hard / +35% V.Hard):
+    //     Replays authentic 22-byte stage script ROM records for flying formations ONLY (4 ships -> 6 on Easy!),
+    //     NEVER spawns before the stage script starts, and NEVER duplicates ground enemies or bosses!
     {
-        hw::PgmMachine dmach;
-        Ddp2GameplayRulesEngine deng;
-        deng.reset();
-        auto& darm = dmach.prot();
-        darm.arm_write16(0x18002FA4u, 60u);
-        darm.arm_write16(0x18002FA6u, 112u);
-        Ddp2LiveTelemetry dtel = tel;
-        dtel.boss_active = false;
-        GameplayRuleConfig dcfg = cfg;
-        dcfg.difficulty = GameDifficulty::Easy; // +50% extra flying enemies!
-        for (int f = 0; f < 45; ++f) deng.tick(dmach, dtel, map, dcfg);
-        EXPECT(deng.arrange_drones_spawned() >= 1u);
-        EXPECT(deng.has_visible_arrange_drones());
-        EXPECT(deng.extra_bullets_spawned() >= 1u); // Started shooting straight away!
+        EXPECT(Ddp2GameplayRulesEngine::arrange_extra_enemy_percent(GameDifficulty::Easy)     == 50);
+        EXPECT(Ddp2GameplayRulesEngine::arrange_extra_enemy_percent(GameDifficulty::Normal)   == 45);
+        EXPECT(Ddp2GameplayRulesEngine::arrange_extra_enemy_percent(GameDifficulty::Hard)     == 40);
+        EXPECT(Ddp2GameplayRulesEngine::arrange_extra_enemy_percent(GameDifficulty::VeryHard) == 35);
 
-        // Smoke-test native 448x224 Assault Fighter sprite rendering
-        std::vector<uint32_t> fb(448u * 224u, 0u);
-        deng.render_arrange_drones(fb.data());
-        bool drew_pixel = false;
-        for (uint32_t px : fb) if (px != 0u) { drew_pixel = true; break; }
-        EXPECT(drew_pixel);
+        // Build a synthetic Cart ROM containing a real 16-byte stage header + 22-byte stage enemy records
+        LoadedRomSet mock_roms{};
+        mock_roms.maincpu.assign(0x200000u, 0u);
+        constexpr uint32_t kStageStart = 0x1233D6u;
+        constexpr uint32_t kRecBase    = kStageStart + 16u;
+        auto write_rom16 = [&](uint32_t addr, uint16_t val) {
+            mock_roms.maincpu[addr]     = static_cast<uint8_t>(val >> 8);
+            mock_roms.maincpu[addr + 1] = static_cast<uint8_t>(val & 0xFFu);
+        };
+        auto write_rom32 = [&](uint32_t addr, uint32_t val) {
+            write_rom16(addr, static_cast<uint16_t>(val >> 16));
+            write_rom16(addr + 2, static_cast<uint16_t>(val & 0xFFFFu));
+        };
+        // Records 0..3: 4 identical flying ships (trigger scroll = 0x0100, 0x0130, 0x0160, 0x0190)
+        // Record 4:     1 ground turret (trigger scroll = 0x01C0) -> must NEVER be duplicated!
+        // Record 5:     future sentinel record (trigger scroll = 0x0400)
+        const uint16_t rec_trigs[6]  = { 0x0100u, 0x0130u, 0x0160u, 0x0190u, 0x01C0u, 0x0400u };
+        const uint16_t rec_is_gnd[6] = { 0u, 0u, 0u, 0u, 1u, 0u };
+        for (uint32_t r = 0; r < 6u; ++r) {
+            const uint32_t ra = kRecBase + r * 22u;
+            write_rom16(ra + 0x00u, rec_trigs[r]);        // Trigger scroll word at +0x00
+            write_rom16(ra + 0x02u, rec_is_gnd[r]);       // Kind tag for mock 68K spawner
+            write_rom32(ra + 0x04u, rec_is_gnd[r] ? 0x11EC48u : 0x10E0E4u);
+        }
 
-        // Blast active fighters with bomb -> they explode & drop real st==5 Golden Honeycombs!
-        dcfg.p1_bomb_pressed = true;
-        deng.tick(dmach, dtel, map, dcfg);
-        EXPECT(deng.arrange_drones_killed() >= 1u);
-        EXPECT(deng.honeycombs_spawned() >= 1u);
-        EXPECT(darm.arm_read16(0x18000010u) >= 1u);
+        hw::PgmMachine smach;
+        smach.init(mock_roms);
+        Ddp2GameplayRulesEngine seng;
+        seng.reset();
+        Ddp2LiveTelemetry stel = tel;
+        stel.boss_active = false;
+        GameplayRuleConfig scfg = cfg;
+        scfg.difficulty = GameDifficulty::Easy; // +50% -> 4 flying ships become 6!
+
+        // Pre-stage check (before CNPC & stage script are initialized): ZERO overlays or extra ships!
+        for (int f = 0; f < 10; ++f) {
+            seng.tick(smach, stel, map, scfg);
+            EXPECT(!smach.has_rom_read_overlay());
+            EXPECT(seng.arrange_extra_enemies_spawned() == 0u);
+        }
+
+        // Initialize V1.01-style shifted CNPC table at 0x0EFE0 (testing cross-version auto-detection too!)
+        constexpr uint32_t kCnpcOff = 0x0EFE0u;
+        smach.bus_write16(0x800000u + kCnpcOff - 2u, 0x0040u);
+        for (uint32_t i = 0; i < 32u; ++i) {
+            smach.bus_write32(0x800000u + kCnpcOff + i * 0x192u + 0x44u, 0x809FC4u + i * 0x100u);
+        }
+        smach.bus_write32(0x800000u + kCnpcOff - 0x06u, kStageStart);
+        smach.bus_write32(0x800000u + kCnpcOff - 0x50u, kRecBase);
+        smach.bus_write16(0x800000u + kCnpcOff - 0x2Au, 0x0080u);
+
+        uint32_t next_slot = 0u;
+        uint32_t total_flying_spawned = 0u;
+        uint32_t total_ground_spawned = 0u;
+
+        // Simulated 68000 stage spawner loop: reads script_ptr via bus_read16 (honoring 1-frame sentinel overlay!)
+        auto sim_m68k_stage_frame = [&](uint16_t scroll) {
+            smach.bus_write16(0x800000u + kCnpcOff - 0x2Au, scroll);
+            // Age existing slots
+            for (uint32_t i = 0; i < 32u; ++i) {
+                const uint32_t o = 0x800000u + kCnpcOff + i * 0x192u;
+                if (smach.bus_read16(o) != 0u) {
+                    smach.bus_write16(o + 0x08u, static_cast<uint16_t>(smach.bus_read16(o + 0x08u) + 1u));
+                }
+            }
+            uint32_t sp = smach.bus_read32(0x800000u + kCnpcOff - 0x50u);
+            for (int guard = 0; guard < 8; ++guard) {
+                const uint16_t trig = smach.bus_read16(sp);
+                if (trig > scroll) break;
+                const uint16_t is_gnd = smach.bus_read16(sp + 2u);
+                const uint32_t def_id = smach.bus_read32(sp + 4u);
+                const uint32_t slot = next_slot++ % 32u;
+                const uint32_t o = 0x800000u + kCnpcOff + slot * 0x192u;
+                smach.bus_write16(o + 0x00u, 0x0004u);
+                smach.bus_write16(o + 0x02u, is_gnd ? 0x0384u : 0x0BB8u);
+                smach.bus_write32(o + 0x04u, def_id);
+                smach.bus_write16(o + 0x08u, 0x0000u);
+                smach.bus_write16(o + 0xB0u, is_gnd ? 0x0102u : 0x0100u);
+                smach.bus_write16(o + 0xBAu, is_gnd ? 0x0001u : 0x0003u);
+                smach.bus_write32(o + 0xC6u, is_gnd ? 1200u : 250u);
+                if (is_gnd) ++total_ground_spawned;
+                else        ++total_flying_spawned;
+                sp += 22u;
+            }
+            smach.bus_write32(0x800000u + kCnpcOff - 0x50u, sp);
+        };
+
+        // Prime first frame, then advance stage scroll smoothly across the 4-ship flying wave + 1 ground turret
+        seng.tick(smach, stel, map, scfg);
+        uint16_t scroll = 0x00E0u;
+        for (int f = 0; f < 140; ++f) {
+            scroll = static_cast<uint16_t>(scroll + 3u);
+            sim_m68k_stage_frame(scroll);
+            seng.post_frame_cleanup(smach);
+            EXPECT(!smach.has_rom_read_overlay()); // Overlay MUST be cleared immediately after every frame!
+            seng.tick(smach, stel, map, scfg);
+        }
+        seng.post_frame_cleanup(smach);
+
+        EXPECT(seng.stage_script_trigger_offset() == 0);   // Auto-locked trigger word at +0x00!
+        EXPECT(seng.arrange_extra_enemies_spawned() == 2u); // 4 flying ships + 50% (2 extra) = 6 total!
+        EXPECT(total_flying_spawned == 6u);                 // All 6 spawned via the 68000's native stage spawner!
+        EXPECT(total_ground_spawned == 1u);                 // Ground turret NEVER duplicated (zero overlap/floating)!
+        EXPECT(smach.bus_read32(0x800000u + kCnpcOff - 0x50u) == kRecBase + 5u * 22u); // Exact script_ptr preserved!
     }
 
     // 6. Stage 7 Hibachi TLB auto-unlock in Arrange Mode (even with unlock_stage7_tlb = false!)

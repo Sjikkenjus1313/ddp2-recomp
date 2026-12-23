@@ -125,6 +125,12 @@ public:
     void     bus_write16(uint32_t addr, uint16_t val);
     void     bus_write32(uint32_t addr, uint32_t val);
 
+    /// Temporary 1-frame Cart ROM read overlay (used by Arrange Mode's native stage-script
+    /// flying-enemy multiplier to place a non-triggering sentinel right after a replayed 22B record).
+    void set_rom_read_overlay(uint32_t base_addr, const uint8_t* data, size_t len);
+    void clear_rom_read_overlay();
+    bool has_rom_read_overlay() const { return rom_overlay_len_ > 0u; }
+
     /// Musashi hooks (called by global C trampoline)
     int  on_m68k_int_ack(int int_level);
     void on_m68k_instr_hook(uint32_t pc);
@@ -162,6 +168,9 @@ private:
 
     const LoadedRomSet* roms_ = nullptr;
     std::array<uint8_t, 0x20000> mainram_{}; // 128 KB Main Work RAM (big-endian bytes)
+    uint32_t rom_overlay_base_ = 0u;
+    uint32_t rom_overlay_len_  = 0u;
+    std::array<uint8_t, 64> rom_overlay_data_{};
 
     CpuBackend        cpu_backend_ = CpuBackend::Musashi;
     recomp::RecompCpu recomp_cpu_;

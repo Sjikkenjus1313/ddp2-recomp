@@ -127,6 +127,7 @@ void PgmMachine::reset() {
     frame_count_ = 0;
     m68k_insns_ = 0;
     reached_cart_code_ = false;
+    clear_rom_read_overlay();
     traced_pcs_.clear();
 
     m68k_pulse_reset();
@@ -215,6 +216,22 @@ uint16_t PgmMachine::read_port_dsw() const {
 // IGS PGM 68000 Memory Bus (24-bit address space)
 // ============================================================================
 
+void PgmMachine::set_rom_read_overlay(uint32_t base_addr, const uint8_t* data, size_t len) {
+    if (!data || len == 0u) {
+        clear_rom_read_overlay();
+        return;
+    }
+    const size_t clamped = std::min(len, rom_overlay_data_.size());
+    rom_overlay_base_ = base_addr & 0xFFFFFFu;
+    rom_overlay_len_  = static_cast<uint32_t>(clamped);
+    std::memcpy(rom_overlay_data_.data(), data, clamped);
+}
+
+void PgmMachine::clear_rom_read_overlay() {
+    rom_overlay_base_ = 0u;
+    rom_overlay_len_  = 0u;
+}
+
 uint8_t PgmMachine::bus_read8(uint32_t addr) {
     const uint32_t a = addr & 0xFFFFFFu;
 
@@ -228,6 +245,9 @@ uint8_t PgmMachine::bus_read8(uint32_t addr) {
 
     // 0x100000..0x5FFFFF : Cart 68000 Program ROM
     if (a < 0x600000u) {
+        if (rom_overlay_len_ != 0u && a >= rom_overlay_base_ && a < rom_overlay_base_ + rom_overlay_len_) {
+            return rom_overlay_data_[a - rom_overlay_base_];
+        }
         if (roms_ && a < roms_->maincpu.size()) {
             return roms_->maincpu[a];
         }
@@ -270,6 +290,15 @@ uint16_t PgmMachine::bus_read16(uint32_t addr) {
 
     // 0x100000..0x5FFFFF : Cart Program ROM
     if (a < 0x600000u) {
+        if (rom_overlay_len_ != 0u && a + 1u >= rom_overlay_base_ && a < rom_overlay_base_ + rom_overlay_len_) {
+            const uint8_t hi = (a >= rom_overlay_base_ && a < rom_overlay_base_ + rom_overlay_len_)
+                                   ? rom_overlay_data_[a - rom_overlay_base_]
+                                   : ((roms_ && a < roms_->maincpu.size()) ? roms_->maincpu[a] : 0u);
+            const uint8_t lo = (a + 1u >= rom_overlay_base_ && a + 1u < rom_overlay_base_ + rom_overlay_len_)
+                                   ? rom_overlay_data_[a + 1u - rom_overlay_base_]
+                                   : ((roms_ && a + 1u < roms_->maincpu.size()) ? roms_->maincpu[a + 1u] : 0u);
+            return static_cast<uint16_t>((static_cast<uint16_t>(hi) << 8) | lo);
+        }
         if (roms_ && a + 1 < roms_->maincpu.size()) {
             return (static_cast<uint16_t>(roms_->maincpu[a]) << 8) | roms_->maincpu[a + 1];
         }
@@ -719,6 +748,7 @@ bool PgmMachine::load_state_from_buffer(const uint8_t* data, size_t size) {
         m68k_set_reg(M68K_REG_ISP, cpu_state.ssp);
     }
     m68k_set_reg(M68K_REG_PC, cpu_state.pc & 0xFFFFFFu);
+    clear_rom_read_overlay();
     update_m68k_irqs();
     return true;
 }

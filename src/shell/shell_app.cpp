@@ -985,6 +985,7 @@ int ShellApp::run() {
     };
 
     auto do_save_state = [&]() {
+        rules_engine.post_frame_cleanup(machine_);
         const auto p = slot_path(state_slot_);
         std::error_code ec;
         if (p.has_parent_path()) {
@@ -2212,6 +2213,7 @@ int ShellApp::run() {
                 z80_scale_est = std::clamp(est_dt * hw::PgmMachine::kFrameRateHz, 0.35, 3.5);
             }
             machine_.run_frame(z80_scale_est);
+            rules_engine.post_frame_cleanup(machine_);
             if (!replay_player.is_playing() && !replay_recorder.is_recording()) {
                 practice_tick_modifiers(machine_, practice_mods);
             }
@@ -2284,9 +2286,7 @@ int ShellApp::run() {
             tracker.update(machine_, measured_fps, is_native);
         }
         if (machine_.reached_cart_code() && !paused_ && !replay_player.is_playing() && !replay_recorder.is_recording()) {
-            const bool p1_firing_now = machine_.inputs().p1_b1 || rapid_fire_held;
-            const bool p1_bomb_now   = machine_.inputs().p1_b2;
-            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_, firepower_mode_, p1_firing_now, p1_bomb_now };
+            const GameplayRuleConfig rcfg{ difficulty_, difficulty_mode_, starting_lives_, extend_mode_, unlock_stage7_tlb_, game_mode_, firepower_mode_ };
             const GameplayRuleEvent rev = rules_engine.tick(machine_, tracker.telemetry(), tracker.ram_map(), rcfg);
             tracker.set_arrange_hud(rules_engine.arrange_fever_pct(),
                                     rules_engine.arrange_break_active(),
@@ -2387,16 +2387,8 @@ int ShellApp::run() {
         const int right_margin = std::max(0, cur_w - (dst_rect.x + dst_rect.w));
         const bool show_sidebars = upright && side_gadgets_ && (left_margin >= 160) && (right_margin >= 160);
 
-        // Composite Arrange Mode extra flying fighters onto the native 448x224 canvas before rotation & HD filtering!
-        const uint32_t* src_fb_448x224 = machine_.video().framebuffer_argb();
-        static std::array<uint32_t, hw::Igs023Video::kWidth * hw::Igs023Video::kHeight> arrange_fb_buf{};
-        if (game_mode_ == GameMode::Arrange && rules_engine.has_visible_arrange_drones()) {
-            std::memcpy(arrange_fb_buf.data(), src_fb_448x224, arrange_fb_buf.size() * sizeof(uint32_t));
-            rules_engine.render_arrange_drones(arrange_fb_buf.data());
-            src_fb_448x224 = arrange_fb_buf.data();
-        }
-
         // Prepare game framebuffer texture (upright 224x448 in Landscape, sideways 448x224 in TATE)
+        const uint32_t* src_fb_448x224 = machine_.video().framebuffer_argb();
         if (upright) {
             rotate_270_ccw(src_fb_448x224, display_buf.data());
         } else if (tate_flip_180) {

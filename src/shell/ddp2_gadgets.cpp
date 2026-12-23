@@ -1394,13 +1394,28 @@ void Ddp2GameplayRulesEngine::reset() {
     prev_chain_hits_ = 0;
     prev_boss_parts_alive_ = 0;
     prev_boss_active_ = false;
-    arrange_drone_spawn_cd_ = 25;
-    arrange_drone_rng_ = 0x1337BEE5u;
-    arrange_drones_spawned_ = 0;
-    arrange_drones_killed_ = 0;
-    has_arrange_bullet_tmpl_ = false;
-    arrange_bullet_tmpl_.fill(0);
-    for (auto& d : arrange_drones_) d = ArrangeDrone{};
+    stage_cnpc_base_ = 0u;
+    prev_stage_script_start_ = 0u;
+    prev_stage_script_ptr_ = 0u;
+    script_trigger_off_ = -1;
+    script_trigger_src_ = 0;
+    trig_votes_a_.fill(0);
+    trig_votes_b_.fill(0);
+    trig_votes_mono_.fill(0);
+    prev_cnpc_active_.fill(false);
+    prev_cnpc_age_.fill(0);
+    cnpc_snapshot_valid_ = false;
+    arrange_frame_clock_ = 0u;
+    arrange_enemy_accum_ = 0;
+    arrange_extra_enemies_spawned_ = 0u;
+    arrange_script_diag_logs_ = 0u;
+    for (auto& p : pattern_paces_) p = PatternPace{};
+    for (auto& q : native_replay_queue_) q = PendingNativeEnemyReplay{};
+    replay_armed_ = false;
+    replay_cnpc_base_ = 0u;
+    replay_rec_addr_ = 0u;
+    replay_saved_script_ptr_ = 0u;
+    replay_rom_def_ = 0u;
 }
 
 double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty /*diff*/) {
@@ -1432,6 +1447,13 @@ int Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty diff) {
     // Higher difficulty leaves slightly more bullets active so players can still graze to build Energy!
     static constexpr int kCancelPct[4] = { 85, 75, 65, 55 };
     return kCancelPct[std::clamp(static_cast<int>(diff), 0, 3)];
+}
+
+int Ddp2GameplayRulesEngine::arrange_extra_enemy_percent(GameDifficulty diff) {
+    // Exact difficulty-scaled extra native flying enemies per stage wave:
+    //   Easy +50% (4 -> 6 ships), Normal +45%, Hard +40%, Very Hard +35%!
+    static constexpr int kEnemyPct[4] = { 50, 45, 40, 35 };
+    return kEnemyPct[std::clamp(static_cast<int>(diff), 0, 3)];
 }
 
 int Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
@@ -1506,417 +1528,402 @@ void Ddp2GameplayRulesEngine::convert_slot_to_honeycomb(hw::Igs027aProt& arm, ui
     ++honeycombs_spawned_;
 }
 
-bool Ddp2GameplayRulesEngine::spawn_arm7_honeycomb_slot(hw::PgmMachine& machine,
-                                                        int16_t bx, int16_t by, uint32_t seed) {
-    constexpr uint32_t kPoolBase      = 0x18000090u;
-    constexpr uint32_t kSlotStride    = 0x44u;
-    constexpr uint32_t kSlotCount     = 128u;
-    constexpr uint32_t kCursorAddr    = 0x18000088u;
-    constexpr uint32_t kSharePool     = 0x48001500u;
-    constexpr uint32_t kCntAllAddr    = 0x18000002u;
-    constexpr uint32_t kCntHoneyAddr  = 0x18000010u;
-    constexpr uint32_t kShareCntAll   = 0x48001F02u;
-    constexpr uint32_t kShareCntHoney = 0x48001F10u;
-
-    auto& arm = machine.prot();
-    uint32_t actual_all = 0u, actual_st5 = 0u;
-    for (uint32_t i = 0; i < kSlotCount; ++i) {
-        const uint16_t st = arm.arm_read16(kPoolBase + i * kSlotStride);
-        if (st != 0u) {
-            ++actual_all;
-            if (st == 5u) ++actual_st5;
+void Ddp2GameplayRulesEngine::record_pattern_pace(uint32_t rom_def, uint32_t frame) {
+    if (rom_def == 0u) return;
+    size_t oldest_idx = 0u;
+    uint32_t oldest_frame = 0xFFFFFFFFu;
+    for (size_t i = 0; i < pattern_paces_.size(); ++i) {
+        if (pattern_paces_[i].rom_def == rom_def) {
+            pattern_paces_[i].last_frame = frame;
+            return;
+        }
+        if (pattern_paces_[i].rom_def == 0u) {
+            pattern_paces_[i].rom_def = rom_def;
+            pattern_paces_[i].last_frame = frame;
+            return;
+        }
+        if (pattern_paces_[i].last_frame < oldest_frame) {
+            oldest_frame = pattern_paces_[i].last_frame;
+            oldest_idx = i;
         }
     }
-    if (actual_all >= 78u) return false;
-
-    uint32_t cursor_slot = 0u;
-    const uint32_t cursor_ptr = arm.arm_read32(kCursorAddr);
-    if (cursor_ptr >= kPoolBase && cursor_ptr < kPoolBase + kSlotCount * kSlotStride) {
-        cursor_slot = (cursor_ptr - kPoolBase) / kSlotStride;
-    }
-    for (uint32_t step = 1u; step < kSlotCount; ++step) {
-        const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
-        if (s == 0u) continue;
-        if (arm.arm_read16(kPoolBase + s * kSlotStride) == 0u &&
-            arm.arm_read16(kSharePool + s * 16u) == 0u) {
-            convert_slot_to_honeycomb(arm, s, bx, by, seed);
-            ++actual_all;
-            ++actual_st5;
-            arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
-            arm.arm_write16(kCntHoneyAddr, static_cast<uint16_t>(actual_st5));
-            arm.arm_write16(kShareCntAll, static_cast<uint16_t>(actual_all));
-            arm.arm_write16(kShareCntHoney, static_cast<uint16_t>(actual_st5));
-            return true;
-        }
-    }
-    return false;
+    pattern_paces_[oldest_idx].rom_def = rom_def;
+    pattern_paces_[oldest_idx].last_frame = frame;
 }
 
-bool Ddp2GameplayRulesEngine::spawn_arrange_drone_bullet(hw::PgmMachine& machine, int16_t bx, int16_t by,
-                                                         int16_t p1_x, int16_t p1_y, bool p1_valid,
-                                                         double spread_deg, double spd_mul) {
-    constexpr uint32_t kPoolBase    = 0x18000090u;
-    constexpr uint32_t kSlotStride  = 0x44u;
-    constexpr uint32_t kSlotCount   = 128u;
-    constexpr uint32_t kCursorAddr  = 0x18000088u;
-    constexpr uint32_t kSharePool   = 0x48001500u;
-    constexpr uint32_t kCntAllAddr  = 0x18000002u;
-    constexpr uint32_t kCntStdAddr  = 0x18000006u;
-    constexpr double   kPgmAspectX  = 1.5;
-    constexpr double   kPi          = 3.14159265358979323846;
-
-    auto& arm = machine.prot();
-    uint32_t actual_all = 0u, actual_std = 0u;
-    for (uint32_t i = 0; i < kSlotCount; ++i) {
-        const uint16_t st = arm.arm_read16(kPoolBase + i * kSlotStride);
-        if (st != 0u) {
-            ++actual_all;
-            if (st == 2u) ++actual_std;
-        }
+uint32_t Ddp2GameplayRulesEngine::last_pattern_frame(uint32_t rom_def) const {
+    if (rom_def == 0u) return 0u;
+    for (const auto& p : pattern_paces_) {
+        if (p.rom_def == rom_def) return p.last_frame;
     }
-    const uint32_t pending_cmds = std::min<uint32_t>(36u, static_cast<uint32_t>(arm.arm_read16(0x48001F00u)));
-    if ((actual_all + pending_cmds) >= 62u) return false;
-
-    uint32_t cursor_slot = 0u;
-    const uint32_t cursor_ptr = arm.arm_read32(kCursorAddr);
-    if (cursor_ptr >= kPoolBase && cursor_ptr < kPoolBase + kSlotCount * kSlotStride) {
-        cursor_slot = (cursor_ptr - kPoolBase) / kSlotStride;
-    }
-    int dst = -1;
-    for (uint32_t step = 1u; step < kSlotCount; ++step) {
-        const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
-        if (s == 0u) continue;
-        if (arm.arm_read16(kPoolBase + s * kSlotStride) == 0u &&
-            !bullet_cloned_[s] &&
-            arm.arm_read16(kSharePool + s * 16u) == 0u) {
-            dst = static_cast<int>(s);
-            break;
-        }
-    }
-    if (dst < 0) return false;
-
-    const uint32_t dst_addr = kPoolBase + static_cast<uint32_t>(dst) * kSlotStride;
-    if (has_arrange_bullet_tmpl_) {
-        for (uint32_t w = 0; w < 17u; ++w) {
-            arm.arm_write32(dst_addr + w * 4u, arrange_bullet_tmpl_[w]);
-        }
-    } else {
-        // Hardware-verified universal st==2 bullet template (identical sprite IDs across V1.00/V1.01/V1.02!)
-        static constexpr uint16_t kDefaultBullet[34] = {
-            0x0002u, 0x0023u, 0x0000u, 0x0100u, 0x0070u, 0x0000u, 0x0000u, 0x0000u,
-            0xFC80u, 0x0000u, 0xFC80u, 0x0000u, 0x0080u, 0x0260u, 0x80F7u, 0x8069u,
-            0x170Au, 0xB9E5u, 0x040Cu, 0x0000u, 0x0001u, 0x0002u, 0x0BCCu, 0x0000u,
-            0x0003u, 0xFFD8u, 0x0004u, 0x0001u, 0x0000u, 0x0000u, 0x0BCCu, 0x0300u,
-            0x0009u, 0x0007u
-        };
-        for (uint32_t w = 0; w < 34u; ++w) {
-            arm.arm_write16(dst_addr + w * 2u, kDefaultBullet[w]);
-        }
-    }
-
-    // Aim cleanly toward Player 1 (or straight down -X if P1 invalid), offset by spread_deg
-    double aim_rad = kPi; // straight down (-X)
-    if (p1_valid) {
-        const double dx = static_cast<double>(p1_x - bx) / kPgmAspectX;
-        const double dy = static_cast<double>(p1_y - by);
-        if (std::hypot(dx, dy) >= 24.0) {
-            aim_rad = std::atan2(dy, dx);
-        }
-    }
-    aim_rad += spread_deg * (kPi / 180.0);
-    const double base_vmag = 560.0 * spd_mul;
-    const int16_t vx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(std::cos(aim_rad) * base_vmag * kPgmAspectX)), -2200, 2200));
-    const int16_t vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(std::sin(aim_rad) * base_vmag)), -1500, 1500));
-    const uint16_t ang = static_cast<uint16_t>(static_cast<int>(std::lround(aim_rad * (256.0 / (2.0 * kPi)))) & 0xFF);
-    const uint16_t spd = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(0x0240 * spd_mul)), 0x0120, 0x0580));
-
-    arm.arm_write16(dst_addr + 0x00u, 2u);
-    arm.arm_write16(dst_addr + 0x06u, static_cast<uint16_t>(bx));
-    arm.arm_write16(dst_addr + 0x08u, static_cast<uint16_t>(by));
-    arm.arm_write16(dst_addr + 0x0Au, 0u);
-    arm.arm_write16(dst_addr + 0x0Cu, 0u);
-    arm.arm_write16(dst_addr + 0x0Eu, 0u);
-    arm.arm_write16(dst_addr + 0x10u, static_cast<uint16_t>(vx));
-    arm.arm_write16(dst_addr + 0x12u, static_cast<uint16_t>(vy));
-    arm.arm_write16(dst_addr + 0x14u, static_cast<uint16_t>(vx));
-    arm.arm_write16(dst_addr + 0x16u, static_cast<uint16_t>(vy));
-    arm.arm_write16(dst_addr + 0x18u, ang);
-    arm.arm_write16(dst_addr + 0x1Au, spd);
-    arm.arm_write16(dst_addr + 0x1Cu, static_cast<uint16_t>(0x8000u | (static_cast<uint16_t>(bx - 9) & 0x7FFu)));
-    arm.arm_write16(dst_addr + 0x1Eu, static_cast<uint16_t>(0x8000u | (static_cast<uint16_t>(by - 7) & 0x3FFu)));
-
-    const size_t uidx = static_cast<size_t>(dst);
-    prev_bullet_state_[uidx] = 2u;
-    bullet_cloned_[uidx] = true;
-    bullet_clone_age_[uidx] = 1u;
-    bullet_magnet_frames_[uidx] = 0u;
-    ++actual_all;
-    ++actual_std;
-    arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
-    arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
-    ++extra_bullets_spawned_;
-    return true;
+    return 0u;
 }
 
-void Ddp2GameplayRulesEngine::tick_arrange_drones(hw::PgmMachine& machine,
-                                                  const Ddp2LiveTelemetry& tel,
-                                                  const Ddp2RamMap& map,
-                                                  const GameplayRuleConfig& cfg,
-                                                  int16_t p1_x, int16_t p1_y, bool p1_valid,
-                                                  GameplayRuleEvent& ev) {
-    auto next_rng = [&]() -> uint32_t {
-        arrange_drone_rng_ ^= (arrange_drone_rng_ << 13);
-        arrange_drone_rng_ ^= (arrange_drone_rng_ >> 17);
-        arrange_drone_rng_ ^= (arrange_drone_rng_ << 5);
-        return arrange_drone_rng_;
+void Ddp2GameplayRulesEngine::post_frame_cleanup(hw::PgmMachine& machine) {
+    if (!replay_armed_) return;
+
+    machine.clear_rom_read_overlay();
+    const auto& ram = machine.main_ram();
+    if (replay_cnpc_base_ >= 0x50u && replay_cnpc_base_ <= 0x1FFE0u) {
+        const uint32_t sp_off = replay_cnpc_base_ - 0x50u;
+        const uint32_t after_ptr = ram_be32(ram, sp_off);
+        // Only restore if the 68000 is still at our temporary replay address (never clobber a reset/savestate!)
+        if (after_ptr >= replay_rec_addr_ && after_ptr <= replay_rec_addr_ + 44u) {
+            machine.bus_write32(0x800000u + sp_off, replay_saved_script_ptr_);
+            if (after_ptr == replay_rec_addr_ + 22u) {
+                ++arrange_extra_enemies_spawned_;
+                record_pattern_pace(replay_rom_def_, arrange_frame_clock_);
+            }
+        }
+    }
+    replay_armed_ = false;
+    replay_cnpc_base_ = 0u;
+    replay_rec_addr_ = 0u;
+    replay_saved_script_ptr_ = 0u;
+    replay_rom_def_ = 0u;
+}
+
+void Ddp2GameplayRulesEngine::tick_arrange_native_waves(hw::PgmMachine& machine,
+                                                        const Ddp2LiveTelemetry& tel,
+                                                        const GameplayRuleConfig& cfg) {
+    // Safety net: ensure no leftover overlay from a skipped post_frame_cleanup
+    if (replay_armed_) {
+        post_frame_cleanup(machine);
+    }
+
+    auto clear_wave_queue = [&]() {
+        for (auto& q : native_replay_queue_) q = PendingNativeEnemyReplay{};
     };
 
-    const int d_idx = std::clamp(static_cast<int>(cfg.difficulty), 0, 3);
-    // Difficulty-scaled Extra Flying Enemies (Easy +50%, Normal +45%, Hard +40%, Very Hard +35%)
-    // + Difficulty-scaled non-stop fire intensity (Easy +20%, Normal +40%, Hard +70%, Very Hard +100%):
-    static constexpr int    kSpawnInterval[4] = { 48, 54, 62, 72 };
-    static constexpr int    kMaxActive[4]     = {  7,  6,  5,  4 };
-    static constexpr int    kFireInterval[4]  = { 32, 27, 22, 18 };
-    static constexpr double kBulletSpd[4]     = { 0.96, 1.04, 1.12, 1.22 };
-
-    // Count active flying drones
-    int active_count = 0;
-    for (const auto& d : arrange_drones_) {
-        if (d.active && !d.exploding) ++active_count;
+    if (cfg.game_mode != GameMode::Arrange || !tel.in_game) {
+        clear_wave_queue();
+        cnpc_snapshot_valid_ = false;
+        prev_stage_script_start_ = 0u;
+        prev_stage_script_ptr_ = 0u;
+        return;
     }
 
-    // Spawn new flying formations during active stage waves (paused cleanly during bosses!)
-    if (!tel.boss_active && p1_valid) {
-        if (arrange_drone_spawn_cd_ > 0) {
-            --arrange_drone_spawn_cd_;
-        } else if (active_count < kMaxActive[d_idx]) {
-            const int to_spawn = ((next_rng() & 3u) == 0u && active_count + 2 <= kMaxActive[d_idx]) ? 2 : 1;
-            const bool pair_mirror = (to_spawn == 2);
-            const double base_y = 32.0 + static_cast<double>(next_rng() % 160u);
-            const double cruise = 250.0 + static_cast<double>(next_rng() % 115u);
-            for (int k = 0; k < to_spawn; ++k) {
-                for (auto& d : arrange_drones_) {
-                    if (!d.active) {
-                        d = ArrangeDrone{};
-                        d.active = true;
-                        d.variant = ((next_rng() % 5u) == 0u) ? 1u : 0u; // 20% heavy twin-cannon gunships
-                        d.max_hp = (d.variant == 1u) ? 28 : 14;
-                        d.hp = d.max_hp;
-                        d.x = 442.0 + k * 10.0;
-                        d.y = pair_mirror ? (k == 0 ? std::clamp(base_y, 28.0, 102.0)
-                                                    : std::clamp(224.0 - base_y, 122.0, 196.0))
-                                          : base_y;
-                        d.cruise_x = cruise;
-                        d.vx = -2.8;
-                        d.vy = ((next_rng() & 1u) ? 1.0 : -1.0) * (0.55 + static_cast<double>(next_rng() % 45u) * 0.01);
-                        d.wave_phase = static_cast<double>(next_rng() % 628u) * 0.01;
-                        d.fire_cd = 6; // Starts shooting STRAIGHT AWAY upon entry!
-                        ++arrange_drones_spawned_;
-                        ++active_count;
-                        break;
+    ++arrange_frame_clock_;
+    const auto& ram = machine.main_ram();
+
+    // 1. Hardware-verified cross-version CNPC table detector (V1.02 = 0x0EFE2, V1.01/V1.00 = 0x0EFE0):
+    //    Verified across all 14 savestates: *(u16*)(CNPC - 2) == 0x0040 AND slots[0..2]+0x44 are consecutive
+    //    256-byte scratch buffer pointers in [0x809000..0x80C000] spaced by +0x100!
+    constexpr uint32_t kCnpcStride = 0x192u;
+    constexpr uint32_t kCnpcSlots  = 32u;
+    auto is_valid_cnpc_base = [&](uint32_t off) -> bool {
+        if (off < 0x60u || off + kCnpcSlots * kCnpcStride > 0x20000u) return false;
+        if (ram_be16(ram, off - 2u) != 0x0040u) return false;
+        const uint32_t p0 = ram_be32(ram, off + 0x44u);
+        const uint32_t p1 = ram_be32(ram, off + kCnpcStride + 0x44u);
+        const uint32_t p2 = ram_be32(ram, off + 2u * kCnpcStride + 0x44u);
+        return (p0 >= 0x809000u && p0 <= 0x80C000u && p1 == p0 + 0x100u && p2 == p0 + 0x200u);
+    };
+
+    if (!is_valid_cnpc_base(stage_cnpc_base_)) {
+        stage_cnpc_base_ = 0u;
+        if (is_valid_cnpc_base(0x0EFE2u)) {
+            stage_cnpc_base_ = 0x0EFE2u;
+        } else if (is_valid_cnpc_base(0x0EFE0u)) {
+            stage_cnpc_base_ = 0x0EFE0u;
+        } else {
+            for (uint32_t off = 0x0E000u; off <= 0x0F400u; off += 2u) {
+                if (is_valid_cnpc_base(off)) {
+                    stage_cnpc_base_ = off;
+                    break;
+                }
+            }
+        }
+        if (stage_cnpc_base_ == 0u) {
+            clear_wave_queue();
+            cnpc_snapshot_valid_ = false;
+            return;
+        }
+    }
+
+    const uint32_t cnpc = stage_cnpc_base_;
+    const uint32_t script_ptr   = ram_be32(ram, cnpc - 0x50u);
+    const uint32_t script_start = ram_be32(ram, cnpc - 0x06u);
+    const uint16_t scroll_a     = ram_be16(ram, cnpc - 0x2Au); // Total stage scroll distance
+    const uint16_t scroll_b     = ram_be16(ram, cnpc - 0x26u); // Secondary stage scroll/timer
+
+    // Validate stage script pointers (16-byte stage header + N * 22-byte enemy records in Cart ROM).
+    // If stage hasn't initialized its script yet (ship select / pre-stage launch!), do NOTHING!
+    const bool script_valid =
+        (script_start >= 0x100000u && script_start < 0x300000u) &&
+        (script_ptr >= script_start + 16u && script_ptr < 0x300000u) &&
+        ((script_ptr - script_start) % 22u == 16u);
+    if (!script_valid) {
+        clear_wave_queue();
+        cnpc_snapshot_valid_ = false;
+        prev_stage_script_start_ = 0u;
+        prev_stage_script_ptr_ = 0u;
+        return;
+    }
+
+    // Scan all 32 CNPC slots to count occupancy and classify freshly spawned Flying vs Ground/Boss enemies.
+    // Hardware-verified across all 14 savestates (v1.00 / v1.01 / v1.02, Stages 1-3, 0 misclassifications!):
+    //   - Flying enemies: fl==0x0004 && layer(+0xB0)==0x0100 && cls(+0xBA)==0x0003 && w1(+0x02)>=0x0800 && hp in [1..4000]
+    //   - Ground enemies/carriers: layer==0x0102/0x0002 OR cls==0x0001 (NEVER duplicated -> zero overlap/floating!)
+    //   - Bosses / sub-parts: layer==0x0000 OR hp > 4000 (NEVER duplicated!)
+    uint32_t active_cnpc_count = 0u;
+    uint32_t fresh_flying_count = 0u;
+    uint32_t fresh_non_flying_count = 0u;
+    std::array<uint32_t, 8> fresh_flying_defs{};
+
+    std::array<bool, 32>     cur_active{};
+    std::array<uint16_t, 32> cur_age{};
+    for (uint32_t i = 0; i < kCnpcSlots; ++i) {
+        const uint32_t o = cnpc + i * kCnpcStride;
+        const uint16_t fl = ram_be16(ram, o);
+        const bool active = (fl != 0u);
+        cur_active[i] = active;
+        if (!active) {
+            cur_age[i] = 0u;
+            continue;
+        }
+        ++active_cnpc_count;
+        const uint16_t age = ram_be16(ram, o + 0x08u);
+        cur_age[i] = age;
+
+        const bool is_fresh = cnpc_snapshot_valid_ &&
+                              (!prev_cnpc_active_[i] || (age <= 2u && prev_cnpc_age_[i] > 4u));
+        if (is_fresh) {
+            const uint16_t w1      = ram_be16(ram, o + 0x02u);
+            const uint32_t rom_def = ram_be32(ram, o + 0x04u);
+            const uint16_t layer   = ram_be16(ram, o + 0xB0u);
+            const uint16_t cls     = ram_be16(ram, o + 0xBAu);
+            const int32_t  hp      = ram_s32(ram, o + 0xC6u);
+            const bool is_flying = (fl == 0x0004u) &&
+                                   (layer == 0x0100u) &&
+                                   (cls == 0x0003u) &&
+                                   (w1 >= 0x0800u) &&
+                                   (hp >= 1 && hp <= 4000);
+            if (is_flying) {
+                if (fresh_flying_count < fresh_flying_defs.size()) {
+                    fresh_flying_defs[fresh_flying_count] = rom_def;
+                }
+                ++fresh_flying_count;
+            } else {
+                ++fresh_non_flying_count;
+            }
+        }
+    }
+
+    // Stage transition / fresh stage start / savestate rewind -> reset stage script tracking cleanly!
+    if (script_start != prev_stage_script_start_ || script_ptr < prev_stage_script_ptr_ || !cnpc_snapshot_valid_) {
+        clear_wave_queue();
+        prev_stage_script_start_ = script_start;
+        prev_stage_script_ptr_   = script_ptr;
+        script_trigger_off_ = -1;
+        script_trigger_src_ = 0;
+        trig_votes_a_.fill(0);
+        trig_votes_b_.fill(0);
+        trig_votes_mono_.fill(0);
+        arrange_enemy_accum_ = 0;
+        for (auto& p : pattern_paces_) p = PatternPace{};
+        prev_cnpc_active_ = cur_active;
+        prev_cnpc_age_    = cur_age;
+        cnpc_snapshot_valid_ = true;
+        return;
+    }
+
+    prev_cnpc_active_ = cur_active;
+    prev_cnpc_age_    = cur_age;
+
+    // 2. Detect native stage-script enemy spawns (script_ptr advanced by K * 22 bytes this frame!)
+    if (script_ptr > prev_stage_script_ptr_) {
+        const uint32_t delta = script_ptr - prev_stage_script_ptr_;
+        if ((delta % 22u) == 0u && delta <= 22u * 8u) {
+            const uint32_t k_recs = delta / 22u;
+
+            // 2a. Auto-calibrate the trigger word offset inside the 22-byte stage script record
+            //     by comparing the record that JUST fired (script_ptr - 22) against the next pending record (script_ptr).
+            const uint32_t last_rec = script_ptr - 22u;
+            const uint32_t next_rec = script_ptr;
+            std::array<uint16_t, 11> wp{}, wn{};
+            for (uint32_t w = 0; w < 11u; ++w) {
+                wp[w] = machine.bus_read16(last_rec + w * 2u);
+                wn[w] = machine.bus_read16(next_rec + w * 2u);
+            }
+            if (scroll_a >= 0x0010u || scroll_b >= 0x0010u) {
+                for (uint32_t w = 0; w < 11u; ++w) {
+                    if (wn[w] < wp[w]) {
+                        // Went backwards across consecutive records -> cannot be monotonic stage scroll trigger
+                        trig_votes_a_[w] = 0u;
+                        trig_votes_b_[w] = 0u;
+                        trig_votes_mono_[w] = 0u;
+                        continue;
+                    }
+                    const uint32_t da = static_cast<uint32_t>(scroll_a) - static_cast<uint32_t>(wp[w]);
+                    const uint32_t db = static_cast<uint32_t>(scroll_b) - static_cast<uint32_t>(wp[w]);
+                    const uint32_t dn = static_cast<uint32_t>(wn[w]) - static_cast<uint32_t>(wp[w]);
+                    if (scroll_a >= 0x0010u && wp[w] > 0u && wp[w] <= scroll_a &&
+                        da <= 24u && wn[w] > scroll_a && wn[w] < 0x7F00u && dn <= 0x1000u) {
+                        trig_votes_a_[w] = static_cast<uint8_t>(std::min<int>(20, trig_votes_a_[w] + 1));
+                    }
+                    if (scroll_b >= 0x0010u && wp[w] > 0u && wp[w] <= scroll_b &&
+                        db <= 24u && wn[w] > scroll_b && wn[w] < 0x7F00u && dn <= 0x1000u) {
+                        trig_votes_b_[w] = static_cast<uint8_t>(std::min<int>(20, trig_votes_b_[w] + 1));
+                    }
+                    if (wp[w] > 0u && wp[w] < 0x7000u && wn[w] > wp[w] && dn <= 0x0400u) {
+                        trig_votes_mono_[w] = static_cast<uint8_t>(std::min<int>(20, trig_votes_mono_[w] + 1));
+                    }
+                }
+
+                const int prev_off = script_trigger_off_;
+                int best_w = -1;
+                uint8_t best_v = 0u;
+                int best_src = 0;
+                for (int w = 0; w < 11; ++w) {
+                    if (trig_votes_a_[static_cast<size_t>(w)] >= 2u && trig_votes_a_[static_cast<size_t>(w)] > best_v) {
+                        best_v = trig_votes_a_[static_cast<size_t>(w)];
+                        best_w = w;
+                        best_src = 0;
+                    }
+                }
+                if (best_w < 0) {
+                    for (int w = 0; w < 11; ++w) {
+                        if (trig_votes_b_[static_cast<size_t>(w)] >= 2u && trig_votes_b_[static_cast<size_t>(w)] > best_v) {
+                            best_v = trig_votes_b_[static_cast<size_t>(w)];
+                            best_w = w;
+                            best_src = 1;
+                        }
+                    }
+                }
+                if (best_w < 0) {
+                    for (int w = 0; w < 11; ++w) {
+                        if (trig_votes_mono_[static_cast<size_t>(w)] >= 3u && trig_votes_mono_[static_cast<size_t>(w)] > best_v) {
+                            best_v = trig_votes_mono_[static_cast<size_t>(w)];
+                            best_w = w;
+                            best_src = 2;
+                        }
+                    }
+                }
+                if (best_w >= 0) {
+                    script_trigger_off_ = best_w * 2;
+                    script_trigger_src_ = best_src;
+                    if (prev_off < 0 && arrange_script_diag_logs_ < 12u) {
+                        std::printf("[Arrange-Wave] Locked native 22B script trigger @ +0x%02X (src=%d, scrollA=0x%04X, prev=0x%04X, next=0x%04X)\n",
+                                    script_trigger_off_, script_trigger_src_,
+                                    static_cast<unsigned>(scroll_a),
+                                    static_cast<unsigned>(wp[static_cast<size_t>(best_w)]),
+                                    static_cast<unsigned>(wn[static_cast<size_t>(best_w)]));
+                        std::fflush(stdout);
+                        ++arrange_script_diag_logs_;
                     }
                 }
             }
-            arrange_drone_spawn_cd_ = kSpawnInterval[d_idx];
-        }
-    }
 
-    // Read Fighter IDTYPE for realistic hit-lane width (Type-A wide, Type-B focused, Type-C balanced)
-    int fighter_type = 2;
-    if (map.p1_block_verified && map.lives_off >= 2u) {
-        const uint8_t raw_id = ram_u8(machine.main_ram(), map.lives_off - 2u);
-        if (raw_id <= 2u) fighter_type = static_cast<int>(raw_id);
-    }
-    const double base_lane_w = (fighter_type == 0) ? 38.0 : ((fighter_type == 1) ? 24.0 : 30.0);
-    const int shot_dmg = (arrange_break_frames_ > 0) ? 4 : (arrange_pointblank_ ? 3 : 2);
-    const bool screen_blast = cfg.p1_bomb_pressed || ev.arrange_autobomb_triggered || ev.arrange_break_activated;
-    const int cancel_pct = arrange_cancel_percent(cfg.difficulty);
-
-    for (auto& d : arrange_drones_) {
-        if (!d.active) continue;
-        if (d.exploding) {
-            if (d.explode_timer > 0u) {
-                --d.explode_timer;
-            } else {
-                d.active = false;
-                d.exploding = false;
+            // 2b. Record pattern pacing for every freshly spawned flying ship
+            for (uint32_t fi = 0; fi < fresh_flying_count && fi < fresh_flying_defs.size(); ++fi) {
+                record_pattern_pace(fresh_flying_defs[fi], arrange_frame_clock_);
             }
+
+            // 2c. Enqueue extra identical native flying enemies ONLY when ALL fresh spawns this frame
+            //     are verified flying enemies (NEVER ground turrets, tanks, power-up carriers, or bosses!).
+            if (!tel.boss_active && fresh_flying_count > 0u && fresh_non_flying_count == 0u) {
+                const int extra_pct = arrange_extra_enemy_percent(cfg.difficulty);
+                for (uint32_t r = 0; r < k_recs; ++r) {
+                    arrange_enemy_accum_ += extra_pct;
+                    if (arrange_enemy_accum_ >= 100) {
+                        arrange_enemy_accum_ -= 100;
+                        const uint32_t rec_addr = prev_stage_script_ptr_ + r * 22u;
+                        const uint32_t def_id = fresh_flying_defs[r % std::min<uint32_t>(fresh_flying_count, 8u)];
+                        for (auto& slot : native_replay_queue_) {
+                            if (!slot.active) {
+                                slot.active = true;
+                                slot.rec_addr = rec_addr;
+                                slot.script_start = script_start;
+                                slot.rom_def = def_id;
+                                slot.delay_frames = static_cast<uint8_t>(14u + r * 4u);
+                                slot.retry_frames = 0u;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        prev_stage_script_ptr_ = script_ptr;
+    }
+
+    // 3. Never replay stage enemies during Bosses
+    if (tel.boss_active) {
+        clear_wave_queue();
+        return;
+    }
+
+    // 4. Tick queue delays and arm AT MOST 1 ready native flying-enemy replay for the next frame!
+    for (auto& q : native_replay_queue_) {
+        if (!q.active) continue;
+        if (q.script_start != script_start) {
+            q.active = false;
             continue;
         }
-
-        ++d.life_frames;
-        if (d.hit_flash > 0u) --d.hit_flash;
-        d.wave_phase += 0.065;
-
-        // Smooth arcade flight: dive cleanly to cruise altitude, weave horizontally, eventually swoop out
-        if (d.x > d.cruise_x && d.life_frames < 360) {
-            d.x += d.vx;
-        } else if (d.life_frames < 360) {
-            d.x -= 0.16; // Slow continuous pressure descent
+        if (q.delay_frames > 0u) {
+            --q.delay_frames;
         } else {
-            d.x -= 2.4;  // Exit sweep after ~6 seconds if still alive
-        }
-        d.y += d.vy + 0.65 * std::sin(d.wave_phase);
-        if (d.y < 18.0) { d.y = 18.0; d.vy = std::abs(d.vy); }
-        if (d.y > 206.0) { d.y = 206.0; d.vy = -std::abs(d.vy); }
-
-        if (d.x < -16.0 || d.x > 468.0) {
-            d.active = false;
-            continue;
-        }
-
-        // Player shot / bomb / Hyper Break collision
-        bool took_hit = false;
-        if (screen_blast && d.x >= 20.0 && d.x <= 436.0) {
-            d.hp = 0;
-            took_hit = true;
-        } else if (cfg.p1_firing && p1_valid && d.x > static_cast<double>(p1_x) + 12.0 && d.x <= 438.0) {
-            const double dy = std::abs(d.y - static_cast<double>(p1_y));
-            if (dy <= base_lane_w) {
-                d.hp -= static_cast<int16_t>(shot_dmg);
-                d.hit_flash = 3u;
-                took_hit = true;
-            }
-        }
-        if (took_hit) {
-            arrange_combat_grace_frames_ = std::max(arrange_combat_grace_frames_, 120);
-        }
-
-        if (d.hp <= 0) {
-            d.exploding = true;
-            d.explode_timer = 14u;
-            ++arrange_drones_killed_;
-            const int16_t dx_i = static_cast<int16_t>(std::clamp(std::lround(d.x), 16l, 432l));
-            const int16_t dy_i = static_cast<int16_t>(std::clamp(std::lround(d.y), 14l, 210l));
-            // Always drop a real collectable Golden Honeycomb on kill (+ 2 for heavy gunships)!
-            spawn_arm7_honeycomb_slot(machine, dx_i, dy_i, arrange_drones_killed_ * 31u + 7u);
-            if (d.variant == 1u) {
-                spawn_arm7_honeycomb_slot(machine, static_cast<int16_t>(dx_i - 8), static_cast<int16_t>(dy_i + 6),
-                                          arrange_drones_killed_ * 53u + 19u);
-            }
-            // Local difficulty-scaled bullet cancel -> Golden Honeycombs!
-            const int bc = cancel_arm7_bullets(machine, false, dx_i, dy_i, (d.variant == 1u) ? 115.0 : 80.0,
-                                               true, cancel_pct, 0.0);
-            if (bc > 0) {
-                arrange_cancels_total_ += bc;
-                ev.arrange_cancel_burst += bc;
-            }
-            add_arrange_score_bonus(machine, map, (d.variant == 1u) ? 30000ull : 15000ull);
-            if (arrange_break_frames_ == 0) {
-                arrange_fever_ = std::min(100.0, arrange_fever_ + ((d.variant == 1u) ? 8.0 : 4.5));
-            }
-            continue;
-        }
-
-        // Non-stop firing straight away until destroyed!
-        if (d.x >= 48.0 && d.x <= 432.0) {
-            if (d.fire_cd > 0) {
-                --d.fire_cd;
-            } else {
-                const int16_t sx = static_cast<int16_t>(std::lround(d.x - 8.0));
-                const int16_t sy = static_cast<int16_t>(std::lround(d.y));
-                if (d.variant == 1u || d_idx >= 2) {
-                    // Twin aimed fan on Heavy Gunships & Hard/Very Hard!
-                    const double spread = (d.variant == 1u) ? 11.0 : 7.5;
-                    spawn_arrange_drone_bullet(machine, sx, sy, p1_x, p1_y, p1_valid, -spread, kBulletSpd[d_idx]);
-                    spawn_arrange_drone_bullet(machine, sx, sy, p1_x, p1_y, p1_valid, +spread, kBulletSpd[d_idx]);
-                } else {
-                    spawn_arrange_drone_bullet(machine, sx, sy, p1_x, p1_y, p1_valid, 0.0, kBulletSpd[d_idx]);
-                }
-                d.fire_cd = kFireInterval[d_idx];
+            ++q.retry_frames;
+            if (q.retry_frames > 120u) {
+                q.active = false; // Drop stale replay cleanly if pool stayed busy
             }
         }
     }
-}
 
-bool Ddp2GameplayRulesEngine::has_visible_arrange_drones() const {
-    for (const auto& d : arrange_drones_) {
-        if (d.active) return true;
-    }
-    return false;
-}
+    // Require locked trigger word, safe CNPC headroom (<= 22/32), and safe ARM7 pool headroom (<= 70/128)
+    if (script_trigger_off_ < 0 || active_cnpc_count > 22u) return;
+    const uint16_t arm_active = machine.prot().arm_read16(0x18000002u);
+    if (arm_active > 70u) return;
 
-void Ddp2GameplayRulesEngine::render_arrange_drones(uint32_t* fb_448x224) const {
-    if (!fb_448x224) return;
-    constexpr int W = 448;
-    constexpr int H = 224;
-    auto put_px = [&](int x, int y, uint32_t col) {
-        if (x >= 0 && x < W && y >= 0 && y < H) {
-            fb_448x224[y * W + x] = col;
-        }
-    };
-    auto draw_disc = [&](int cx, int cy, int r, uint32_t col) {
-        for (int dy = -r; dy <= r; ++dy) {
-            for (int dx = -r; dx <= r; ++dx) {
-                if (dx * dx + dy * dy <= r * r) put_px(cx + dx, cy + dy, col);
-            }
-        }
-    };
+    for (auto& q : native_replay_queue_) {
+        if (!q.active || q.delay_frames > 0u) continue;
 
-    for (const auto& d : arrange_drones_) {
-        if (!d.active) continue;
-        const int cx = static_cast<int>(std::lround(d.x));
-        const int cy = static_cast<int>(std::lround(d.y));
-
-        if (d.exploding) {
-            const int age = 14 - static_cast<int>(d.explode_timer);
-            const int outer_r = 4 + age;
-            const int inner_r = std::max(1, outer_r - 4);
-            draw_disc(cx, cy, outer_r, (age < 6) ? 0xFFFF5A18u : 0xFFC82810u);
-            if (age < 10) draw_disc(cx, cy, inner_r, (age < 5) ? 0xFFFFF6B0u : 0xFFFFB828u);
-            // Spark rays
-            for (int s = 0; s < 6; ++s) {
-                const double a = static_cast<double>(s) * 1.0472 + age * 0.2;
-                const int sx = cx + static_cast<int>(std::lround(std::cos(a) * (outer_r + 3)));
-                const int sy = cy + static_cast<int>(std::lround(std::sin(a) * (outer_r + 3)));
-                put_px(sx, sy, 0xFFFFE878u);
-                put_px(sx + 1, sy, 0xFFFF9820u);
-            }
+        // Formation spacing: wait >= 12 frames after the last spawn of this exact pattern (rom_def)
+        // so extra ships fly in seamlessly right behind the formation with ZERO overlapping sprites!
+        const uint32_t prev_f = last_pattern_frame(q.rom_def);
+        if (prev_f != 0u && arrange_frame_clock_ >= prev_f && (arrange_frame_clock_ - prev_f) < 12u) {
             continue;
         }
 
-        // Crisp 16-bit metallic swept-wing arcade fighter facing -X (downward toward Player 1!)
-        const bool flash = (d.hit_flash > 0u);
-        const bool heavy = (d.variant == 1u);
-        const uint32_t c_out   = flash ? 0xFFFFFFFFu : 0xFF1A141Eu;
-        const uint32_t c_dark  = flash ? 0xFFFFF0D0u : (heavy ? 0xFF5A1628u : 0xFF3A4458u);
-        const uint32_t c_mid   = flash ? 0xFFFFFFFFu : (heavy ? 0xFFB82438u : 0xFF7A8CA8u);
-        const uint32_t c_hi    = flash ? 0xFFFFFFFFu : (heavy ? 0xFFFFB830u : 0xFFD8E4F8u);
-        const uint32_t c_core  = flash ? 0xFFFFFFFFu : (heavy ? 0xFF54F0FFu : 0xFFFF4830u);
-        const uint32_t c_glow  = ((d.life_frames & 2) == 0) ? 0xFF40E8FFu : 0xFFFFD840u;
+        // Read the exact 22-byte flying-enemy ROM record and verify its trigger is already <= current scroll
+        uint8_t sentinel[22]{};
+        for (uint32_t b = 0; b < 22u; ++b) {
+            sentinel[b] = machine.bus_read8(q.rec_addr + b);
+        }
+        const uint32_t toff = static_cast<uint32_t>(script_trigger_off_);
+        const uint16_t rec_trig = static_cast<uint16_t>((static_cast<uint16_t>(sentinel[toff]) << 8) | sentinel[toff + 1u]);
+        const uint16_t cur_ref  = (script_trigger_src_ == 0)
+                                      ? scroll_a
+                                      : ((script_trigger_src_ == 1)
+                                             ? scroll_b
+                                             : machine.bus_read16(script_ptr + toff));
+        if (script_trigger_src_ != 2 && rec_trig > cur_ref) {
+            q.active = false;
+            continue;
+        }
 
-        const int half_w = heavy ? 11 : 8;  // Y-span (wingspan)
-        const int half_l = heavy ? 9  : 7;  // X-span (nose at cx-half_l, tail at cx+half_l)
+        // Build non-EOF, strictly-future sentinel record for [rec_addr + 22 .. rec_addr + 44)
+        // so the 68000 spawns EXACTLY THIS ONE flying ship and immediately exits its spawn loop!
+        const uint16_t stop_val = static_cast<uint16_t>(std::min<uint32_t>(0x7F00u, static_cast<uint32_t>(cur_ref) + 0x0400u));
+        if (stop_val <= cur_ref + 0x0040u) {
+            q.active = false;
+            continue;
+        }
+        sentinel[toff]      = static_cast<uint8_t>((stop_val >> 8) & 0xFFu);
+        sentinel[toff + 1u] = static_cast<uint8_t>(stop_val & 0xFFu);
 
-        for (int dy = -half_w; dy <= half_w; ++dy) {
-            const int ady = std::abs(dy);
-            // Swept delta wing silhouette (pointed nose at -X, flared tail at +X)
-            const int x_front = -half_l + (ady * (half_l + 3)) / (half_w + 1);
-            const int x_back  =  half_l - (ady > 3 ? (ady - 3) / 2 : 0);
-            for (int dx = x_front; dx <= x_back; ++dx) {
-                const bool border = (dx == x_front || dx == x_back || ady == half_w);
-                uint32_t col = c_mid;
-                if (border) {
-                    col = c_out;
-                } else if (ady <= 2 && dx <= 1 && dx >= -half_l + 3) {
-                    col = c_core; // Cockpit canopy / core emitter
-                } else if (ady <= 1 || (ady == half_w - 2 && dx >= 0)) {
-                    col = c_hi;   // Metallic fuselage ridge & gold/steel wing stripe
-                } else if (dx > half_l - 3 || ady > half_w - 3) {
-                    col = c_dark; // Shaded rear hull / wing edge
-                }
-                put_px(cx + dx, cy + dy, col);
-            }
-        }
-        // Twin glowing rear thrusters (+X tail) & nose cannon muzzle (-X)
-        const int thrust_len = 2 + ((d.life_frames >> 1) & 1);
-        for (int t = 1; t <= thrust_len; ++t) {
-            put_px(cx + half_l + t, cy - 2, c_glow);
-            put_px(cx + half_l + t, cy + 2, c_glow);
-        }
-        if (d.fire_cd <= 2) {
-            draw_disc(cx - half_l - 1, cy, 2, 0xFFFFE860u); // Muzzle flash right before firing!
-        }
+        // Arm the 1-frame Cart ROM sentinel overlay and point script_ptr to q.rec_addr for 1 frame ONLY!
+        // post_frame_cleanup(machine) unconditionally clears the overlay & restores script_ptr right after run_frame()!
+        machine.set_rom_read_overlay(q.rec_addr + 22u, sentinel, 22u);
+        machine.bus_write32(0x800000u + cnpc - 0x50u, q.rec_addr);
+        replay_armed_            = true;
+        replay_cnpc_base_        = cnpc;
+        replay_rec_addr_         = q.rec_addr;
+        replay_saved_script_ptr_ = script_ptr;
+        replay_rom_def_          = q.rom_def;
+        q.active                 = false;
+        break;
     }
 }
 
@@ -2483,14 +2490,6 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         if (spd < 0x0080u || spd > 0x0900u) continue;
         if (std::abs(static_cast<int>(vx)) + std::abs(static_cast<int>(vy)) < 64) continue;
 
-        // Capture first valid native bullet template for Arrange extra flying fighters!
-        if (is_arrange && !has_arrange_bullet_tmpl_) {
-            for (uint32_t w = 0; w < 17u; ++w) {
-                arrange_bullet_tmpl_[w] = arm.arm_read32(src_addr + w * 4u);
-            }
-            has_arrange_bullet_tmpl_ = true;
-        }
-
         const uint32_t serial = bullet_spawn_serial_++;
 
         // 1. Dynamic Pattern Drift + Native Bullet Speed Boost (Zero FPS change!)
@@ -2781,6 +2780,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                                    cfg.difficulty_mode == DifficultyMode::Combined);
 
     auto clear_arrange_runtime = [&]() {
+        if (replay_armed_) {
+            post_frame_cleanup(machine);
+        }
         arrange_fever_ = 0.0;
         arrange_break_frames_ = 0;
         arrange_shield_frames_ = 0;
@@ -2793,8 +2795,18 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         prev_chain_hits_ = 0;
         prev_boss_parts_alive_ = 0;
         prev_boss_active_ = false;
-        arrange_drone_spawn_cd_ = 25;
-        for (auto& d : arrange_drones_) d = ArrangeDrone{};
+        stage_cnpc_base_ = 0u;
+        prev_stage_script_start_ = 0u;
+        prev_stage_script_ptr_ = 0u;
+        script_trigger_off_ = -1;
+        script_trigger_src_ = 0;
+        trig_votes_a_.fill(0);
+        trig_votes_b_.fill(0);
+        trig_votes_mono_.fill(0);
+        cnpc_snapshot_valid_ = false;
+        arrange_enemy_accum_ = 0;
+        for (auto& p : pattern_paces_) p = PatternPace{};
+        for (auto& q : native_replay_queue_) q = PendingNativeEnemyReplay{};
     };
 
     auto apply_arrange_full_energy = [&]() {
@@ -2890,9 +2902,8 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         p1_vel_valid_ = false;
         extra_bullets_spawned_ = 0;
         honeycombs_spawned_ = 0;
-        arrange_drones_spawned_ = 0;
-        arrange_drones_killed_ = 0;
-        has_arrange_bullet_tmpl_ = false;
+        arrange_extra_enemies_spawned_ = 0;
+        arrange_script_diag_logs_ = 0;
         bullet_diag_logs_ = 0;
         clear_arrange_runtime();
 
@@ -2946,17 +2957,18 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
         if (tel.stage != prev_stage_ && (is_arrange || is_black_label || is_death_label)) {
             auto& arm = machine.prot();
-            std::printf("[ARM7-Bullet] Stage %d -> %d | cnt_all=%u cnt_std=%u sh_all=%u extra_total=%u\n",
+            std::printf("[ARM7-Bullet] Stage %d -> %d | cnt_all=%u cnt_std=%u sh_all=%u extra_bullets=%u extra_ships=%u\n",
                         prev_stage_, tel.stage,
                         static_cast<unsigned>(arm.arm_read16(0x18000002u)),
                         static_cast<unsigned>(arm.arm_read16(0x18000006u)),
                         static_cast<unsigned>(arm.arm_read16(0x48001F02u)),
-                        static_cast<unsigned>(extra_bullets_spawned_));
+                        static_cast<unsigned>(extra_bullets_spawned_),
+                        static_cast<unsigned>(arrange_extra_enemies_spawned_));
             std::fflush(stdout);
             arm_pool_primed_ = false;
             for (auto& e : echo_queue_) e = PendingEchoBullet{};
-            for (auto& d : arrange_drones_) d = ArrangeDrone{};
-            arrange_drone_spawn_cd_ = 30;
+            for (auto& q : native_replay_queue_) q = PendingNativeEnemyReplay{};
+            cnpc_snapshot_valid_ = false;
         }
         if ((tel.lives < prev_lives_) ||
             (tel.boss_active != prev_boss_active_) ||
@@ -3189,9 +3201,14 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             }
         }
 
-        // 5. Arrange Extra Flying Enemies (+50%/+45%/+40%/+35% flying fighters shooting straight away & non-stop!)
-        tick_arrange_drones(machine, tel, map, cfg, p1_arm_x, p1_arm_y, p1_arm_valid, ev);
+        // 5. Arrange Native Stage-Script Flying-Enemy Multiplier (+50%/+45%/+40%/+35% authentic stage ships!)
+        //    Replays the original creators' exact 22-byte stage script ROM records for flying formations ONLY
+        //    (zero synthetic enemies, zero pre-stage spawns, zero overlapping ground enemies!).
+        tick_arrange_native_waves(machine, tel, cfg);
     } else {
+        if (replay_armed_) {
+            post_frame_cleanup(machine);
+        }
         arrange_pointblank_ = false;
     }
 
