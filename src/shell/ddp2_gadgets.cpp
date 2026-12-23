@@ -1386,11 +1386,21 @@ void Ddp2GameplayRulesEngine::reset() {
     arrange_break_frames_ = 0;
     arrange_shield_frames_ = 0;
     arrange_autobomb_cd_ = 0;
+    arrange_respawn_lock_frames_ = 0;
+    arrange_run_start_lock_frames_ = 0;
+    arrange_combat_grace_frames_ = 0;
     arrange_pointblank_ = false;
     arrange_cancels_total_ = 0;
     prev_chain_hits_ = 0;
     prev_boss_parts_alive_ = 0;
     prev_boss_active_ = false;
+    arrange_drone_spawn_cd_ = 25;
+    arrange_drone_rng_ = 0x1337BEE5u;
+    arrange_drones_spawned_ = 0;
+    arrange_drones_killed_ = 0;
+    has_arrange_bullet_tmpl_ = false;
+    arrange_bullet_tmpl_.fill(0);
+    for (auto& d : arrange_drones_) d = ArrangeDrone{};
 }
 
 double Ddp2GameplayRulesEngine::tempo_multiplier(GameDifficulty /*diff*/) {
@@ -1418,6 +1428,12 @@ uint64_t Ddp2GameplayRulesEngine::next_arrange_extend_threshold(int extends_awar
     return kArrangeExtends[extends_awarded];
 }
 
+int Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty diff) {
+    // Higher difficulty leaves slightly more bullets active so players can still graze to build Energy!
+    static constexpr int kCancelPct[4] = { 85, 75, 65, 55 };
+    return kCancelPct[std::clamp(static_cast<int>(diff), 0, 3)];
+}
+
 int Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
                                                       int fighter_type, bool is_boss_or_midboss) {
     FirepowerMode eff = mode;
@@ -1441,26 +1457,492 @@ int Ddp2GameplayRulesEngine::ship_firepower_bonus_pct(FirepowerMode mode, GameMo
     return 40;
 }
 
-int Ddp2GameplayRulesEngine::cancel_arm7_bullets(hw::PgmMachine& machine, bool full_screen,
-                                                 int16_t cx, int16_t cy, double visual_radius,
-                                                 bool spawn_honeycombs, uint16_t honey_subtype) {
+void Ddp2GameplayRulesEngine::convert_slot_to_honeycomb(hw::Igs027aProt& arm, uint32_t slot_idx,
+                                                        int16_t bx, int16_t by, uint32_t seed) {
+    // Hardware-verified 68-byte (0x44) IGS027A ARM7 st==5 Golden Honeycomb struct (captured verbatim from
+    // ddp2_slot2.ddp2state slot[93] — 100% cross-version across V1.00 / V1.01 / V1.02 & all 6 regions because
+    // v100_210.u23 ARM7 ROM + sprite ROMs have identical CRC32!).
+    // Direct in-place transform guarantees EVERY SINGLE cancelled bullet visibly becomes a real spinning,
+    // gravity-falling, collectable Golden Honeycomb with ZERO extra ARM7 slots and ZERO 68K queue loss!
+    constexpr uint32_t kPoolBase   = 0x18000090u;
+    constexpr uint32_t kSlotStride = 0x44u;
+    constexpr uint32_t kSharePool  = 0x48001500u;
+
+    const int16_t cx = static_cast<int16_t>(std::clamp<int>(bx, 12, 436));
+    const int16_t cy = static_cast<int16_t>(std::clamp<int>(by, 12, 212));
+    const uint32_t h = (seed * 2654435761u) ^ (slot_idx * 40503u);
+    const int16_t pop_vx = static_cast<int16_t>(0x0110 + static_cast<int>((h >> 16) & 0x7Fu)); // Gentle upward pop (+X)
+    const int16_t pop_vy = static_cast<int16_t>(static_cast<int>((h >> 8) & 0xFFu) - 128);     // Gentle Y fan
+    const uint16_t pop_ang = static_cast<uint16_t>(h & 0xFFu);
+    const uint16_t spr_x = static_cast<uint16_t>(0x8000u | (static_cast<uint16_t>(cx - 27) & 0x7FFu));
+    const uint16_t spr_y = static_cast<uint16_t>(0x8000u | (static_cast<uint16_t>(cy - 11) & 0x3FFu));
+
+    const uint16_t words[34] = {
+        0x0005u, 0x0001u, 0x0000u, static_cast<uint16_t>(cx), static_cast<uint16_t>(cy), 0x0000u, 0x0000u, 0x0000u,
+        static_cast<uint16_t>(pop_vx), static_cast<uint16_t>(pop_vy), 0xFFD0u, 0x0060u, pop_ang, 0x0200u, spr_x, spr_y,
+        0x180Bu, 0x0E82u, 0x0617u, 0x0000u, 0x0000u, 0x0087u, 0x0044u, 0xFFEFu,
+        0x000Au, 0x0000u, 0x0002u, 0x0001u, 0x1FC8u, 0x0801u, 0x048Eu, 0x0201u,
+        0x001Bu, 0x000Bu
+    };
+    const uint32_t addr = kPoolBase + slot_idx * kSlotStride;
+    for (uint32_t w = 0; w < 34u; ++w) {
+        arm.arm_write16(addr + w * 2u, words[w]);
+    }
+    // Mirror immediately into 68K shareram (0x48001500 + i*16) so 68K sees st==5 (collectable) on THIS frame!
+    const uint32_t sha = kSharePool + slot_idx * 16u;
+    arm.arm_write16(sha + 0x00u, 0x0005u);
+    arm.arm_write16(sha + 0x02u, 0x0001u);
+    arm.arm_write16(sha + 0x04u, 0x0000u);
+    arm.arm_write16(sha + 0x06u, static_cast<uint16_t>(cx));
+    arm.arm_write16(sha + 0x08u, static_cast<uint16_t>(cy));
+    arm.arm_write16(sha + 0x0Au, 0x0000u);
+    arm.arm_write16(sha + 0x0Cu, 0x0000u);
+    arm.arm_write16(sha + 0x0Eu, 0x0000u);
+
+    prev_bullet_state_[slot_idx] = 5u;
+    bullet_cloned_[slot_idx] = false;
+    bullet_clone_age_[slot_idx] = 0u;
+    bullet_magnet_frames_[slot_idx] = 0u;
+    ++honeycombs_spawned_;
+}
+
+bool Ddp2GameplayRulesEngine::spawn_arm7_honeycomb_slot(hw::PgmMachine& machine,
+                                                        int16_t bx, int16_t by, uint32_t seed) {
+    constexpr uint32_t kPoolBase      = 0x18000090u;
+    constexpr uint32_t kSlotStride    = 0x44u;
+    constexpr uint32_t kSlotCount     = 128u;
+    constexpr uint32_t kCursorAddr    = 0x18000088u;
+    constexpr uint32_t kSharePool     = 0x48001500u;
+    constexpr uint32_t kCntAllAddr    = 0x18000002u;
+    constexpr uint32_t kCntHoneyAddr  = 0x18000010u;
+    constexpr uint32_t kShareCntAll   = 0x48001F02u;
+    constexpr uint32_t kShareCntHoney = 0x48001F10u;
+
+    auto& arm = machine.prot();
+    uint32_t actual_all = 0u, actual_st5 = 0u;
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
+        const uint16_t st = arm.arm_read16(kPoolBase + i * kSlotStride);
+        if (st != 0u) {
+            ++actual_all;
+            if (st == 5u) ++actual_st5;
+        }
+    }
+    if (actual_all >= 78u) return false;
+
+    uint32_t cursor_slot = 0u;
+    const uint32_t cursor_ptr = arm.arm_read32(kCursorAddr);
+    if (cursor_ptr >= kPoolBase && cursor_ptr < kPoolBase + kSlotCount * kSlotStride) {
+        cursor_slot = (cursor_ptr - kPoolBase) / kSlotStride;
+    }
+    for (uint32_t step = 1u; step < kSlotCount; ++step) {
+        const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
+        if (s == 0u) continue;
+        if (arm.arm_read16(kPoolBase + s * kSlotStride) == 0u &&
+            arm.arm_read16(kSharePool + s * 16u) == 0u) {
+            convert_slot_to_honeycomb(arm, s, bx, by, seed);
+            ++actual_all;
+            ++actual_st5;
+            arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
+            arm.arm_write16(kCntHoneyAddr, static_cast<uint16_t>(actual_st5));
+            arm.arm_write16(kShareCntAll, static_cast<uint16_t>(actual_all));
+            arm.arm_write16(kShareCntHoney, static_cast<uint16_t>(actual_st5));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Ddp2GameplayRulesEngine::spawn_arrange_drone_bullet(hw::PgmMachine& machine, int16_t bx, int16_t by,
+                                                         int16_t p1_x, int16_t p1_y, bool p1_valid,
+                                                         double spread_deg, double spd_mul) {
     constexpr uint32_t kPoolBase    = 0x18000090u;
     constexpr uint32_t kSlotStride  = 0x44u;
     constexpr uint32_t kSlotCount   = 128u;
+    constexpr uint32_t kCursorAddr  = 0x18000088u;
+    constexpr uint32_t kSharePool   = 0x48001500u;
     constexpr uint32_t kCntAllAddr  = 0x18000002u;
     constexpr uint32_t kCntStdAddr  = 0x18000006u;
-    constexpr uint32_t kSharePool   = 0x48001500u;
-    constexpr uint32_t kShareCmdCnt = 0x48001F00u;
-    constexpr uint32_t kShareCmdQ   = 0x48001F80u;
     constexpr double   kPgmAspectX  = 1.5;
+    constexpr double   kPi          = 3.14159265358979323846;
 
     auto& arm = machine.prot();
+    uint32_t actual_all = 0u, actual_std = 0u;
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
+        const uint16_t st = arm.arm_read16(kPoolBase + i * kSlotStride);
+        if (st != 0u) {
+            ++actual_all;
+            if (st == 2u) ++actual_std;
+        }
+    }
+    const uint32_t pending_cmds = std::min<uint32_t>(36u, static_cast<uint32_t>(arm.arm_read16(0x48001F00u)));
+    if ((actual_all + pending_cmds) >= 62u) return false;
+
+    uint32_t cursor_slot = 0u;
+    const uint32_t cursor_ptr = arm.arm_read32(kCursorAddr);
+    if (cursor_ptr >= kPoolBase && cursor_ptr < kPoolBase + kSlotCount * kSlotStride) {
+        cursor_slot = (cursor_ptr - kPoolBase) / kSlotStride;
+    }
+    int dst = -1;
+    for (uint32_t step = 1u; step < kSlotCount; ++step) {
+        const uint32_t s = (cursor_slot + kSlotCount - step) % kSlotCount;
+        if (s == 0u) continue;
+        if (arm.arm_read16(kPoolBase + s * kSlotStride) == 0u &&
+            !bullet_cloned_[s] &&
+            arm.arm_read16(kSharePool + s * 16u) == 0u) {
+            dst = static_cast<int>(s);
+            break;
+        }
+    }
+    if (dst < 0) return false;
+
+    const uint32_t dst_addr = kPoolBase + static_cast<uint32_t>(dst) * kSlotStride;
+    if (has_arrange_bullet_tmpl_) {
+        for (uint32_t w = 0; w < 17u; ++w) {
+            arm.arm_write32(dst_addr + w * 4u, arrange_bullet_tmpl_[w]);
+        }
+    } else {
+        // Hardware-verified universal st==2 bullet template (identical sprite IDs across V1.00/V1.01/V1.02!)
+        static constexpr uint16_t kDefaultBullet[34] = {
+            0x0002u, 0x0023u, 0x0000u, 0x0100u, 0x0070u, 0x0000u, 0x0000u, 0x0000u,
+            0xFC80u, 0x0000u, 0xFC80u, 0x0000u, 0x0080u, 0x0260u, 0x80F7u, 0x8069u,
+            0x170Au, 0xB9E5u, 0x040Cu, 0x0000u, 0x0001u, 0x0002u, 0x0BCCu, 0x0000u,
+            0x0003u, 0xFFD8u, 0x0004u, 0x0001u, 0x0000u, 0x0000u, 0x0BCCu, 0x0300u,
+            0x0009u, 0x0007u
+        };
+        for (uint32_t w = 0; w < 34u; ++w) {
+            arm.arm_write16(dst_addr + w * 2u, kDefaultBullet[w]);
+        }
+    }
+
+    // Aim cleanly toward Player 1 (or straight down -X if P1 invalid), offset by spread_deg
+    double aim_rad = kPi; // straight down (-X)
+    if (p1_valid) {
+        const double dx = static_cast<double>(p1_x - bx) / kPgmAspectX;
+        const double dy = static_cast<double>(p1_y - by);
+        if (std::hypot(dx, dy) >= 24.0) {
+            aim_rad = std::atan2(dy, dx);
+        }
+    }
+    aim_rad += spread_deg * (kPi / 180.0);
+    const double base_vmag = 560.0 * spd_mul;
+    const int16_t vx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(std::cos(aim_rad) * base_vmag * kPgmAspectX)), -2200, 2200));
+    const int16_t vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(std::sin(aim_rad) * base_vmag)), -1500, 1500));
+    const uint16_t ang = static_cast<uint16_t>(static_cast<int>(std::lround(aim_rad * (256.0 / (2.0 * kPi)))) & 0xFF);
+    const uint16_t spd = static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(0x0240 * spd_mul)), 0x0120, 0x0580));
+
+    arm.arm_write16(dst_addr + 0x00u, 2u);
+    arm.arm_write16(dst_addr + 0x06u, static_cast<uint16_t>(bx));
+    arm.arm_write16(dst_addr + 0x08u, static_cast<uint16_t>(by));
+    arm.arm_write16(dst_addr + 0x0Au, 0u);
+    arm.arm_write16(dst_addr + 0x0Cu, 0u);
+    arm.arm_write16(dst_addr + 0x0Eu, 0u);
+    arm.arm_write16(dst_addr + 0x10u, static_cast<uint16_t>(vx));
+    arm.arm_write16(dst_addr + 0x12u, static_cast<uint16_t>(vy));
+    arm.arm_write16(dst_addr + 0x14u, static_cast<uint16_t>(vx));
+    arm.arm_write16(dst_addr + 0x16u, static_cast<uint16_t>(vy));
+    arm.arm_write16(dst_addr + 0x18u, ang);
+    arm.arm_write16(dst_addr + 0x1Au, spd);
+    arm.arm_write16(dst_addr + 0x1Cu, static_cast<uint16_t>(0x8000u | (static_cast<uint16_t>(bx - 9) & 0x7FFu)));
+    arm.arm_write16(dst_addr + 0x1Eu, static_cast<uint16_t>(0x8000u | (static_cast<uint16_t>(by - 7) & 0x3FFu)));
+
+    const size_t uidx = static_cast<size_t>(dst);
+    prev_bullet_state_[uidx] = 2u;
+    bullet_cloned_[uidx] = true;
+    bullet_clone_age_[uidx] = 1u;
+    bullet_magnet_frames_[uidx] = 0u;
+    ++actual_all;
+    ++actual_std;
+    arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
+    arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
+    ++extra_bullets_spawned_;
+    return true;
+}
+
+void Ddp2GameplayRulesEngine::tick_arrange_drones(hw::PgmMachine& machine,
+                                                  const Ddp2LiveTelemetry& tel,
+                                                  const Ddp2RamMap& map,
+                                                  const GameplayRuleConfig& cfg,
+                                                  int16_t p1_x, int16_t p1_y, bool p1_valid,
+                                                  GameplayRuleEvent& ev) {
+    auto next_rng = [&]() -> uint32_t {
+        arrange_drone_rng_ ^= (arrange_drone_rng_ << 13);
+        arrange_drone_rng_ ^= (arrange_drone_rng_ >> 17);
+        arrange_drone_rng_ ^= (arrange_drone_rng_ << 5);
+        return arrange_drone_rng_;
+    };
+
+    const int d_idx = std::clamp(static_cast<int>(cfg.difficulty), 0, 3);
+    // Difficulty-scaled Extra Flying Enemies (Easy +50%, Normal +45%, Hard +40%, Very Hard +35%)
+    // + Difficulty-scaled non-stop fire intensity (Easy +20%, Normal +40%, Hard +70%, Very Hard +100%):
+    static constexpr int    kSpawnInterval[4] = { 48, 54, 62, 72 };
+    static constexpr int    kMaxActive[4]     = {  7,  6,  5,  4 };
+    static constexpr int    kFireInterval[4]  = { 32, 27, 22, 18 };
+    static constexpr double kBulletSpd[4]     = { 0.96, 1.04, 1.12, 1.22 };
+
+    // Count active flying drones
+    int active_count = 0;
+    for (const auto& d : arrange_drones_) {
+        if (d.active && !d.exploding) ++active_count;
+    }
+
+    // Spawn new flying formations during active stage waves (paused cleanly during bosses!)
+    if (!tel.boss_active && p1_valid) {
+        if (arrange_drone_spawn_cd_ > 0) {
+            --arrange_drone_spawn_cd_;
+        } else if (active_count < kMaxActive[d_idx]) {
+            const int to_spawn = ((next_rng() & 3u) == 0u && active_count + 2 <= kMaxActive[d_idx]) ? 2 : 1;
+            const bool pair_mirror = (to_spawn == 2);
+            const double base_y = 32.0 + static_cast<double>(next_rng() % 160u);
+            const double cruise = 250.0 + static_cast<double>(next_rng() % 115u);
+            for (int k = 0; k < to_spawn; ++k) {
+                for (auto& d : arrange_drones_) {
+                    if (!d.active) {
+                        d = ArrangeDrone{};
+                        d.active = true;
+                        d.variant = ((next_rng() % 5u) == 0u) ? 1u : 0u; // 20% heavy twin-cannon gunships
+                        d.max_hp = (d.variant == 1u) ? 28 : 14;
+                        d.hp = d.max_hp;
+                        d.x = 442.0 + k * 10.0;
+                        d.y = pair_mirror ? (k == 0 ? std::clamp(base_y, 28.0, 102.0)
+                                                    : std::clamp(224.0 - base_y, 122.0, 196.0))
+                                          : base_y;
+                        d.cruise_x = cruise;
+                        d.vx = -2.8;
+                        d.vy = ((next_rng() & 1u) ? 1.0 : -1.0) * (0.55 + static_cast<double>(next_rng() % 45u) * 0.01);
+                        d.wave_phase = static_cast<double>(next_rng() % 628u) * 0.01;
+                        d.fire_cd = 6; // Starts shooting STRAIGHT AWAY upon entry!
+                        ++arrange_drones_spawned_;
+                        ++active_count;
+                        break;
+                    }
+                }
+            }
+            arrange_drone_spawn_cd_ = kSpawnInterval[d_idx];
+        }
+    }
+
+    // Read Fighter IDTYPE for realistic hit-lane width (Type-A wide, Type-B focused, Type-C balanced)
+    int fighter_type = 2;
+    if (map.p1_block_verified && map.lives_off >= 2u) {
+        const uint8_t raw_id = ram_u8(machine.main_ram(), map.lives_off - 2u);
+        if (raw_id <= 2u) fighter_type = static_cast<int>(raw_id);
+    }
+    const double base_lane_w = (fighter_type == 0) ? 38.0 : ((fighter_type == 1) ? 24.0 : 30.0);
+    const int shot_dmg = (arrange_break_frames_ > 0) ? 4 : (arrange_pointblank_ ? 3 : 2);
+    const bool screen_blast = cfg.p1_bomb_pressed || ev.arrange_autobomb_triggered || ev.arrange_break_activated;
+    const int cancel_pct = arrange_cancel_percent(cfg.difficulty);
+
+    for (auto& d : arrange_drones_) {
+        if (!d.active) continue;
+        if (d.exploding) {
+            if (d.explode_timer > 0u) {
+                --d.explode_timer;
+            } else {
+                d.active = false;
+                d.exploding = false;
+            }
+            continue;
+        }
+
+        ++d.life_frames;
+        if (d.hit_flash > 0u) --d.hit_flash;
+        d.wave_phase += 0.065;
+
+        // Smooth arcade flight: dive cleanly to cruise altitude, weave horizontally, eventually swoop out
+        if (d.x > d.cruise_x && d.life_frames < 360) {
+            d.x += d.vx;
+        } else if (d.life_frames < 360) {
+            d.x -= 0.16; // Slow continuous pressure descent
+        } else {
+            d.x -= 2.4;  // Exit sweep after ~6 seconds if still alive
+        }
+        d.y += d.vy + 0.65 * std::sin(d.wave_phase);
+        if (d.y < 18.0) { d.y = 18.0; d.vy = std::abs(d.vy); }
+        if (d.y > 206.0) { d.y = 206.0; d.vy = -std::abs(d.vy); }
+
+        if (d.x < -16.0 || d.x > 468.0) {
+            d.active = false;
+            continue;
+        }
+
+        // Player shot / bomb / Hyper Break collision
+        bool took_hit = false;
+        if (screen_blast && d.x >= 20.0 && d.x <= 436.0) {
+            d.hp = 0;
+            took_hit = true;
+        } else if (cfg.p1_firing && p1_valid && d.x > static_cast<double>(p1_x) + 12.0 && d.x <= 438.0) {
+            const double dy = std::abs(d.y - static_cast<double>(p1_y));
+            if (dy <= base_lane_w) {
+                d.hp -= static_cast<int16_t>(shot_dmg);
+                d.hit_flash = 3u;
+                took_hit = true;
+            }
+        }
+        if (took_hit) {
+            arrange_combat_grace_frames_ = std::max(arrange_combat_grace_frames_, 120);
+        }
+
+        if (d.hp <= 0) {
+            d.exploding = true;
+            d.explode_timer = 14u;
+            ++arrange_drones_killed_;
+            const int16_t dx_i = static_cast<int16_t>(std::clamp(std::lround(d.x), 16l, 432l));
+            const int16_t dy_i = static_cast<int16_t>(std::clamp(std::lround(d.y), 14l, 210l));
+            // Always drop a real collectable Golden Honeycomb on kill (+ 2 for heavy gunships)!
+            spawn_arm7_honeycomb_slot(machine, dx_i, dy_i, arrange_drones_killed_ * 31u + 7u);
+            if (d.variant == 1u) {
+                spawn_arm7_honeycomb_slot(machine, static_cast<int16_t>(dx_i - 8), static_cast<int16_t>(dy_i + 6),
+                                          arrange_drones_killed_ * 53u + 19u);
+            }
+            // Local difficulty-scaled bullet cancel -> Golden Honeycombs!
+            const int bc = cancel_arm7_bullets(machine, false, dx_i, dy_i, (d.variant == 1u) ? 115.0 : 80.0,
+                                               true, cancel_pct, 0.0);
+            if (bc > 0) {
+                arrange_cancels_total_ += bc;
+                ev.arrange_cancel_burst += bc;
+            }
+            add_arrange_score_bonus(machine, map, (d.variant == 1u) ? 30000ull : 15000ull);
+            if (arrange_break_frames_ == 0) {
+                arrange_fever_ = std::min(100.0, arrange_fever_ + ((d.variant == 1u) ? 8.0 : 4.5));
+            }
+            continue;
+        }
+
+        // Non-stop firing straight away until destroyed!
+        if (d.x >= 48.0 && d.x <= 432.0) {
+            if (d.fire_cd > 0) {
+                --d.fire_cd;
+            } else {
+                const int16_t sx = static_cast<int16_t>(std::lround(d.x - 8.0));
+                const int16_t sy = static_cast<int16_t>(std::lround(d.y));
+                if (d.variant == 1u || d_idx >= 2) {
+                    // Twin aimed fan on Heavy Gunships & Hard/Very Hard!
+                    const double spread = (d.variant == 1u) ? 11.0 : 7.5;
+                    spawn_arrange_drone_bullet(machine, sx, sy, p1_x, p1_y, p1_valid, -spread, kBulletSpd[d_idx]);
+                    spawn_arrange_drone_bullet(machine, sx, sy, p1_x, p1_y, p1_valid, +spread, kBulletSpd[d_idx]);
+                } else {
+                    spawn_arrange_drone_bullet(machine, sx, sy, p1_x, p1_y, p1_valid, 0.0, kBulletSpd[d_idx]);
+                }
+                d.fire_cd = kFireInterval[d_idx];
+            }
+        }
+    }
+}
+
+bool Ddp2GameplayRulesEngine::has_visible_arrange_drones() const {
+    for (const auto& d : arrange_drones_) {
+        if (d.active) return true;
+    }
+    return false;
+}
+
+void Ddp2GameplayRulesEngine::render_arrange_drones(uint32_t* fb_448x224) const {
+    if (!fb_448x224) return;
+    constexpr int W = 448;
+    constexpr int H = 224;
+    auto put_px = [&](int x, int y, uint32_t col) {
+        if (x >= 0 && x < W && y >= 0 && y < H) {
+            fb_448x224[y * W + x] = col;
+        }
+    };
+    auto draw_disc = [&](int cx, int cy, int r, uint32_t col) {
+        for (int dy = -r; dy <= r; ++dy) {
+            for (int dx = -r; dx <= r; ++dx) {
+                if (dx * dx + dy * dy <= r * r) put_px(cx + dx, cy + dy, col);
+            }
+        }
+    };
+
+    for (const auto& d : arrange_drones_) {
+        if (!d.active) continue;
+        const int cx = static_cast<int>(std::lround(d.x));
+        const int cy = static_cast<int>(std::lround(d.y));
+
+        if (d.exploding) {
+            const int age = 14 - static_cast<int>(d.explode_timer);
+            const int outer_r = 4 + age;
+            const int inner_r = std::max(1, outer_r - 4);
+            draw_disc(cx, cy, outer_r, (age < 6) ? 0xFFFF5A18u : 0xFFC82810u);
+            if (age < 10) draw_disc(cx, cy, inner_r, (age < 5) ? 0xFFFFF6B0u : 0xFFFFB828u);
+            // Spark rays
+            for (int s = 0; s < 6; ++s) {
+                const double a = static_cast<double>(s) * 1.0472 + age * 0.2;
+                const int sx = cx + static_cast<int>(std::lround(std::cos(a) * (outer_r + 3)));
+                const int sy = cy + static_cast<int>(std::lround(std::sin(a) * (outer_r + 3)));
+                put_px(sx, sy, 0xFFFFE878u);
+                put_px(sx + 1, sy, 0xFFFF9820u);
+            }
+            continue;
+        }
+
+        // Crisp 16-bit metallic swept-wing arcade fighter facing -X (downward toward Player 1!)
+        const bool flash = (d.hit_flash > 0u);
+        const bool heavy = (d.variant == 1u);
+        const uint32_t c_out   = flash ? 0xFFFFFFFFu : 0xFF1A141Eu;
+        const uint32_t c_dark  = flash ? 0xFFFFF0D0u : (heavy ? 0xFF5A1628u : 0xFF3A4458u);
+        const uint32_t c_mid   = flash ? 0xFFFFFFFFu : (heavy ? 0xFFB82438u : 0xFF7A8CA8u);
+        const uint32_t c_hi    = flash ? 0xFFFFFFFFu : (heavy ? 0xFFFFB830u : 0xFFD8E4F8u);
+        const uint32_t c_core  = flash ? 0xFFFFFFFFu : (heavy ? 0xFF54F0FFu : 0xFFFF4830u);
+        const uint32_t c_glow  = ((d.life_frames & 2) == 0) ? 0xFF40E8FFu : 0xFFFFD840u;
+
+        const int half_w = heavy ? 11 : 8;  // Y-span (wingspan)
+        const int half_l = heavy ? 9  : 7;  // X-span (nose at cx-half_l, tail at cx+half_l)
+
+        for (int dy = -half_w; dy <= half_w; ++dy) {
+            const int ady = std::abs(dy);
+            // Swept delta wing silhouette (pointed nose at -X, flared tail at +X)
+            const int x_front = -half_l + (ady * (half_l + 3)) / (half_w + 1);
+            const int x_back  =  half_l - (ady > 3 ? (ady - 3) / 2 : 0);
+            for (int dx = x_front; dx <= x_back; ++dx) {
+                const bool border = (dx == x_front || dx == x_back || ady == half_w);
+                uint32_t col = c_mid;
+                if (border) {
+                    col = c_out;
+                } else if (ady <= 2 && dx <= 1 && dx >= -half_l + 3) {
+                    col = c_core; // Cockpit canopy / core emitter
+                } else if (ady <= 1 || (ady == half_w - 2 && dx >= 0)) {
+                    col = c_hi;   // Metallic fuselage ridge & gold/steel wing stripe
+                } else if (dx > half_l - 3 || ady > half_w - 3) {
+                    col = c_dark; // Shaded rear hull / wing edge
+                }
+                put_px(cx + dx, cy + dy, col);
+            }
+        }
+        // Twin glowing rear thrusters (+X tail) & nose cannon muzzle (-X)
+        const int thrust_len = 2 + ((d.life_frames >> 1) & 1);
+        for (int t = 1; t <= thrust_len; ++t) {
+            put_px(cx + half_l + t, cy - 2, c_glow);
+            put_px(cx + half_l + t, cy + 2, c_glow);
+        }
+        if (d.fire_cd <= 2) {
+            draw_disc(cx - half_l - 1, cy, 2, 0xFFFFE860u); // Muzzle flash right before firing!
+        }
+    }
+}
+
+int Ddp2GameplayRulesEngine::cancel_arm7_bullets(hw::PgmMachine& machine, bool full_screen,
+                                                 int16_t cx, int16_t cy, double visual_radius,
+                                                 bool spawn_honeycombs, int cancel_pct,
+                                                 double guaranteed_radius) {
+    constexpr uint32_t kPoolBase      = 0x18000090u;
+    constexpr uint32_t kSlotStride    = 0x44u;
+    constexpr uint32_t kSlotCount     = 128u;
+    constexpr uint32_t kCntAllAddr    = 0x18000002u;
+    constexpr uint32_t kCntStdAddr    = 0x18000006u;
+    constexpr uint32_t kCntHoneyAddr  = 0x18000010u;
+    constexpr uint32_t kSharePool     = 0x48001500u;
+    constexpr uint32_t kShareCntAll   = 0x48001F02u;
+    constexpr uint32_t kShareCntStd   = 0x48001F06u;
+    constexpr uint32_t kShareCntHoney = 0x48001F10u;
+    constexpr double   kPgmAspectX    = 1.5;
+
+    const int eff_pct = std::clamp(cancel_pct, 0, 100);
+    auto& arm = machine.prot();
     int cancelled = 0;
+    int pct_accum = 50; // Centered Bresenham accumulator for even spatial distribution
     uint32_t actual_all = 0;
     uint32_t actual_std = 0;
-    struct CancelledPos { int16_t x; int16_t y; };
-    std::array<CancelledPos, 64> cancel_pts{};
-    size_t cancel_pt_count = 0;
+    uint32_t actual_st5 = 0;
 
     for (uint32_t i = 0; i < kSlotCount; ++i) {
         const uint32_t slot_addr = kPoolBase + i * kSlotStride;
@@ -1468,81 +1950,54 @@ int Ddp2GameplayRulesEngine::cancel_arm7_bullets(hw::PgmMachine& machine, bool f
         if (st == 2u) {
             const int16_t bx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x06u));
             const int16_t by = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x08u));
-            bool do_cancel = full_screen;
-            if (!do_cancel) {
-                const double vd = std::hypot(static_cast<double>(bx - cx) / kPgmAspectX,
-                                             static_cast<double>(by - cy));
-                if (vd <= visual_radius) do_cancel = true;
-            }
-            if (do_cancel) {
-                if (spawn_honeycombs && cancel_pt_count < cancel_pts.size() &&
-                    bx >= 16 && bx <= 432 && by >= 12 && by <= 212) {
-                    cancel_pts[cancel_pt_count++] = { bx, by };
+            const double vd = std::hypot(static_cast<double>(bx - cx) / kPgmAspectX,
+                                         static_cast<double>(by - cy));
+            const bool in_scope = full_screen || (vd <= visual_radius);
+            if (in_scope) {
+                bool do_cancel = false;
+                if (guaranteed_radius > 0.0 && vd <= guaranteed_radius) {
+                    do_cancel = true; // 100% cancel inside protective Auto-Shield bubble!
+                } else if (eff_pct >= 100) {
+                    do_cancel = true;
+                } else if (eff_pct > 0) {
+                    pct_accum += eff_pct;
+                    if (pct_accum >= 100) {
+                        pct_accum -= 100;
+                        do_cancel = true;
+                    }
                 }
-                arm.arm_write16(slot_addr, 0u);
-                // Also clear 68K shareram mirror slot immediately so it cannot hit P1 on the same frame!
-                arm.arm_write16(kSharePool + i * 16u, 0u);
-                prev_bullet_state_[i] = 0u;
-                bullet_cloned_[i] = false;
-                bullet_clone_age_[i] = 0u;
-                bullet_magnet_frames_[i] = 0u;
-                st = 0u;
-                ++cancelled;
+                if (do_cancel) {
+                    if (spawn_honeycombs) {
+                        // Transform EVERY cancelled bullet DIRECTLY IN-PLACE into a collectable st==5 Golden Honeycomb!
+                        convert_slot_to_honeycomb(arm, i, bx, by, bullet_wave_phase_ + i * 17u + static_cast<uint32_t>(cancelled));
+                        st = 5u;
+                    } else {
+                        arm.arm_write16(slot_addr, 0u);
+                        arm.arm_write16(kSharePool + i * 16u, 0u);
+                        prev_bullet_state_[i] = 0u;
+                        bullet_cloned_[i] = false;
+                        bullet_clone_age_[i] = 0u;
+                        bullet_magnet_frames_[i] = 0u;
+                        st = 0u;
+                    }
+                    ++cancelled;
+                }
             }
         }
         if (st != 0u) {
             ++actual_all;
-            if (st == 2u) ++actual_std;
+            if (st == 2u)      ++actual_std;
+            else if (st == 5u) ++actual_st5;
         }
     }
 
     if (cancelled > 0) {
         arm.arm_write16(kCntAllAddr, static_cast<uint16_t>(actual_all));
         arm.arm_write16(kCntStdAddr, static_cast<uint16_t>(actual_std));
-        arm.arm_write16(0x48001F02u, static_cast<uint16_t>(actual_all));
-        arm.arm_write16(0x48001F06u, static_cast<uint16_t>(actual_std));
-
-        // Convert cancelled bullets into REAL collectable Golden Honeycombs (subtype=1) / Bonus Bees (subtype=2)
-        // using the official IGS027A ARM7 0x000A command queue (0x48001F80, 24 bytes/entry, count at 0x48001F00)!
-        // Capped at <=16 per burst & q_cnt < 26 & total occupancy < 80 so ARM7 always keeps generous headroom.
-        if (spawn_honeycombs && cancel_pt_count > 0) {
-            uint16_t q_cnt = arm.arm_read16(kShareCmdCnt);
-            if (q_cnt < 26u && actual_all < 76u) {
-                const uint16_t sub = (honey_subtype == 2u) ? 2u : 1u;
-                const size_t max_add = std::min<size_t>({
-                    cancel_pt_count,
-                    16u,
-                    static_cast<size_t>(26u - q_cnt),
-                    static_cast<size_t>(80u - actual_all)
-                });
-                const size_t step = (cancel_pt_count > max_add && max_add > 0)
-                                        ? (cancel_pt_count / max_add)
-                                        : 1u;
-                size_t added = 0;
-                for (size_t k = 0; k < cancel_pt_count && added < max_add; k += step) {
-                    const uint32_t qa = kShareCmdQ + static_cast<uint32_t>(q_cnt) * 0x18u;
-                    const uint16_t pop_ang = static_cast<uint16_t>((0x0060u + ((added * 0x19u) & 0x7Fu)) & 0xFFu);
-                    arm.arm_write16(qa + 0x00u, 0x000Au); // Official ARM7 Spawn Honeycomb/Bee Opcode!
-                    arm.arm_write16(qa + 0x02u, sub);     // 1 = Golden Honeycomb (0617), 2 = Large Golden Bee (081B)
-                    arm.arm_write16(qa + 0x04u, static_cast<uint16_t>(cancel_pts[k].x));
-                    arm.arm_write16(qa + 0x06u, static_cast<uint16_t>(cancel_pts[k].y));
-                    arm.arm_write16(qa + 0x08u, pop_ang);
-                    arm.arm_write16(qa + 0x0Au, (sub == 2u) ? 0x01CCu : 0x0200u);
-                    arm.arm_write16(qa + 0x0Cu, (sub == 2u) ? 0x0800u : 0x0000u);
-                    arm.arm_write16(qa + 0x0Eu, 0x0002u);
-                    arm.arm_write16(qa + 0x10u, 0x0001u);
-                    arm.arm_write16(qa + 0x12u, 0x0000u);
-                    arm.arm_write16(qa + 0x14u, 0x0002u);
-                    arm.arm_write16(qa + 0x16u, (sub == 2u) ? 0x0000u : 0x0024u);
-                    ++q_cnt;
-                    ++added;
-                    ++honeycombs_spawned_;
-                }
-                if (added > 0) {
-                    arm.arm_write16(kShareCmdCnt, q_cnt);
-                }
-            }
-        }
+        arm.arm_write16(kCntHoneyAddr, static_cast<uint16_t>(actual_st5));
+        arm.arm_write16(kShareCntAll, static_cast<uint16_t>(actual_all));
+        arm.arm_write16(kShareCntStd, static_cast<uint16_t>(actual_std));
+        arm.arm_write16(kShareCntHoney, static_cast<uint16_t>(actual_st5));
     }
     return cancelled;
 }
@@ -1925,20 +2380,14 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         for (auto& e : echo_queue_) e.active = false;
     }
 
-    // In Arrange Mode, skip dynamic bullet spice while Fever is low (< 35%) so early waves stay welcoming!
-    if (is_arrange && arrange_fever_ < 35.0) {
-        prev_bullet_state_ = cur_state;
-        ++bullet_wave_phase_;
-        return;
-    }
-
     static constexpr double kBlSpeedMul[4] = { 1.10, 1.14, 1.18, 1.23 };
     static constexpr double kDlSpeedMul[4] = { 1.18, 1.23, 1.28, 1.35 };
+    static constexpr double kArrSpeedMul[4]= { 1.00, 1.03, 1.06, 1.10 };
     const double base_spd_mul = is_arrange
-                                    ? (1.03 + 0.05 * std::clamp((arrange_fever_ - 35.0) / 65.0, 0.0, 1.0))
+                                    ? kArrSpeedMul[d_idx]
                                     : (is_death_label ? kDlSpeedMul[d_idx] : kBlSpeedMul[d_idx]);
     const double drift_amp = is_arrange
-                                 ? 1.4
+                                 ? (1.2 + d_idx * 0.4)
                                  : (is_death_label ? (3.2 + d_idx * 0.8) : (2.2 + d_idx * 0.6));
 
     // Read ARM7's live forward ring-buffer allocator cursor so we allocate maximally BEHIND it
@@ -2034,6 +2483,14 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         if (spd < 0x0080u || spd > 0x0900u) continue;
         if (std::abs(static_cast<int>(vx)) + std::abs(static_cast<int>(vy)) < 64) continue;
 
+        // Capture first valid native bullet template for Arrange extra flying fighters!
+        if (is_arrange && !has_arrange_bullet_tmpl_) {
+            for (uint32_t w = 0; w < 17u; ++w) {
+                arrange_bullet_tmpl_[w] = arm.arm_read32(src_addr + w * 4u);
+            }
+            has_arrange_bullet_tmpl_ = true;
+        }
+
         const uint32_t serial = bullet_spawn_serial_++;
 
         // 1. Dynamic Pattern Drift + Native Bullet Speed Boost (Zero FPS change!)
@@ -2048,6 +2505,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         uint16_t mang = static_cast<uint16_t>((static_cast<int>(ang) + static_cast<int>(std::lround(drift))) & 0xFF);
 
         // 2. Bullet Density + Aimed Magnet Snipers + High-Cadence Multi-Wave Echo Scheduling
+        //    - Arrange Mode extra bullets:  Easy +20% / Normal +40% / Hard +70% / Very Hard +100%
         //    - Black Label enemy fire rate: 200% / 225% / 250% / 300% (Easy -> Very Hard!)
         //    - Death Label enemy fire rate: 300% / 325% / 350% / 400% (Easy -> Very Hard!)
         int extra_n = 0;
@@ -2059,10 +2517,23 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         int echo_waves = 0;
         uint8_t echo_step = 10u;
         if (is_arrange) {
-            // Mild Fever-scaled spice: +1 extra bullet on every 3rd shot when Fever >= 60%, gentle aimed shot on 6th
-            extra_n = (arrange_fever_ >= 60.0 && (serial % 3u) == 0u) ? 1 : 0;
-            spread_256 = 7.0;
-            want_aimed = (arrange_fever_ >= 75.0 && (serial % 6u) == 0u);
+            if (d_idx == 0) {
+                extra_n = ((serial % 5u) == 0u) ? 1 : 0;  // +20% more bullets (Easy)
+                spread_256 = 7.0;
+                want_aimed = ((serial % 8u) == 0u);
+            } else if (d_idx == 1) {
+                extra_n = ((serial % 5u) < 2u) ? 1 : 0;   // +40% more bullets (Normal)
+                spread_256 = 7.5;
+                want_aimed = ((serial % 6u) == 0u);
+            } else if (d_idx == 2) {
+                extra_n = ((serial % 10u) < 7u) ? 1 : 0;  // +70% more bullets (Hard)
+                spread_256 = 8.0;
+                want_aimed = ((serial % 5u) == 0u);
+            } else {
+                extra_n = 1;                              // +100% more bullets (Very Hard!)
+                spread_256 = 8.5;
+                want_aimed = ((serial % 4u) == 0u);
+            }
         } else if (is_black_label) {
             if (d_idx == 0) {
                 extra_n = ((serial % 4u) != 3u) ? 1 : 0;  // 1.75x density
@@ -2314,11 +2785,49 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         arrange_break_frames_ = 0;
         arrange_shield_frames_ = 0;
         arrange_autobomb_cd_ = 0;
+        arrange_respawn_lock_frames_ = 0;
+        arrange_run_start_lock_frames_ = 0;
+        arrange_combat_grace_frames_ = 0;
         arrange_pointblank_ = false;
         arrange_cancels_total_ = 0;
         prev_chain_hits_ = 0;
         prev_boss_parts_alive_ = 0;
         prev_boss_active_ = false;
+        arrange_drone_spawn_cd_ = 25;
+        for (auto& d : arrange_drones_) d = ArrangeDrone{};
+    };
+
+    auto apply_arrange_full_energy = [&]() {
+        if (!map.p1_block_verified || map.energy_off == 0u) return;
+        if (map.energy_32bit) {
+            if (ram_be32(ram, map.energy_off) < map.energy_max) {
+                machine.bus_write32(0x800000u + map.energy_off, map.energy_max);
+            }
+        } else {
+            const uint16_t emax16 = static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, map.energy_max));
+            if (ram_be16(ram, map.energy_off) < emax16) {
+                machine.bus_write16(0x800000u + map.energy_off, emax16);
+            }
+        }
+        if (map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x02u &&
+            ram_u8(ram, map.score_off - 0x91u) < 64u) {
+            machine.bus_write8(0x800000u + map.score_off - 0x91u, 64u);
+        }
+        prev_energy_raw_ = map.energy_max;
+    };
+
+    auto apply_arrange_max_bombs = [&]() {
+        if (!map.weapon_block_verified || map.bombs_off == 0u) return;
+        const bool style_is_energy = (map.style_flag_off != 0u) &&
+                                     (ram_be16(ram, map.style_flag_off) == 0u);
+        if (style_is_energy || tel.is_energy_style) return;
+        const uint8_t cur_b = ram_u8(ram, map.bombs_off);
+        if (cur_b < 5u) {
+            machine.bus_write8(0x800000u + map.bombs_off, 5u);
+        }
+        if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) < 5u) {
+            machine.bus_write8(0x800000u + map.bombs_off + 2u, 5u);
+        }
     };
 
     // Detect Run End (in_game -> title/game-over) so LocalScoreboard logs the run automatically
@@ -2381,6 +2890,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         p1_vel_valid_ = false;
         extra_bullets_spawned_ = 0;
         honeycombs_spawned_ = 0;
+        arrange_drones_spawned_ = 0;
+        arrange_drones_killed_ = 0;
+        has_arrange_bullet_tmpl_ = false;
         bullet_diag_logs_ = 0;
         clear_arrange_runtime();
 
@@ -2393,10 +2905,15 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             prev_lives_ = static_cast<int>(target_reserve);
         }
 
-        // ARRANGE MODE: Start fresh run at MAX Shot Power LV 4 (byte value 3) — verified Weapon block only!
-        if (is_arrange && map.weapon_block_verified && map.power_off != 0u && tel.score < 50000ull) {
-            if (ram_u8(ram, map.power_off) < 3u) {
+        // ARRANGE MODE: Start fresh run at MAX Shot Power LV4 (3), FULL Energy (100%), & MAX Bombs!
+        if (is_arrange) {
+            arrange_run_start_lock_frames_ = 15; // Ensures Energy starts 100% full right after ship entry
+            arrange_combat_grace_frames_ = 120;
+            if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 3u) {
                 machine.bus_write8(0x800000u + map.power_off, 3u);
+            }
+            if (tel.is_energy_style || (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u)) {
+                apply_arrange_full_energy();
             }
         }
         // Recomp Overdrive Novice perk: start fresh run at Power LV 2
@@ -2438,6 +2955,8 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             std::fflush(stdout);
             arm_pool_primed_ = false;
             for (auto& e : echo_queue_) e = PendingEchoBullet{};
+            for (auto& d : arrange_drones_) d = ArrangeDrone{};
+            arrange_drone_spawn_cd_ = 30;
         }
         if ((tel.lives < prev_lives_) ||
             (tel.boss_active != prev_boss_active_) ||
@@ -2445,12 +2964,21 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             for (auto& e : echo_queue_) e = PendingEchoBullet{};
         }
 
-        // ARRANGE MODE Respawn Power Recovery + gentle Fever Rank dip on death
+        // ARRANGE MODE Death Respawn Lock: ALWAYS keep MAX Power (LV4), restore MAX Bombs (5) in Bomb Style,
+        // AND restore FULL Energy (100%) in Energy Style across the full 75-frame respawn animation!
         if (is_arrange && tel.lives < prev_lives_) {
-            if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 2u) {
-                machine.bus_write8(0x800000u + map.power_off, 2u);
+            arrange_respawn_lock_frames_ = 75;
+            if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 3u) {
+                machine.bus_write8(0x800000u + map.power_off, 3u);
             }
-            arrange_fever_ = std::max(0.0, arrange_fever_ - 35.0);
+            const bool style_is_energy = tel.is_energy_style ||
+                                         (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
+            if (style_is_energy) {
+                apply_arrange_full_energy();
+            } else {
+                apply_arrange_max_bombs();
+            }
+            arrange_fever_ = std::max(0.0, arrange_fever_ - 25.0);
             arrange_break_frames_ = 0;
         }
 
@@ -2463,7 +2991,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 if (cur_b < 5u) {
                     const uint8_t next_b = static_cast<uint8_t>(std::min<int>(5, static_cast<int>(cur_b) + 2));
                     machine.bus_write8(0x800000u + map.bombs_off, next_b);
-                    if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) == cur_b) {
+                    if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) < next_b) {
                         machine.bus_write8(0x800000u + map.bombs_off + 2u, next_b);
                     }
                     ev.arrange_bomb_refilled = true;
@@ -2482,34 +3010,72 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         p1_arm_valid = (p1_arm_x >= 8 && p1_arm_x <= 440 && p1_arm_y >= 8 && p1_arm_y <= 216);
     }
 
-    // ---- ARRANGE MODE: Point-Blank Detection, Dynamic Fever/Break & Auto-Bomb/Energy Shield ----
+    // ---- ARRANGE MODE: Permanent LV4 Power, Respawn Max Bombs/Energy, Consistent Fever, Auto-Shield & Extra Fighters ----
     int arrange_extra_firepower = 0;
+    const int arrange_cancel_pct = arrange_cancel_percent(cfg.difficulty);
     if (is_arrange) {
         if (arrange_autobomb_cd_ > 0) --arrange_autobomb_cd_;
+
+        // Continuous LV4 MAX Power enforcement (never downgrades on death or respawn!)
+        if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 3u) {
+            machine.bus_write8(0x800000u + map.power_off, 3u);
+        }
+
+        // Run-Start & Post-Death Respawn Lock: guarantee FULL Energy (Energy Style) & MAX Bombs (Bomb Style on death)
+        const bool style_is_energy = tel.is_energy_style ||
+                                     (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
+        if (arrange_run_start_lock_frames_ > 0) {
+            --arrange_run_start_lock_frames_;
+            if (style_is_energy) {
+                apply_arrange_full_energy();
+            }
+        }
+        if (arrange_respawn_lock_frames_ > 0) {
+            --arrange_respawn_lock_frames_;
+            if (style_is_energy) {
+                apply_arrange_full_energy();
+            } else {
+                apply_arrange_max_bombs();
+            }
+        }
 
         // 4. Close-Range "Point-Blank / Ketsuipachi" Bonus: upper ~60% of playfield (p1_arm_x >= 165)
         arrange_pointblank_ = p1_arm_valid && (p1_arm_x >= 165);
 
-        // 3. Dynamic Arrange Fever / Hyper Break Meter (~15% tighter pacing so Hyper Break feels earned!)
+        // 3. Consistent Arrange Fever / Hyper Break Meter:
+        //    Any active combat (scoring, chaining, boss fight, point-blank, hitting fighters) grants a 2.0s grace
+        //    period so the meter NEVER cools off while enemies are on screen and you're fighting!
         if (arrange_break_frames_ > 0) {
             --arrange_break_frames_;
             arrange_fever_ = (static_cast<double>(arrange_break_frames_) * 100.0) / 300.0;
         } else {
+            bool active_combat = tel.boss_active || arrange_pointblank_;
             if (tel.chain_hits > prev_chain_hits_) {
                 const int dchain = std::min(50, tel.chain_hits - prev_chain_hits_);
                 arrange_fever_ += static_cast<double>(dchain) * 0.72;
+                active_combat = true;
+            }
+            if (tel.score > prev_score_) {
+                arrange_fever_ += 0.45;
+                active_combat = true;
             }
             if (arrange_pointblank_) {
-                arrange_fever_ += 0.18; // Bold close-range play charges Fever steadily!
+                arrange_fever_ += 0.18;
+            }
+            if (active_combat) {
+                arrange_combat_grace_frames_ = 120; // Full 2.0s zero-decay grace!
+            } else if (arrange_combat_grace_frames_ > 0) {
+                --arrange_combat_grace_frames_;
             } else {
-                arrange_fever_ = std::max(0.0, arrange_fever_ - 0.060);
+                arrange_fever_ = std::max(0.0, arrange_fever_ - 0.035);
             }
             if (arrange_fever_ >= 100.0) {
                 arrange_fever_ = 100.0;
                 arrange_break_frames_ = 300; // 5.0 seconds of HYPER BREAK!
                 ev.arrange_break_activated = true;
-                // Convert cancelled bullets into Large Golden Bees/Honeycombs (subtype=2)!
-                const int bc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0, true, 2u);
+                // Difficulty-scaled screen cancel (85/75/65/55%): EVERY cancelled bullet becomes a Golden Honeycomb!
+                const int bc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
+                                                   true, arrange_cancel_pct, 48.0);
                 if (bc > 0) {
                     arrange_cancels_total_ += bc;
                     ev.arrange_cancel_burst += bc;
@@ -2529,11 +3095,11 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
         arrange_extra_firepower = std::min(65, arrange_extra_firepower);
 
-        // 1. Auto-Bomb / Emergency Energy Shield (~15-20% tighter bubble & cooldown so Arrange stays thrilling!)
+        // 1. Auto-Bomb / Emergency Energy Shield (100% cancel in 48px safety bubble + difficulty % outer wave -> Honeycombs!)
         if (arrange_shield_frames_ > 0) {
             --arrange_shield_frames_;
             if (p1_arm_valid) {
-                const int sc = cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 36.0, true, 1u);
+                const int sc = cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 36.0, true, 100, 36.0);
                 if (sc > 0) {
                     arrange_cancels_total_ += sc;
                     ev.arrange_cancel_burst += sc;
@@ -2589,24 +3155,26 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                     used_energy = true;
                 }
                 if (saved) {
-                    // Convert cancelled bullets into collectable Golden Honeycombs (subtype=1)!
-                    const int sc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0, true, 1u);
+                    // 100% guaranteed cancel within 48px of P1 + difficulty % outer screen -> ALL become Golden Honeycombs!
+                    const int sc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
+                                                       true, arrange_cancel_pct, 48.0);
                     arrange_cancels_total_ += sc;
                     ev.arrange_cancel_burst += sc;
-                    arrange_shield_frames_ = 72;  // 1.2s protective bubble (-20% vs old 90f)
-                    arrange_autobomb_cd_ = 150;   // 2.5s cooldown (+25% vs old 120f)
+                    arrange_shield_frames_ = 72;  // 1.2s protective bubble
+                    arrange_autobomb_cd_ = 150;   // 2.5s cooldown
                     ev.arrange_autobomb_triggered = true;
                     ev.arrange_autobomb_used_energy = used_energy;
                 }
             }
         }
 
-        // 2a. Boss Sub-Part / Boss Destruction "Deathtiny" Bullet Cancel -> Golden Bees/Honeycombs!
+        // 2a. Boss Sub-Part / Boss Destruction Bullet Cancel -> 100% of cancelled bullets become Golden Honeycombs!
         const bool part_broken = (tel.boss_active && prev_boss_parts_alive_ > 0 &&
                                   tel.boss_parts_alive < prev_boss_parts_alive_);
         const bool boss_defeated = (prev_boss_active_ && !tel.boss_active && tel.score > prev_score_);
         if (part_broken || boss_defeated) {
-            const int bc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0, true, boss_defeated ? 2u : 1u);
+            const int bc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
+                                               true, boss_defeated ? 100 : arrange_cancel_pct, 48.0);
             if (bc > 0) {
                 arrange_cancels_total_ += bc;
                 ev.arrange_cancel_burst += bc;
@@ -2620,6 +3188,9 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 }
             }
         }
+
+        // 5. Arrange Extra Flying Enemies (+50%/+45%/+40%/+35% flying fighters shooting straight away & non-stop!)
+        tick_arrange_drones(machine, tel, map, cfg, p1_arm_x, p1_arm_y, p1_arm_valid, ev);
     } else {
         arrange_pointblank_ = false;
     }
@@ -2763,19 +3334,22 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
 
         if (heavy_kill_cancel && is_arrange) {
-            // Tighter 145px tactical cancel radius (-17%) + turns cancelled bullets into real Golden Honeycombs!
-            const int bc = cancel_arm7_bullets(machine, !p1_arm_valid, p1_arm_x, p1_arm_y, 145.0, true, 1u);
+            // Difficulty-scaled 145px tactical cancel (85/75/65/55%): 100% of cancelled bullets become Golden Honeycombs!
+            const int bc = cancel_arm7_bullets(machine, !p1_arm_valid, p1_arm_x, p1_arm_y, 145.0,
+                                               true, arrange_cancel_pct, 0.0);
             if (bc > 0) {
                 arrange_cancels_total_ += bc;
                 ev.arrange_cancel_burst += bc;
                 add_arrange_score_bonus(machine, map, std::min<uint64_t>(250000ull, static_cast<uint64_t>(bc) * 5000ull));
             }
             if (arrange_break_frames_ == 0) {
+                arrange_combat_grace_frames_ = 120;
                 arrange_fever_ = std::min(100.0, arrange_fever_ + 12.0);
                 if (arrange_fever_ >= 100.0) {
                     arrange_break_frames_ = 300;
                     ev.arrange_break_activated = true;
-                    const int fc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0, true, 2u);
+                    const int fc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
+                                                       true, arrange_cancel_pct, 48.0);
                     if (fc > 0) {
                         arrange_cancels_total_ += fc;
                         ev.arrange_cancel_burst += fc;

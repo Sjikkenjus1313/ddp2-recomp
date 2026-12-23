@@ -341,18 +341,17 @@ void test_arrange_black_death_label_rules() {
 
         // Energy 2.0x boost: game adds +0x1000 -> Arrange doubles to +0x2000 -> 0x4000
         mach.bus_write32(0x800000u + map.energy_off, 0x3000u);
-        // Simulate respawn (lives 2 -> 1, power dropped to 0 -> recovered to LV3 raw 2!)
+        // Simulate respawn (lives 2 -> 1, power dropped to 0 -> stays MAX LV4 raw 3 & restores MAX 5 bombs!)
         mach.bus_write8(0x800000u + map.power_off, 0u);
         tel.lives = 1;
-        // Advance stage 1 -> 2 -> should refill bombs 2 -> 4!
+        // Advance stage 1 -> 2
         tel.stage = 2;
         // Cross 20M -> should award built-in Arrange 1UP extend!
         tel.score = 21000000ull;
 
         const GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
-        EXPECT(mach.main_ram()[map.power_off] == 2u); // LV3 respawn recovery!
-        EXPECT(mach.main_ram()[map.bombs_off] == 4u); // +2 bombs on stage clear!
-        EXPECT(ev.arrange_bomb_refilled);
+        EXPECT(mach.main_ram()[map.power_off] == 3u); // Permanent LV4 MAX power even after death!
+        EXPECT(mach.main_ram()[map.bombs_off] == 5u); // Full MAX 5 bombs restored on death!
         EXPECT(ev.extend_awarded);
         EXPECT(mach.bus_read32(0x800000u + map.energy_off) == 0x4000u); // 2.0x energy charge!
     }
@@ -1296,36 +1295,61 @@ void test_v14_arrange_mode_mechanics() {
     cfg.difficulty = GameDifficulty::Normal;
     cfg.unlock_stage7_tlb = false; // Arrange MUST auto-unlock Stage 7 Hibachi!
 
-    // 1. Prime run
+    // 0. Verify Arrange difficulty-scaled cancel percentages (85 -> 75 -> 65 -> 55%)
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Easy) == 85);
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Normal) == 75);
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Hard) == 65);
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::VeryHard) == 55);
+
+    auto clear_pool = [&]() {
+        for (uint32_t s = 0; s < 128u; ++s) {
+            arm.arm_write16(kPoolBase + s * kStride, 0u);
+            arm.arm_write16(0x48001500u + s * 16u, 0u);
+        }
+        arm.arm_write16(0x18000002u, 0u);
+        arm.arm_write16(0x18000006u, 0u);
+        arm.arm_write16(0x18000010u, 0u);
+        arm.arm_write16(0x48001F02u, 0u);
+        arm.arm_write16(0x48001F06u, 0u);
+        arm.arm_write16(0x48001F10u, 0u);
+    };
+
+    // 1. Prime run (Permanent MAX Power LV4 right from start!)
+    mach.bus_write8(0x800000u + map.power_off, 0u);
     eng.tick(mach, tel, map, cfg);
+    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 3u);
 
     // 2. Auto-Bomb in Bomb Style: imminent lethal bullet at (104, 112) within 11.5px of P1 (100, 110)
-    //    Cancelled bullets MUST also queue real ARM7 Golden Honeycombs (0x000A 0x0001) at 0x48001F80!
-    arm.arm_write16(0x48001F00u, 0u);
-    write_bullet(0, 104, 112, -960, 0);
-    write_bullet(1, 300, 110, -960, 0);
+    //    100% of cancelled bullets MUST transform DIRECTLY IN-PLACE into real st==5 Golden Honeycombs!
+    write_bullet(0, 104, 112, -960, 0); // inside 48px guaranteed safety bubble -> ALWAYS cancelled!
+    write_bullet(1, 300, 110, -960, 0); // outer screen -> Normal 75% cancels it too (accum 50+75=125 -> cancel!)
     arm.arm_write16(0x18000002u, 2u);
     arm.arm_write16(0x18000006u, 2u);
     GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
     EXPECT(ev.arrange_autobomb_triggered);
     EXPECT(!ev.arrange_autobomb_used_energy);
     EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 2u);
-    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(arm.arm_read16(0x18000006u) == 0u); // Zero st==2 bullets left!
+    EXPECT(arm.arm_read16(0x18000010u) == 2u); // BOTH became st==5 Golden Honeycombs in-place!
+    EXPECT(arm.arm_read16(0x48001F10u) == 2u);
+    EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 5u);
+    EXPECT(arm.arm_read16(kPoolBase + 1u * kStride) == 5u);
+    EXPECT(arm.arm_read16(0x48001500u + 0u * 16u) == 5u); // 68K mirror updated immediately!
     EXPECT(eng.arrange_shield_active());
     EXPECT(eng.honeycombs_spawned() == 2u);
-    EXPECT(arm.arm_read16(0x48001F00u) == 2u);
-    EXPECT(arm.arm_read16(0x48001F80u) == 0x000Au); // Official ARM7 Honeycomb spawn opcode!
-    EXPECT(arm.arm_read16(0x48001F82u) == 0x0001u); // Subtype 1 = Golden Honeycomb
 
-    // While 72-frame protective bubble is active, bullets inside 36px radius are auto-swept!
-    arm.arm_write16(0x48001F00u, 0u);
+    // While 72-frame protective bubble is active, bullets inside 36px radius are 100% turned into Honeycombs!
+    clear_pool();
     write_bullet(2, 120, 110, -960, 0);
     arm.arm_write16(0x18000002u, 1u);
     arm.arm_write16(0x18000006u, 1u);
     eng.tick(mach, tel, map, cfg);
-    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(arm.arm_read16(0x18000006u) == 0u);
+    EXPECT(arm.arm_read16(kPoolBase + 2u * kStride) == 5u);
 
-    // 3. Auto-Shield in Energy Style (after 150-frame cooldown expires): consumes 50% Energy!
+    // 3. Auto-Shield in Energy Style (after 150-frame cooldown expires): consumes 50% Energy & transforms bullet!
+    clear_pool();
+    tel.boss_active = true; // Pause drone spawns while testing deterministic shield/cancel counts
     for (int f = 0; f < 155; ++f) eng.tick(mach, tel, map, cfg);
     EXPECT(!eng.arrange_shield_active());
     tel.is_energy_style = true;
@@ -1334,7 +1358,6 @@ void test_v14_arrange_mode_mechanics() {
     mach.bus_write8(0x800000u + map.bombs_off, 0u);
     mach.bus_write16(0x800000u + map.style_flag_off, 0u); // Energy Style
     mach.bus_write32(0x800000u + map.energy_off, map.energy_max); // 100% Energy
-    arm.arm_write16(0x48001F00u, 0u);
     write_bullet(0, 103, 110, -960, 0);
     arm.arm_write16(0x18000002u, 1u);
     arm.arm_write16(0x18000006u, 1u);
@@ -1342,76 +1365,88 @@ void test_v14_arrange_mode_mechanics() {
     EXPECT(ev.arrange_autobomb_triggered);
     EXPECT(ev.arrange_autobomb_used_energy);
     EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max / 2u); // 50% consumed!
-    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 5u); // Turned directly into Golden Honeycomb!
 
-    // 4. Heavy Enemy / Boss Sub-Part "Deathtiny" Bullet Cancel -> Golden Honeycombs + tighter 145px radius!
+    // 3b. Death in Energy Style MUST refill Energy to 100% AND keep LV4 Power across the full respawn animation!
+    tel.lives = 1;
+    mach.bus_write8(0x800000u + map.power_off, 0u);
+    mach.bus_write32(0x800000u + map.energy_off, 0u);
+    eng.tick(mach, tel, map, cfg);
+    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 3u);
+    EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max);
+    // Simulate game's respawn code zeroing Energy & Power 35 frames later -> respawn lock MUST re-fill both!
+    for (int f = 0; f < 35; ++f) eng.tick(mach, tel, map, cfg);
+    mach.bus_write8(0x800000u + map.power_off, 0u);
+    mach.bus_write32(0x800000u + map.energy_off, 0u);
+    eng.tick(mach, tel, map, cfg);
+    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 3u);
+    EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max);
+    for (int f = 0; f < 50; ++f) eng.tick(mach, tel, map, cfg); // let respawn lock finish
+
+    // 4. Heavy Enemy Bullet Cancel: Difficulty-scaled % (Normal=75%: 4 of 5 nearby cancelled -> ALL 4 become st==5
+    //    Golden Honeycombs; 1 nearby + 1 far remain active st==2 so player can still graze for Energy!)
+    clear_pool();
     const uint32_t ent0 = map.entity_table_off;
     mach.bus_write16(0x800000u + ent0, 1u);
     mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u); // Heavy (>= 1150)
     eng.tick(mach, tel, map, cfg); // spawns & scales +40% -> 2800 HP
-    arm.arm_write16(0x48001F00u, 0u);
-    // 5 bullets at x=260 (visual dist 106.7px <= 145px) + 1 far bullet at x=380 (186.7px > 145px -> spared!)
     for (uint32_t s = 0; s < 5u; ++s) write_bullet(s, 260, static_cast<int16_t>(70 + s * 18), -960, 0);
-    write_bullet(5, 380, 110, -960, 0);
+    write_bullet(5, 380, 110, -960, 0); // far bullet outside 145px radius
     arm.arm_write16(0x18000002u, 6u);
     arm.arm_write16(0x18000006u, 6u);
     const int fever_before_kill = eng.arrange_fever_pct();
     const uint32_t score_bcd_before = mach.bus_read32(0x800000u + map.score_off);
     const uint32_t honey_before_kill = eng.honeycombs_spawned();
-    // Destroy the heavy enemy -> cancels 5 nearby bullets into 5 Golden Honeycombs, spares far bullet!
     mach.bus_write16(0x800000u + ent0, 0u);
     ev = eng.tick(mach, tel, map, cfg);
-    EXPECT(ev.arrange_cancel_burst == 5);
-    EXPECT(arm.arm_read16(0x18000002u) == 1u); // Far bullet outside tightened 145px radius remains active!
-    EXPECT(eng.arrange_cancels_total() >= 5);
-    EXPECT(eng.honeycombs_spawned() == honey_before_kill + 5u);
-    EXPECT(arm.arm_read16(0x48001F00u) == 5u);
-    EXPECT(arm.arm_read16(0x48001F80u) == 0x000Au);
-    EXPECT(arm.arm_read16(0x48001F82u) == 0x0001u);
+    EXPECT(ev.arrange_cancel_burst == 4); // Normal 75% of 5 nearby = 4 cancelled, 1 left for Energy grazing!
+    int near_st5 = 0, near_st2 = 0;
+    for (uint32_t s = 0; s < 5u; ++s) {
+        const uint16_t st = arm.arm_read16(kPoolBase + s * kStride);
+        if (st == 5u) ++near_st5;
+        else if (st == 2u) ++near_st2;
+    }
+    EXPECT(near_st5 == 4 && near_st2 == 1);          // 4 in-place Golden Honeycombs + 1 spared for grazing!
+    EXPECT(arm.arm_read16(kPoolBase + 5u * kStride) == 2u); // Far bullet outside 145px stays active!
+    EXPECT(arm.arm_read16(0x18000010u) == 4u);       // 100% of all 4 cancelled bullets became real st==5 Honeycombs!
+    EXPECT(eng.honeycombs_spawned() == honey_before_kill + 4u);
     EXPECT(eng.arrange_fever_pct() > fever_before_kill);
     EXPECT(mach.bus_read32(0x800000u + map.score_off) > score_bcd_before);
 
-    // Clear the remaining far bullet cleanly
-    arm.arm_write16(kPoolBase + 5u * kStride, 0u);
-    arm.arm_write16(0x18000002u, 0u);
-    arm.arm_write16(0x18000006u, 0u);
+    // 4b. Consistent Fever Meter: scoring keeps Fever from cooling off for 2.0s (120 frames) even in bottom half!
+    clear_pool();
+    tel.boss_active = false;
+    arm.arm_write16(0x18002FA4u, 80u); // Bottom half (NOT point-blank)
+    tel.score += 10000ull;
+    eng.tick(mach, tel, map, cfg);
+    const int fever_locked = eng.arrange_fever_pct();
+    for (int f = 0; f < 60; ++f) eng.tick(mach, tel, map, cfg); // 1.0s pause between waves
+    EXPECT(eng.arrange_fever_pct() >= fever_locked); // Must NOT cool off during active wave combat grace!
 
-    // 5. Point-Blank (+25% firepower & +30% Energy charge) + Dynamic Fever -> 100% HYPER BREAK (Large Golden Bees)!
+    // 5. Point-Blank (+25% firepower) + Dynamic Fever -> 100% HYPER BREAK (in-place Golden Honeycombs!)
+    tel.boss_active = true;
     arm.arm_write16(0x18002FA4u, 220u); // Close-range upper half (x >= 165)!
     arm.arm_write16(0x18002FA6u, 110u);
     eng.tick(mach, tel, map, cfg);
     EXPECT(eng.arrange_pointblank_active());
 
-    // Push Fever to 100% via repeated heavy kills -> triggers 5-second HYPER BREAK + Large Golden Bees (subtype 2)!
     bool break_triggered = false;
-    bool large_bee_queued = false;
     for (int k = 0; k < 10 && !break_triggered; ++k) {
-        arm.arm_write16(0x48001F00u, 0u);
+        clear_pool();
         mach.bus_write16(0x800000u + ent0, 1u);
         mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u);
         eng.tick(mach, tel, map, cfg);
-        write_bullet(0, 260, 100, -960, 0); // inside 145px heavy-kill radius -> Golden Honeycomb (subtype 1)
-        write_bullet(1, 420,  20, -960, 0); // on-screen (<=440) & 160.8px > 145px -> spared for HYPER BREAK Large Golden Bee (subtype 2)!
+        write_bullet(0, 260, 100, -960, 0);
+        write_bullet(1, 420,  20, -960, 0);
         arm.arm_write16(0x18000002u, 2u);
         arm.arm_write16(0x18000006u, 2u);
         mach.bus_write16(0x800000u + ent0, 0u);
         ev = eng.tick(mach, tel, map, cfg);
-        if (ev.arrange_break_activated) {
-            break_triggered = true;
-            // Check queued commands for Large Golden Bee (0x000A 0x0002)!
-            const uint16_t qc = arm.arm_read16(0x48001F00u);
-            for (uint16_t qi = 0; qi < qc; ++qi) {
-                const uint32_t qa = 0x48001F80u + static_cast<uint32_t>(qi) * 24u;
-                if (arm.arm_read16(qa) == 0x000Au && arm.arm_read16(qa + 2u) == 0x0002u) {
-                    large_bee_queued = true;
-                }
-            }
-        }
+        if (ev.arrange_break_activated) break_triggered = true;
     }
     EXPECT(break_triggered);
-    EXPECT(large_bee_queued);
     EXPECT(eng.arrange_break_active());
-    EXPECT(arm.arm_read16(0x18000002u) == 0u);
+    EXPECT(arm.arm_read16(0x18000010u) >= 1u); // Cancelled bullets transformed directly to st==5 Honeycombs!
 
     // During HYPER BREAK + Point-Blank, damage boost (capped at +65%) accelerates enemy melting!
     mach.bus_write16(0x800000u + ent0, 1u);
@@ -1421,6 +1456,39 @@ void test_v14_arrange_mode_mechanics() {
     eng.tick(mach, tel, map, cfg);
     const int32_t hp_after_break = static_cast<int32_t>(mach.bus_read32(0x800000u + ent0 + map.entity_hp_field));
     EXPECT(hp_after_break == 12350); // +65% bonus damage applied!
+
+    // 5b. Arrange Extra Flying Assault Fighters: spawn on stage, fire non-stop real ARM7 bullets straight away,
+    //     render onto native 448x224 framebuffer, and burst into Golden Honeycombs when blasted!
+    {
+        hw::PgmMachine dmach;
+        Ddp2GameplayRulesEngine deng;
+        deng.reset();
+        auto& darm = dmach.prot();
+        darm.arm_write16(0x18002FA4u, 60u);
+        darm.arm_write16(0x18002FA6u, 112u);
+        Ddp2LiveTelemetry dtel = tel;
+        dtel.boss_active = false;
+        GameplayRuleConfig dcfg = cfg;
+        dcfg.difficulty = GameDifficulty::Easy; // +50% extra flying enemies!
+        for (int f = 0; f < 45; ++f) deng.tick(dmach, dtel, map, dcfg);
+        EXPECT(deng.arrange_drones_spawned() >= 1u);
+        EXPECT(deng.has_visible_arrange_drones());
+        EXPECT(deng.extra_bullets_spawned() >= 1u); // Started shooting straight away!
+
+        // Smoke-test native 448x224 Assault Fighter sprite rendering
+        std::vector<uint32_t> fb(448u * 224u, 0u);
+        deng.render_arrange_drones(fb.data());
+        bool drew_pixel = false;
+        for (uint32_t px : fb) if (px != 0u) { drew_pixel = true; break; }
+        EXPECT(drew_pixel);
+
+        // Blast active fighters with bomb -> they explode & drop real st==5 Golden Honeycombs!
+        dcfg.p1_bomb_pressed = true;
+        deng.tick(dmach, dtel, map, dcfg);
+        EXPECT(deng.arrange_drones_killed() >= 1u);
+        EXPECT(deng.honeycombs_spawned() >= 1u);
+        EXPECT(darm.arm_read16(0x18000010u) >= 1u);
+    }
 
     // 6. Stage 7 Hibachi TLB auto-unlock in Arrange Mode (even with unlock_stage7_tlb = false!)
     tel.stage = 6;
