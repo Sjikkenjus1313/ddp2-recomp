@@ -62,7 +62,7 @@ enum class ExtendMode : uint8_t {
 /// High-level Game Mode (works across all 18 ROM versions & 6 regions).
 enum class GameMode : uint8_t {
     Arcade     = 0, // Authentic 2001 IGS Arcade ruleset (Operator / Overdrive / Combined)
-    Arrange    = 1, // Arrange Mode: LV4 MAX Start, 2x Energy, Stage Bomb Refill, +40% Boss HP, Custom WAV OST
+    Arrange    = 1, // Arrange Mode: LV5 MAX Start, Top-Graze Energy, Stage Bomb Refill, +40% Boss HP, Custom WAV OST
     BlackLabel = 2, // Black Label: CAVE-style Maniac Remix, +35% HP, 1.5x Hyper, TLB Unlocked, Auto CAVE Slowdown
     DeathLabel = 3, // Death Label: Extreme Maniac Tier, +65% HP, 2x Hyper, 2-Bomb Start, TLB, Heavy CAVE Slowdown
 };

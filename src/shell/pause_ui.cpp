@@ -393,7 +393,7 @@ void render_pause_menu_v2(uint32_t* buf, const PauseMenuView& v) {
         if (v.game_mode == GameMode::Arrange) {
             char arr_note[96];
             std::snprintf(arr_note, sizeof(arr_note),
-                          "ARRANGE: LV4 Start, 2x Energy, +40%% Boss HP | Custom WAVs: %d/20",
+                          "ARRANGE: LV5 Start, Top-Graze Energy, +40%% Boss HP | Custom WAVs: %d/20",
                           v.arrange_wav_count);
             draw_text_shadow(buf, W, H, body_x + 14, body_y + body_h - 18, arr_note, Theme::kEmerald, 1);
         } else if (v.game_mode == GameMode::BlackLabel || v.game_mode == GameMode::DeathLabel) {

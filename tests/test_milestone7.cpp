@@ -730,12 +730,12 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     EXPECT(!tracker.telemetry().in_game);
 
     // 6. Real Energy Style snapshot verification (0x812602 == 0, 0x815A6E == 0x0101,
-    //    power=3 -> LV4 MAX, bombs byte=0x40 -> 0 bombs in Energy Style, score=30,292,980,
+    //    power=4 -> LV5 MAX (0..4 = 5 levels!), bombs byte=0x40 -> 0 bombs in Energy Style, score=30,292,980,
     //    stage_start_score=18,672,510, indestructible 999,988,800 HP terrain ignored!)
     std::array<uint8_t, 0x20000> eram{};
     write_be16(eram, map.player_active_off, 0x0101u);
     write_be16(eram, map.style_flag_off, 0x0000u); // Energy Style!
-    eram[map.power_off] = 3u;                      // LV4 MAX
+    eram[map.power_off] = 4u;                      // LV5 MAX (raw 0..4 -> LV 1..5!)
     eram[map.bombs_off] = 0x40u;                   // Energy Style internal 64 (NOT bombs)
     eram[map.lives_off] = 2u;                      // 2 reserve lives
     write_be32(eram, map.energy_off, 0x00001340u);
@@ -750,7 +750,8 @@ void test_boss_vitality_energy_blast_and_phase_transition() {
     etracker.init(map, {});
     etracker.update_from_ram(eram, 0, 0, 59.19, true, 100.0);
     EXPECT(etracker.telemetry().in_game);
-    EXPECT(etracker.telemetry().power_level == 4);
+    EXPECT(etracker.telemetry().power_level == 5);
+    EXPECT(etracker.telemetry().power_to_max == 0);
     EXPECT(etracker.telemetry().bombs == 0);
     EXPECT(etracker.telemetry().lives == 2);
     EXPECT(etracker.telemetry().score == 30292980ull);

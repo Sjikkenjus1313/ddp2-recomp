@@ -31,7 +31,7 @@ struct Ddp2RamMap {
     uint32_t hiscore_off = 0;           // 32-bit BE
     uint32_t stage_off = 0;             // 8-bit stage value (+ stage_base -> 1..7)
     int      stage_base = 1;            // Add to raw byte to get 1..7
-    uint32_t power_off = 0;             // 8-bit (0..3 -> Lv 1..4)
+    uint32_t power_off = 0;             // 8-bit (0..4 -> Lv 1..5 MAX)
     uint32_t lives_off = 0;             // 8-bit reserve ships
     uint32_t bombs_off = 0;             // 8-bit (0..5 in Bomb Style; 0x40 in Energy Style)
     uint32_t style_flag_off = 0;        // 16-bit BE (0 = Energy Style, != 0 = Bomb Style)
@@ -84,8 +84,8 @@ struct Ddp2LiveTelemetry {
     uint64_t score = 0;
     uint64_t hiscore = 0;
     int      stage = 1;            // 1..7
-    int      power_level = 1;      // 1..4 (DDP2 has a 4-level shot/laser power system)
-    int      power_to_max = 3;     // 4 - power_level
+    int      power_level = 1;      // 1..5 (DDP2 has a 5-level shot/laser power system: raw 0..4 -> LV 1..5 MAX)
+    int      power_to_max = 4;     // 5 - power_level
     int      lives = 2;            // Reserve ships shown on HUD
     int      bombs = 3;            // Max 5 in Bomb Type
     int      energy_pct = 0;       // 0..100% (Energy Style only; 0 in Bomb Style)
@@ -110,10 +110,11 @@ struct Ddp2LiveTelemetry {
     int      slowdown_pct = 0;     // Live CAVE dynamic slowdown reduction (0..38%)
     int      turbo_pct = 0;        // Live Black/Death Label audio-decoupled turbo (+2..+28%)
 
-    // Live Arrange Mode HUD telemetry (Fever/Hyper Break, Point-Blank, Auto-Shield, Cancels)
+    // Live Arrange Mode HUD telemetry (Fever/Hyper Break, Point-Blank, Top-Graze, Auto-Shield, Cancels)
     int      arrange_fever_pct = 0;
     bool     arrange_break_active = false;
     bool     arrange_pointblank_active = false;
+    bool     arrange_top_graze_active = false;
     bool     arrange_shield_active = false;
     int      arrange_cancels_total = 0;
 };
@@ -177,10 +178,11 @@ public:
     void set_slowdown_pct(int pct) { tel_.slowdown_pct = pct; }
     void set_speed_hud(int slow_pct, int turbo_pct) { tel_.slowdown_pct = slow_pct; tel_.turbo_pct = turbo_pct; }
     void set_arrange_hud(int fever_pct, bool break_active, bool pointblank_active,
-                         bool shield_active, int cancels_total) {
+                         bool shield_active, int cancels_total, bool top_graze_active = false) {
         tel_.arrange_fever_pct = fever_pct;
         tel_.arrange_break_active = break_active;
         tel_.arrange_pointblank_active = pointblank_active;
+        tel_.arrange_top_graze_active = top_graze_active;
         tel_.arrange_shield_active = shield_active;
         tel_.arrange_cancels_total = cancels_total;
     }
@@ -292,6 +294,9 @@ public:
     /// Arrange Mode difficulty-scaled extra native flying-enemy percentage (Easy +50% / Normal +45% / Hard +40% / Very Hard +35%).
     static int arrange_extra_enemy_percent(GameDifficulty diff);
 
+    /// Level Boss Battle magnet & predictive bullet-aiming rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 90%).
+    static int boss_magnet_percent(GameDifficulty diff);
+
     /// Ship-Aware Firepower bonus percentage (+0..+45%) based on FirepowerMode, GameMode,
     /// Fighter IDTYPE (0=Type-A wide, 1=Type-B narrow, 2=Type-C balanced), and target tier.
     static int ship_firepower_bonus_pct(FirepowerMode mode, GameMode gmode,
@@ -307,6 +312,7 @@ public:
     int  arrange_fever_pct() const { return static_cast<int>(arrange_fever_ + 0.5); }
     bool arrange_break_active() const { return arrange_break_frames_ > 0; }
     bool arrange_pointblank_active() const { return arrange_pointblank_; }
+    bool arrange_top_graze_active() const { return arrange_top_graze_frames_ > 0; }
     bool arrange_shield_active() const { return arrange_shield_frames_ > 0; }
     int  arrange_cancels_total() const { return arrange_cancels_total_; }
 
@@ -341,12 +347,13 @@ private:
                                    const GameplayRuleConfig& cfg);
     void tick_arm7_bullet_engine(hw::PgmMachine& machine,
                                  const Ddp2LiveTelemetry& tel,
-                                 const GameplayRuleConfig& cfg);
+                                 const GameplayRuleConfig& cfg,
+                                 bool has_boss_cnpc);
 
     int  cancel_arm7_bullets(hw::PgmMachine& machine, bool full_screen,
                              int16_t cx, int16_t cy, double visual_radius,
                              bool spawn_honeycombs = false, int cancel_pct = 100,
-                             double guaranteed_radius = 0.0);
+                             double guaranteed_radius = 0.0, bool is_boss_fight = false);
     void add_arrange_score_bonus(hw::PgmMachine& machine, const Ddp2RamMap& map, uint64_t bonus_pts);
     void record_pattern_pace(uint32_t rom_def, uint32_t frame);
     uint32_t last_pattern_frame(uint32_t rom_def) const;
@@ -386,7 +393,7 @@ private:
     uint32_t                    honeycombs_spawned_ = 0;
     uint32_t                    bullet_diag_logs_ = 0;
 
-    // Arrange Mode CAVE-inspired mechanics (Auto-Shield, In-Place Honeycomb Cancels, Fever/Hyper Break)
+    // Arrange Mode CAVE-inspired mechanics (Auto-Shield, In-Place Honeycomb Cancels, Fever/Hyper Break, Top-Screen Graze)
     double   arrange_fever_ = 0.0;
     int      arrange_break_frames_ = 0;
     int      arrange_shield_frames_ = 0;
@@ -394,6 +401,7 @@ private:
     int      arrange_respawn_lock_frames_ = 0;
     int      arrange_run_start_lock_frames_ = 0;
     int      arrange_combat_grace_frames_ = 0;
+    int      arrange_top_graze_frames_ = 0;
     bool     arrange_pointblank_ = false;
     int      arrange_cancels_total_ = 0;
     int      prev_chain_hits_ = 0;
@@ -422,6 +430,7 @@ private:
     // Active 1-frame replay overlay/pointer guard (cleared unconditionally in post_frame_cleanup!)
     bool     replay_armed_ = false;
     uint32_t replay_cnpc_base_ = 0u;
+    uint32_t replay_script_start_ = 0u;
     uint32_t replay_rec_addr_ = 0u;
     uint32_t replay_saved_script_ptr_ = 0u;
     uint32_t replay_rom_def_ = 0u;

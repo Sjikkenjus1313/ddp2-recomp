@@ -6,6 +6,7 @@
 #include "ddp2/i18n.h"
 #include "ddp2/launcher_config.h"
 #include "ddp2/pause_ui.h"
+#include "ddp2/practice.h"
 #include "ddp2/qol.h"
 #include "ddp2/scoreboard.h"
 
@@ -335,13 +336,13 @@ void test_arrange_black_death_label_rules() {
         tel.lives = 2;
 
         eng.tick(mach, tel, map, cfg);
-        EXPECT(mach.main_ram()[map.power_off] == 3u); // LV4 MAX on fresh run!
+        EXPECT(mach.main_ram()[map.power_off] == 4u); // LV5 MAX on fresh run!
         const int32_t scaled_boss = static_cast<int32_t>(mach.bus_read32(0x800000u + map.entity_table_off + map.entity_hp_field));
         EXPECT(scaled_boss == 14000); // +40% Boss HP!
 
         // Energy 2.0x boost: game adds +0x1000 -> Arrange doubles to +0x2000 -> 0x4000
         mach.bus_write32(0x800000u + map.energy_off, 0x3000u);
-        // Simulate respawn (lives 2 -> 1, power dropped to 0 -> stays MAX LV4 raw 3 & restores MAX 5 bombs!)
+        // Simulate respawn (lives 2 -> 1, power dropped to 0 -> stays MAX LV5 raw 4 & restores MAX 5 bombs!)
         mach.bus_write8(0x800000u + map.power_off, 0u);
         tel.lives = 1;
         // Advance stage 1 -> 2
@@ -350,7 +351,7 @@ void test_arrange_black_death_label_rules() {
         tel.score = 21000000ull;
 
         const GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
-        EXPECT(mach.main_ram()[map.power_off] == 3u); // Permanent LV4 MAX power even after death!
+        EXPECT(mach.main_ram()[map.power_off] == 4u); // Permanent LV5 MAX power even after death!
         EXPECT(mach.main_ram()[map.bombs_off] == 5u); // Full MAX 5 bombs restored on death!
         EXPECT(ev.extend_awarded);
         EXPECT(mach.bus_read32(0x800000u + map.energy_off) == 0x4000u); // 2.0x energy charge!
@@ -1314,10 +1315,10 @@ void test_v14_arrange_mode_mechanics() {
         arm.arm_write16(0x48001F10u, 0u);
     };
 
-    // 1. Prime run (Permanent MAX Power LV4 right from start!)
+    // 1. Prime run (Permanent MAX Power LV5 raw 4 right from start!)
     mach.bus_write8(0x800000u + map.power_off, 0u);
     eng.tick(mach, tel, map, cfg);
-    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 3u);
+    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 4u);
 
     // 2. Auto-Bomb in Bomb Style: imminent lethal bullet at (104, 112) within 11.5px of P1 (100, 110)
     //    100% of cancelled bullets MUST transform DIRECTLY IN-PLACE into real st==5 Golden Honeycombs!
@@ -1367,19 +1368,19 @@ void test_v14_arrange_mode_mechanics() {
     EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max / 2u); // 50% consumed!
     EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 5u); // Turned directly into Golden Honeycomb!
 
-    // 3b. Death in Energy Style MUST refill Energy to 100% AND keep LV4 Power across the full respawn animation!
+    // 3b. Death in Energy Style MUST refill Energy to 100% AND keep LV5 MAX Power across the full respawn animation!
     tel.lives = 1;
     mach.bus_write8(0x800000u + map.power_off, 0u);
     mach.bus_write32(0x800000u + map.energy_off, 0u);
     eng.tick(mach, tel, map, cfg);
-    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 3u);
+    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 4u);
     EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max);
     // Simulate game's respawn code zeroing Energy & Power 35 frames later -> respawn lock MUST re-fill both!
     for (int f = 0; f < 35; ++f) eng.tick(mach, tel, map, cfg);
-    mach.bus_write8(0x800000u + map.power_off, 0u);
+    mach.bus_write8(0x800000u + map.power_off, 3u); // Even dropping LV5 -> LV4 on death MUST snap right back to LV5 (4)!
     mach.bus_write32(0x800000u + map.energy_off, 0u);
     eng.tick(mach, tel, map, cfg);
-    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 3u);
+    EXPECT(mach.bus_read8(0x800000u + map.power_off) == 4u);
     EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max);
     for (int f = 0; f < 50; ++f) eng.tick(mach, tel, map, cfg); // let respawn lock finish
 
@@ -1604,6 +1605,235 @@ void test_v14_arrange_mode_mechanics() {
     std::cout << "  [PASS] V1.4 Arrange Mode (Auto-Shield, Honeycomb/Bee Conversion, Fever/Hyper Break, Point-Blank, TLB)\n";
 }
 
+// ============================================================================
+// 10. V1.4 Polish: 5-Level Power, Stage 1 Boss Freeze Guard, Top-Screen Graze
+//     Energy Risk-Reward & Level Boss 20/45/70/90% Magnet + Predictive Aiming
+// ============================================================================
+void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
+    // 1. 5-Level Power System (raw 0..4 -> LV 1..5 MAX) + Cross-Version Practice Max Power
+    {
+        for (int ver_i = 0; ver_i < 2; ++ver_i) {
+            const GameVersion ver = (ver_i == 0) ? GameVersion::V102 : GameVersion::V101;
+            const Ddp2RamMap map = default_ddp2_ram_map(ver);
+            std::array<uint8_t, 0x20000> ram{};
+            ram[map.player_active_off] = 0x01u;
+            ram[map.player_active_off + 1u] = 0x01u;
+            Ddp2TelemetryTracker trk;
+            trk.init(map, {});
+            for (uint8_t raw = 0u; raw <= 4u; ++raw) {
+                ram[map.power_off] = raw;
+                trk.update_from_ram(ram, 0, 0, 59.19, true, 100.0);
+                EXPECT(trk.telemetry().power_level == static_cast<int>(raw) + 1);
+                EXPECT(trk.telemetry().power_to_max == 4 - static_cast<int>(raw));
+            }
+            // Verify cross-version practice_apply_max_power writes 4u (LV 5 MAX) to the exact version's offset!
+            hw::PgmMachine pm;
+            const uint32_t anchor = (ver == GameVersion::V102) ? 0x12608u : 0x12606u;
+            pm.bus_write16(0x800000u + anchor, 0x012Cu);
+            pm.bus_write8(0x800000u + map.power_off, 1u);
+            practice_apply_max_power(pm);
+            EXPECT(pm.bus_read8(0x800000u + map.power_off) == 4u);
+        }
+    }
+
+    // 2. Stage 1 Boss Freeze Guard (boss_flag==0, live Boss CNPC layer==0x0000):
+    //    Emergency Guard MUST trim both outer st==2 AND lowest-X st==5 Honeycombs/Bees when occupancy >= 104,
+    //    and cancel_arm7_bullets during boss fights MUST cap st==5 <= 30 while cancelling 100% of targeted bullets!
+    {
+        hw::PgmMachine mach;
+        auto& arm = mach.prot();
+        const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+        constexpr uint32_t kPoolBase = 0x18000090u;
+        constexpr uint32_t kStride   = 0x44u;
+
+        // Populate Stage 1 Boss CNPC at 0x80EFE2 with layer(+0xB0)==0x0000 & HP=120000, while tel.boss_active==false!
+        const uint32_t boss_o = 0x800000u + map.entity_table_off;
+        mach.bus_write16(boss_o + 0x00u, 0x0004u);
+        mach.bus_write16(boss_o + 0xB0u, 0x0000u); // Boss layer!
+        mach.bus_write32(boss_o + 0xC6u, 120000u);
+
+        arm.arm_write16(0x18002FA4u, 120u); // P1 x
+        arm.arm_write16(0x18002FA6u, 112u); // P1 y
+
+        // Fill 110 slots: 40 st==5 Bees (low X = 10..205) + 70 st==2 bullets (some near outer border)
+        for (uint32_t i = 0; i < 40u; ++i) {
+            const uint32_t sa = kPoolBase + i * kStride;
+            arm.arm_write16(sa + 0x00u, 5u);
+            arm.arm_write16(sa + 0x06u, static_cast<uint16_t>(10u + i * 5u));
+            arm.arm_write16(sa + 0x08u, 100u);
+            arm.arm_write16(0x48001500u + i * 16u, 5u);
+        }
+        for (uint32_t i = 40u; i < 110u; ++i) {
+            const uint32_t sa = kPoolBase + i * kStride;
+            arm.arm_write16(sa + 0x00u, 2u);
+            arm.arm_write16(sa + 0x06u, static_cast<uint16_t>((i < 52u) ? 15u : 260u));
+            arm.arm_write16(sa + 0x08u, 112u);
+            arm.arm_write16(sa + 0x10u, static_cast<uint16_t>(-400));
+            arm.arm_write16(sa + 0x12u, 0u);
+            arm.arm_write16(sa + 0x1Au, 0x0200u);
+            arm.arm_write16(0x48001500u + i * 16u, 2u);
+        }
+        arm.arm_write16(0x18000002u, 110u);
+        arm.arm_write16(0x18000006u, 70u);
+        arm.arm_write16(0x18000010u, 40u);
+        arm.arm_write16(0x48001F02u, 110u);
+        arm.arm_write16(0x48001F06u, 70u);
+        arm.arm_write16(0x48001F10u, 40u);
+
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::Arrange;
+        cfg.difficulty = GameDifficulty::Normal;
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.boss_active = false; // Intentionally false (mimics Stage 1 Boss Taisabachi!)
+        tel.lives = 2;
+
+        eng.tick(mach, tel, map, cfg); // Prime
+        eng.tick(mach, tel, map, cfg); // Active frame -> Emergency Guard trims safely below 95!
+        const uint16_t after_all   = arm.arm_read16(0x18000002u);
+        const uint16_t after_honey = arm.arm_read16(0x18000010u);
+        EXPECT(after_all <= 94u);
+        EXPECT(after_honey < 40u); // Lowest-X st==5 Bees were trimmed to prevent 128/128 lockup!
+        EXPECT(arm.arm_read16(0x48001F02u) == after_all);
+        EXPECT(arm.arm_read16(0x48001F10u) == after_honey);
+    }
+
+    // 3. Arrange Mode Top-of-Screen Bullet Graze Risk-Reward Energy Recovery:
+    //    Grazing identical bullets near top of screen (x=390) recovers strictly MORE Energy than at bottom (x=70),
+    //    syncs the Energy HUD pixel byte, and activates the TOP GRAZE! HUD indicator!
+    {
+        auto measure_graze_gain = [](int16_t p1_x, bool& out_top_graze_flag, uint8_t& out_hud_px) -> uint32_t {
+            hw::PgmMachine mach;
+            auto& arm = mach.prot();
+            const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+            mach.bus_write16(0x800000u + map.style_flag_off, 0u); // Energy Style!
+            mach.bus_write8(0x800000u + map.score_off - 0x94u, 0x02u); // Energy HUD active marker
+            mach.bus_write8(0x800000u + map.score_off - 0x91u, 16u);
+            mach.bus_write32(0x800000u + map.energy_off, map.energy_max / 4u); // 25% Energy
+
+            Ddp2GameplayRulesEngine eng;
+            eng.reset();
+            GameplayRuleConfig cfg{};
+            cfg.game_mode = GameMode::Arrange;
+            cfg.difficulty = GameDifficulty::Normal;
+            Ddp2LiveTelemetry tel{};
+            tel.ram_calibrated = true;
+            tel.in_game = true;
+            tel.is_energy_style = true;
+            tel.boss_active = true;
+            tel.lives = 2;
+
+            // Let 15-frame run-start full-energy lock expire cleanly
+            arm.arm_write16(0x18002FA4u, static_cast<uint16_t>(p1_x));
+            arm.arm_write16(0x18002FA6u, 112u);
+            for (int f = 0; f < 20; ++f) eng.tick(mach, tel, map, cfg);
+
+            // Reset Energy to 25% and place 2 close-graze enemy bullets (15px away from P1, safely outside 11.5px autobomb!)
+            const uint32_t start_e = map.energy_max / 4u;
+            mach.bus_write32(0x800000u + map.energy_off, start_e);
+            mach.bus_write8(0x800000u + map.score_off - 0x91u, 16u);
+            for (uint32_t b = 0; b < 2u; ++b) {
+                const uint32_t sa = 0x18000090u + b * 0x44u;
+                arm.arm_write16(sa + 0x00u, 2u);
+                arm.arm_write16(sa + 0x06u, static_cast<uint16_t>(p1_x));
+                arm.arm_write16(sa + 0x08u, static_cast<uint16_t>(112 + (b == 0u ? 15 : -15)));
+                arm.arm_write16(sa + 0x10u, static_cast<uint16_t>(-400));
+                arm.arm_write16(sa + 0x1Au, 0x0200u);
+            }
+            arm.arm_write16(0x18000002u, 2u);
+            arm.arm_write16(0x18000006u, 2u);
+            eng.tick(mach, tel, map, cfg);
+
+            out_top_graze_flag = eng.arrange_top_graze_active();
+            out_hud_px = mach.bus_read8(0x800000u + map.score_off - 0x91u);
+            const uint32_t end_e = mach.bus_read32(0x800000u + map.energy_off);
+            return (end_e > start_e) ? (end_e - start_e) : 0u;
+        };
+
+        bool bot_flag = false, top_flag = false;
+        uint8_t bot_px = 0, top_px = 0;
+        const uint32_t bot_gain = measure_graze_gain(70, bot_flag, bot_px);
+        const uint32_t top_gain = measure_graze_gain(390, top_flag, top_px);
+        EXPECT(bot_gain > 0u);
+        EXPECT(top_gain >= bot_gain * 5u); // Top-of-screen risk-reward recovers drastically faster!
+        EXPECT(!bot_flag);
+        EXPECT(top_flag);                  // TOP GRAZE! HUD indicator lights up near top of screen!
+        EXPECT(top_px > 16u);              // Energy HUD bar pixel byte synced!
+    }
+
+    // 4. Level Boss Battle Magnet & Predictive Aiming: Easy 20%, Normal 45%, Hard 70%, Very Hard 90%!
+    {
+        EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::Easy)     == 20);
+        EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::Normal)   == 45);
+        EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::Hard)     == 70);
+        EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::VeryHard) == 90);
+
+        const GameDifficulty diffs[4] = {
+            GameDifficulty::Easy, GameDifficulty::Normal, GameDifficulty::Hard, GameDifficulty::VeryHard
+        };
+        const int expected_reaimed[4] = { 4, 9, 14, 18 }; // Exact 20%, 45%, 70%, 90% of 20 boss bullets!
+
+        for (int d = 0; d < 4; ++d) {
+            hw::PgmMachine mach;
+            auto& arm = mach.prot();
+            const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+
+            // Active Stage 1 Boss CNPC (layer == 0x0000) with tel.boss_active == false -> still triggers Boss Magnet!
+            const uint32_t boss_o = 0x800000u + map.entity_table_off;
+            mach.bus_write16(boss_o + 0x00u, 0x0004u);
+            mach.bus_write16(boss_o + 0xB0u, 0x0000u);
+            mach.bus_write32(boss_o + 0xC6u, 120000u);
+
+            Ddp2GameplayRulesEngine eng;
+            eng.reset();
+            GameplayRuleConfig cfg{};
+            cfg.game_mode = GameMode::Arrange; // Arrange Mode proves Boss Magnet works even outside Black/Death Label!
+            cfg.difficulty = diffs[d];
+            Ddp2LiveTelemetry tel{};
+            tel.ram_calibrated = true;
+            tel.in_game = true;
+            tel.boss_active = false;
+            tel.lives = 2;
+
+            // Prime P1 motion moving upward in Y (vy > 0) so predictive lead-aiming deflects vy strongly positive!
+            for (int f = 0; f < 5; ++f) {
+                arm.arm_write16(0x18002FA4u, 100u);
+                arm.arm_write16(0x18002FA6u, static_cast<uint16_t>(110 + f * 6));
+                eng.tick(mach, tel, map, cfg);
+            }
+            // Spawn 20 fresh native boss bullets aimed straight left/downward (vx = -600, vy = -400) from (340, 110)
+            // Any bullet selected by Boss Magnet & Prediction will immediately flip to positive vy (leading P1 upward!)
+            for (uint32_t i = 0; i < 20u; ++i) {
+                const uint32_t sa = 0x18000090u + i * 0x44u;
+                arm.arm_write16(sa + 0x00u, 2u);
+                arm.arm_write16(sa + 0x06u, 340u);
+                arm.arm_write16(sa + 0x08u, 110u);
+                arm.arm_write16(sa + 0x10u, static_cast<uint16_t>(-600));
+                arm.arm_write16(sa + 0x12u, static_cast<uint16_t>(-400));
+                arm.arm_write16(sa + 0x14u, static_cast<uint16_t>(-600));
+                arm.arm_write16(sa + 0x16u, static_cast<uint16_t>(-400));
+                arm.arm_write16(sa + 0x18u, 0x9Au);
+                arm.arm_write16(sa + 0x1Au, 0x0260u);
+            }
+            arm.arm_write16(0x18000002u, 20u);
+            arm.arm_write16(0x18000006u, 20u);
+            eng.tick(mach, tel, map, cfg);
+
+            int reaimed_count = 0;
+            for (uint32_t i = 0; i < 20u; ++i) {
+                const int16_t vy = static_cast<int16_t>(arm.arm_read16(0x18000090u + i * 0x44u + 0x12u));
+                if (vy > 0) ++reaimed_count;
+            }
+            EXPECT(reaimed_count == expected_reaimed[d]);
+        }
+    }
+
+    std::cout << "  [PASS] V1.4 Polish (5-Level Power LV1..LV5, Stage 1 Boss Freeze Guard, Top-Screen Graze Energy, Boss 20/45/70/90% Magnet+Lead)\n";
+}
+
 } // namespace
 
 int main() {
@@ -1617,6 +1847,7 @@ int main() {
     test_v14_phase1_tate_triggers_and_energy();
     test_v14_phase2_arm7_bullets_and_firepower();
     test_v14_arrange_mode_mechanics();
+    test_v14_boss_freeze_topgraze_bossmagnet_lv5();
     if (g_failures > 0) {
         std::fprintf(stderr, "[FAIL] Milestone 8 tests had %d failure(s).\n", g_failures);
         return 1;

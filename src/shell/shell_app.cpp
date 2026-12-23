@@ -1223,7 +1223,7 @@ int ShellApp::run() {
                         show_toast("REPLAY PLAYBACK STOPPED", kColAccent);
                     } else {
                         practice_apply_max_power(machine_);
-                        show_toast("SHOT POWER SET TO LV 4 (MAX)", kColGreen);
+                        show_toast("SHOT POWER SET TO LV 5 (MAX)", kColGreen);
                     }
                 } else if (practice_tool_cursor == 2) {
                     practice_refill_bombs_and_energy(machine_);
@@ -2292,7 +2292,8 @@ int ShellApp::run() {
                                     rules_engine.arrange_break_active(),
                                     rules_engine.arrange_pointblank_active(),
                                     rules_engine.arrange_shield_active(),
-                                    rules_engine.arrange_cancels_total());
+                                    rules_engine.arrange_cancels_total(),
+                                    rules_engine.arrange_top_graze_active());
             if (rev.extend_awarded) {
                 show_toast("1UP! BONUS EXTEND AWARDED! (" + std::to_string(rev.new_lives) + " SHIPS)", kColGreen);
             }

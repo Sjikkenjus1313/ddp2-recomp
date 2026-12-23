@@ -104,7 +104,7 @@ void test_replay_and_practice_presets() {
     ddp2::practice_apply_max_power(m);
     ddp2::practice_refill_bombs_and_energy(m);
     ddp2::practice_apply_full_lives(m);
-    DDP2_CHECK(m.main_ram()[0x1260Bu] == 3u);
+    DDP2_CHECK(m.main_ram()[0x1260Bu] == 4u);
     DDP2_CHECK(m.main_ram()[0x1260Fu] == 5u);
     DDP2_CHECK(m.main_ram()[0x15A74u] == 5u);
 
@@ -117,7 +117,7 @@ void test_replay_and_practice_presets() {
     DDP2_CHECK(!scanned[0].captured);
     m.bus_write8(0x81260Bu, 0u);
     DDP2_CHECK(ddp2::load_practice_preset(m, pdir, "ddp2_test", 2));
-    DDP2_CHECK(m.main_ram()[0x1260Bu] == 3u);
+    DDP2_CHECK(m.main_ram()[0x1260Bu] == 4u);
     std::filesystem::remove_all(pdir, ec);
 
     const auto rdir = std::filesystem::temp_directory_path() / "ddp2_m6_replays";

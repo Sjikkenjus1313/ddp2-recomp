@@ -315,18 +315,18 @@ void test_m2_gadgets_and_stage_records() {
     CHECK(tracker.telemetry().score == 150000u);
     CHECK(tracker.telemetry().stage == 1);
     CHECK(tracker.telemetry().power_level == 2);
-    CHECK(tracker.telemetry().power_to_max == 2);
+    CHECK(tracker.telemetry().power_to_max == 3);
     CHECK(tracker.telemetry().bombs == 4);
     CHECK(tracker.telemetry().boss_active);
     CHECK(tracker.telemetry().boss_hp_pct == 100);
 
-    // Damage boss to 1000/4000 -> 25% vitality, pick up 2 power-ups -> MAX (Lv 4)
+    // Damage boss to 1000/4000 -> 25% vitality, pick up 3 power-ups -> MAX (Lv 5, raw 4)
     mach.bus_write16(0x801008u, 1000u);
-    mach.bus_write8(0x801005u, 3u);
+    mach.bus_write8(0x801005u, 4u);
     mach.bus_write32(0x801000u, 250000u);
     tracker.update(mach, 59.2, true);
     CHECK(tracker.telemetry().boss_hp_pct == 25);
-    CHECK(tracker.telemetry().power_level == 4);
+    CHECK(tracker.telemetry().power_level == 5);
     CHECK(tracker.telemetry().power_to_max == 0);
     CHECK(tracker.records().stage_best_score[0] == 250000u);
 
@@ -383,7 +383,7 @@ void test_calibrated_ddp2_v102_telemetry() {
     ram_set32(ram, 0x15A38u, 0x06228590u);
     ram_set32(ram, 0x15A7Eu, 0x05456500u);
     ram[0x15A71u] = 2u; // Stage 2
-    ram[0x1260Bu] = 2u; // Power raw=2 -> LV 3/4 (+1 to MAX)
+    ram[0x1260Bu] = 2u; // Power raw=2 -> LV 3/5 (+2 to MAX)
     ram[0x15A74u] = 2u; // 2 live reserve lives
     ram[0x1260Fu] = 5u; // 5 bombs
     ram_set32(ram, 0x15A20u, 0x00010000u); // 100% energy
@@ -400,7 +400,7 @@ void test_calibrated_ddp2_v102_telemetry() {
     CHECK(tracker.records().current_stage_score == 6228590u - 5456500u);
     CHECK(tracker.telemetry().stage == 2);
     CHECK(tracker.telemetry().power_level == 3);
-    CHECK(tracker.telemetry().power_to_max == 1);
+    CHECK(tracker.telemetry().power_to_max == 2);
     CHECK(tracker.telemetry().lives == 2);
     CHECK(tracker.telemetry().bombs == 5);
     CHECK(!tracker.telemetry().is_energy_style);

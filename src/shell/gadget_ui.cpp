@@ -189,24 +189,25 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
                          Theme::kCyan, 0xFFA4FAFFu, Theme::kCyan);
 
     const bool live_ship = tel.ram_calibrated && tel.in_game;
-    const int plv = live_ship ? tel.power_level : 1;
-    const int pneed = 4 - plv;
-    for (int i = 0; i < 4; ++i) {
-        const int bx = 28 + i * 108;
+    const int plv = live_ship ? std::clamp(tel.power_level, 1, 5) : 1;
+    const int pneed = 5 - plv;
+    static constexpr const char* kPwrLabels[5] = { "LV1", "LV2", "LV3", "LV4", "MAX" };
+    for (int i = 0; i < 5; ++i) {
+        const int bx = 29 + i * 86;
         const bool lit = live_ship && (i < plv);
-        const uint32_t top_c = (i == 3) ? 0xFFFF6878u : ((i == 2) ? 0xFFFFD858u : 0xFF68FFB0u);
-        const uint32_t bot_c = (i == 3) ? 0xFFA81426u : ((i == 2) ? 0xFFA8640Cu : 0xFF14804Au);
-        const uint32_t hi_r  = (i == 3) ? 0xFFFFC8CEu : ((i == 2) ? 0xFFFFF4B8u : 0xFFC0FFE0u);
-        const uint32_t lo_r  = (i == 3) ? 0xFF5A0A12u : ((i == 2) ? 0xFF5A3404u : 0xFF0A4024u);
+        const uint32_t top_c = (i == 4) ? 0xFFFF6878u : ((i >= 2) ? 0xFFFFD858u : 0xFF68FFB0u);
+        const uint32_t bot_c = (i == 4) ? 0xFFA81426u : ((i >= 2) ? 0xFFA8640Cu : 0xFF14804Au);
+        const uint32_t hi_r  = (i == 4) ? 0xFFFFC8CEu : ((i >= 2) ? 0xFFFFF4B8u : 0xFFC0FFE0u);
+        const uint32_t lo_r  = (i == 4) ? 0xFF5A0A12u : ((i >= 2) ? 0xFF5A3404u : 0xFF0A4024u);
         if (lit) {
-            draw_metallic_plate(buf, W, H, bx, 448, 100, 36, top_c, bot_c, hi_r, lo_r, true);
+            draw_metallic_plate(buf, W, H, bx, 448, 78, 36, top_c, bot_c, hi_r, lo_r, true);
         } else {
-            draw_metallic_plate(buf, W, H, bx, 448, 100, 36, 0xFF182C28u, 0xFF0A1614u,
+            draw_metallic_plate(buf, W, H, bx, 448, 78, 36, 0xFF182C28u, 0xFF0A1614u,
                                 0xFF3E4C58u, 0xFF080E12u, false);
         }
-        const char* plbl = (i == 3) ? "MAX" : (i == 2 ? "LV3" : (i == 1 ? "LV2" : "LV1"));
+        const char* plbl = kPwrLabels[i];
         const int pw = measure_hi_text(plbl, HiFontSize::Large);
-        draw_hi_text(buf, W, H, bx + (100 - pw) / 2, 459, plbl,
+        draw_hi_text(buf, W, H, bx + (78 - pw) / 2, 459, plbl,
                      lit ? 0xFFFFFFFFu : Theme::kTextDim,
                      lit ? 0xFFE8F6F2u : Theme::kTextDim, HiFontSize::Large);
     }
@@ -214,9 +215,9 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
     if (live_ship) {
         char ptxt[48];
         if (pneed <= 0) {
-            std::snprintf(ptxt, sizeof(ptxt), "MAX POWER (LV 4/4)  %d HIT", tel.chain_hits);
+            std::snprintf(ptxt, sizeof(ptxt), "MAX POWER (LV 5/5)  %d HIT", tel.chain_hits);
         } else {
-            std::snprintf(ptxt, sizeof(ptxt), "LV %d/4 (+%d TO MAX)   %d HIT", plv, pneed, tel.chain_hits);
+            std::snprintf(ptxt, sizeof(ptxt), "LV %d/5 (+%d TO MAX)   %d HIT", plv, pneed, tel.chain_hits);
         }
         gad_text(buf, W, H, 28, 496, ptxt, (pneed <= 0) ? Theme::kCrimson : Theme::kAmberBright, HiFontSize::Medium);
 
@@ -282,7 +283,7 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
             gad_text(buf, W, H, 232, 623, "BOMB STYLE", Theme::kTextDim, HiFontSize::Medium);
         }
 
-        // Arrange Mode Live FEVER / HYPER BREAK Gauge + Auto-Shield / Point-Blank / Cancel Badge (y: 648..668)
+        // Arrange Mode Live FEVER / HYPER BREAK Gauge + Auto-Shield / Top-Graze / Point-Blank / Cancel Badge (y: 648..668)
         if (game_mode == GameMode::Arrange) {
             const bool brk = tel.arrange_break_active;
             gad_text(buf, W, H, 28, 650, brk ? "BREAK!" : "FEVER",
@@ -297,6 +298,9 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
             if (tel.arrange_shield_active) {
                 std::snprintf(abuf, sizeof(abuf), "SHIELD");
                 acol = Theme::kCyan;
+            } else if (tel.arrange_top_graze_active) {
+                std::snprintf(abuf, sizeof(abuf), "TOP GRAZE!");
+                acol = Theme::kCyan;
             } else if (tel.arrange_pointblank_active) {
                 std::snprintf(abuf, sizeof(abuf), "PB +25%%");
                 acol = Theme::kEmerald;
@@ -308,8 +312,8 @@ void render_left_gadget_panel(uint32_t* buf, const LoadedRomSet& roms,
             gad_text(buf, W, H, std::max(348, W - 32 - aw), 650, abuf, acol, HiFontSize::Medium);
         }
     } else {
-        gad_text(buf, W, H, 28, 504, "DDP2 POWER: 4 LEVELS", Theme::kTextHi, HiFontSize::Medium);
-        gad_text(buf, W, H, 28, 536, "Start LV1 -> +3 'P' = MAX", Theme::kCyan, HiFontSize::Medium);
+        gad_text(buf, W, H, 28, 504, "DDP2 POWER: 5 LEVELS", Theme::kTextHi, HiFontSize::Medium);
+        gad_text(buf, W, H, 28, 536, "Start LV1 -> +4 'P' = MAX", Theme::kCyan, HiFontSize::Medium);
         gad_text(buf, W, H, 28, 576, "Lives, Bombs & Energy", Theme::kTextDim, HiFontSize::Medium);
         gad_text(buf, W, H, 28, 608, "display live during play!", Theme::kTextDim, HiFontSize::Medium);
     }

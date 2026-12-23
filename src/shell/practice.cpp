@@ -10,10 +10,14 @@ namespace {
 
 // Verified DDP2 68000 Main RAM offsets (calibrated from Bomb & Energy Style savestates)
 constexpr uint32_t kAddrInGameActive = 0x815A6Eu; // 0x0101 while P1 is in gameplay (both Bomb & Energy styles)
-constexpr uint32_t kAddrShotPower    = 0x81260Bu; // 0..3 (LV 1..LV 4 MAX)
+constexpr uint32_t kAddrShotPower    = 0x81260Bu; // 0..4 (LV 1..LV 5 MAX; 0x812609 on v1.01/v1.00)
 constexpr uint32_t kAddrBombStock    = 0x81260Fu; // 0..5 in Bomb Style (0x40 in Energy Style)
 constexpr uint32_t kAddrEnergyGauge  = 0x815A20u; // u32 0..0x10000
 constexpr uint32_t kAddrLivesLeft    = 0x815A74u; // u8 live reserve ships (0x815A72 is Fighter IDTYPE!)
+
+uint16_t read_ram_be16(const std::array<uint8_t, 0x20000>& ram, uint32_t off) {
+    return static_cast<uint16_t>((static_cast<uint16_t>(ram[off]) << 8) | ram[off + 1u]);
+}
 
 std::string format_mtime(const std::filesystem::path& p) {
     std::error_code ec;
@@ -102,7 +106,14 @@ bool load_practice_preset(hw::PgmMachine& machine,
 }
 
 void practice_apply_max_power(hw::PgmMachine& machine) {
-    machine.bus_write8(kAddrShotPower, 3u);
+    const auto& ram = machine.main_ram();
+    if (read_ram_be16(ram, 0x12608u) == 0x012Cu) {
+        machine.bus_write8(0x81260Bu, 4u); // v1.02: LV 5 MAX
+    } else if (read_ram_be16(ram, 0x12606u) == 0x012Cu) {
+        machine.bus_write8(0x812609u, 4u); // v1.01 / v1.00: LV 5 MAX
+    } else {
+        machine.bus_write8(kAddrShotPower, 4u);
+    }
 }
 
 void practice_refill_bombs_and_energy(hw::PgmMachine& machine) {
