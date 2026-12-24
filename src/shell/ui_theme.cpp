@@ -1,4 +1,5 @@
 #include "ddp2/ui_theme.h"
+#include "ddp2/cjk_hi_font.h"
 #include "ddp2/igs023_gfx.h"
 #include "ddp2/ui_hi_font.h"
 #include "ddp2/ui_sprites.h"
@@ -434,12 +435,33 @@ void blit_argb_scaled(uint32_t* buf, int w, int h,
 }
 
 namespace {
-bool has_non_ascii(const std::string& s) {
-    for (unsigned char c : s) {
-        if (c >= 0x80u) return true;
+
+uint32_t decode_utf8_next(const std::string& s, size_t& i) {
+    const unsigned char c0 = static_cast<unsigned char>(s[i++]);
+    if (c0 < 0x80u) return c0;
+    if ((c0 & 0xE0u) == 0xC0u && i < s.size()) {
+        const unsigned char c1 = static_cast<unsigned char>(s[i++]);
+        return ((static_cast<uint32_t>(c0 & 0x1Fu) << 6) | static_cast<uint32_t>(c1 & 0x3Fu));
     }
-    return false;
+    if ((c0 & 0xF0u) == 0xE0u && i + 1u < s.size()) {
+        const unsigned char c1 = static_cast<unsigned char>(s[i++]);
+        const unsigned char c2 = static_cast<unsigned char>(s[i++]);
+        return ((static_cast<uint32_t>(c0 & 0x0Fu) << 12) |
+                (static_cast<uint32_t>(c1 & 0x3Fu) << 6) |
+                 static_cast<uint32_t>(c2 & 0x3Fu));
+    }
+    if ((c0 & 0xF8u) == 0xF0u && i + 2u < s.size()) {
+        const unsigned char c1 = static_cast<unsigned char>(s[i++]);
+        const unsigned char c2 = static_cast<unsigned char>(s[i++]);
+        const unsigned char c3 = static_cast<unsigned char>(s[i++]);
+        return ((static_cast<uint32_t>(c0 & 0x07u) << 18) |
+                (static_cast<uint32_t>(c1 & 0x3Fu) << 12) |
+                (static_cast<uint32_t>(c2 & 0x3Fu) << 6) |
+                 static_cast<uint32_t>(c3 & 0x3Fu));
+    }
+    return '?';
 }
+
 struct HiFontAtlasView {
     const HiGlyph* glyphs;
     const uint8_t* alpha;
@@ -466,6 +488,30 @@ HiFontAtlasView get_hi_font_atlas(HiFontSize sz, bool hidpi_2x = false) {
     }
 }
 
+float cjk_hi_scale(HiFontSize sz, bool hidpi_2x) {
+    // Master NotoSansCJK-Bold atlas is 21px (cap_h = 16), matching Small2x 1:1 natively!
+    switch (sz) {
+        case HiFontSize::Small:  return hidpi_2x ? 1.0000f : 0.5000f;
+        case HiFontSize::Medium: return hidpi_2x ? 1.3750f : 0.6875f;
+        case HiFontSize::XLarge: return hidpi_2x ? 1.6250f : 1.1875f;
+        case HiFontSize::Large:
+        default:                 return hidpi_2x ? 1.6250f : 0.8125f;
+    }
+}
+
+int cjk_scaled_advance(uint8_t raw_adv, HiFontSize sz, bool hidpi_2x) {
+    const int adv_1x = std::max(1, static_cast<int>(std::lround(static_cast<float>(raw_adv) * cjk_hi_scale(sz, false))));
+    return hidpi_2x ? (adv_1x * 2) : adv_1x;
+}
+
+inline uint32_t sample_cjk_nibble(const uint8_t* alpha_base, const CjkHiGlyph& g, int sx, int sy) {
+    if (sx < 0 || sx >= static_cast<int>(g.w) || sy < 0 || sy >= static_cast<int>(g.h)) return 0u;
+    const uint32_t idx = static_cast<uint32_t>(sy) * static_cast<uint32_t>(g.w) + static_cast<uint32_t>(sx);
+    const uint8_t byte = alpha_base[g.alpha_offset + (idx >> 1)];
+    const uint32_t nib = ((idx & 1u) == 0u) ? ((byte >> 4) & 0x0Fu) : (byte & 0x0Fu);
+    return nib * 17u; // 0..15 -> exact 0..255
+}
+
 struct HiDpiCmd {
     enum class Kind : uint8_t { Text, Bee, Fighter };
     Kind        kind = Kind::Text;
@@ -481,51 +527,133 @@ struct HiDpiCmd {
 bool g_hidpi_overlay_active = false;
 std::vector<HiDpiCmd> g_hidpi_cmds;
 
-void rasterize_hi_text_direct(uint32_t* buf, int w, int h, int x, int y,
-                              const std::string& text, uint32_t top_col, uint32_t bot_col,
-                              const HiFontAtlasView& f, int sh_off) {
-    const int cap_h = std::max(1, f.cap_h);
-    const int base_y = y - f.cap_top;
+void rasterize_cjk_hi_glyph(uint32_t* buf, int w, int h, int pen_x, int y, int cap_h,
+                            const CjkHiGlyph& g, const uint8_t* alpha_base,
+                            float scale, bool shadow_pass, int sh_off,
+                            uint32_t top_col, uint32_t bot_col) {
+    if (g.w == 0u || g.h == 0u) return;
 
-    // Pass 1: Single tight crisp dark drop shadow
-    int pen_x = x;
-    for (unsigned char c : text) {
-        if (c < 32u || c > 126u) c = '?';
-        const HiGlyph& g = f.glyphs[c - 32u];
-        const uint8_t* src = f.alpha + g.alpha_offset;
+    // Fast 1:1 native path (Small2x = 90% of all menu & About UI text: zero resampling!)
+    if (std::abs(scale - 1.0f) < 0.01f) {
         const int gx0 = pen_x + g.x_off;
-        const int gy0 = base_y + g.y_off;
-        for (int row = 0; row < g.h; ++row) {
-            for (int col = 0; col < g.w; ++col) {
-                const uint32_t a = src[row * g.w + col];
-                if (a < 48u) continue;
-                const uint32_t sa = (a * 225u) >> 8;
-                put_pixel_blend(buf, w, h, gx0 + col + sh_off, gy0 + row + sh_off, (sa << 24) | 0x00030608u);
-            }
-        }
-        pen_x += g.advance;
-    }
-
-    // Pass 2: Contrast-sharpened metallic gradient foreground glyph
-    pen_x = x;
-    for (unsigned char c : text) {
-        if (c < 32u || c > 126u) c = '?';
-        const HiGlyph& g = f.glyphs[c - 32u];
-        const uint8_t* src = f.alpha + g.alpha_offset;
-        const int gx0 = pen_x + g.x_off;
-        const int gy0 = base_y + g.y_off;
-        for (int row = 0; row < g.h; ++row) {
+        const int gy0 = y + g.y_off;
+        for (int row = 0; row < static_cast<int>(g.h); ++row) {
             const int py = gy0 + row;
             const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
             const uint32_t rgb = (top_col == bot_col) ? (top_col & 0x00FFFFFFu)
                                                       : (lerp_color(top_col, bot_col, t) & 0x00FFFFFFu);
-            for (int col = 0; col < g.w; ++col) {
-                const uint32_t a = src[row * g.w + col];
+            for (int col = 0; col < static_cast<int>(g.w); ++col) {
+                const uint32_t a = sample_cjk_nibble(alpha_base, g, col, row);
                 if (a == 0u) continue;
+                if (shadow_pass) {
+                    if (a < 48u) continue;
+                    const uint32_t sa = (a * 225u) >> 8;
+                    put_pixel_blend(buf, w, h, gx0 + col + sh_off, py + sh_off, (sa << 24) | 0x00030608u);
+                } else {
+                    put_pixel_blend(buf, w, h, gx0 + col, py, (a << 24) | rgb);
+                }
+            }
+        }
+        return;
+    }
+
+    // Smooth bilinear-resampled anti-aliased path for 1x M2 Gadgets & Med2x/Large2x headers
+    const int dst_w = std::max(1, static_cast<int>(std::ceil(static_cast<float>(g.w) * scale)));
+    const int dst_h = std::max(1, static_cast<int>(std::ceil(static_cast<float>(g.h) * scale)));
+    const int gx0 = pen_x + static_cast<int>(std::lround(static_cast<float>(g.x_off) * scale));
+    const int gy0 = y + static_cast<int>(std::lround(static_cast<float>(g.y_off) * scale));
+    const bool upscale = (scale > 1.05f);
+
+    for (int row = 0; row < dst_h; ++row) {
+        const float fy = (static_cast<float>(row) + 0.5f) / scale - 0.5f;
+        const int sy0 = static_cast<int>(std::floor(fy));
+        const int sy1 = sy0 + 1;
+        const float wy = fy - static_cast<float>(sy0);
+        const int py = gy0 + row;
+        const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
+        const uint32_t rgb = (top_col == bot_col) ? (top_col & 0x00FFFFFFu)
+                                                  : (lerp_color(top_col, bot_col, t) & 0x00FFFFFFu);
+
+        for (int col = 0; col < dst_w; ++col) {
+            const float fx = (static_cast<float>(col) + 0.5f) / scale - 0.5f;
+            const int sx0 = static_cast<int>(std::floor(fx));
+            const int sx1 = sx0 + 1;
+            const float wx = fx - static_cast<float>(sx0);
+
+            const float a00 = static_cast<float>(sample_cjk_nibble(alpha_base, g, sx0, sy0));
+            const float a10 = static_cast<float>(sample_cjk_nibble(alpha_base, g, sx1, sy0));
+            const float a01 = static_cast<float>(sample_cjk_nibble(alpha_base, g, sx0, sy1));
+            const float a11 = static_cast<float>(sample_cjk_nibble(alpha_base, g, sx1, sy1));
+            float af = (a00 * (1.0f - wx) + a10 * wx) * (1.0f - wy) +
+                       (a01 * (1.0f - wx) + a11 * wx) * wy;
+            if (upscale) {
+                af = std::clamp((af - 14.0f) * 1.12f, 0.0f, 255.0f);
+            }
+            const uint32_t a = static_cast<uint32_t>(std::clamp(af, 0.0f, 255.0f));
+            if (a == 0u) continue;
+            if (shadow_pass) {
+                if (a < 48u) continue;
+                const uint32_t sa = (a * 225u) >> 8;
+                put_pixel_blend(buf, w, h, gx0 + col + sh_off, py + sh_off, (sa << 24) | 0x00030608u);
+            } else {
                 put_pixel_blend(buf, w, h, gx0 + col, py, (a << 24) | rgb);
             }
         }
-        pen_x += g.advance;
+    }
+}
+
+void rasterize_hi_text_direct(uint32_t* buf, int w, int h, int x, int y,
+                              const std::string& text, uint32_t top_col, uint32_t bot_col,
+                              const HiFontAtlasView& f, HiFontSize sz, bool hidpi_2x, int sh_off) {
+    const int cap_h = std::max(1, f.cap_h);
+    const int base_y = y - f.cap_top;
+    const float cjk_sc = cjk_hi_scale(sz, hidpi_2x);
+    const uint8_t* cjk_alpha = cjk_hi_alpha_data();
+
+    // Pass 1: Single tight crisp dark drop shadow (unified across English & CJK!)
+    // Pass 2: Contrast-sharpened metallic gradient foreground glyph (unified across English & CJK!)
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool shadow_pass = (pass == 0);
+        int pen_x = x;
+        size_t idx = 0;
+        while (idx < text.size()) {
+            const uint32_t cp = decode_utf8_next(text, idx);
+            if (cp < 0x80u) {
+                const uint32_t c = (cp >= 32u && cp <= 126u) ? cp : static_cast<uint32_t>('?');
+                const HiGlyph& g = f.glyphs[c - 32u];
+                const uint8_t* src = f.alpha + g.alpha_offset;
+                const int gx0 = pen_x + g.x_off;
+                const int gy0 = base_y + g.y_off;
+                for (int row = 0; row < g.h; ++row) {
+                    const int py = gy0 + row;
+                    const float t = std::clamp(static_cast<float>(py - y) / static_cast<float>(cap_h), 0.0f, 1.0f);
+                    const uint32_t rgb = (top_col == bot_col) ? (top_col & 0x00FFFFFFu)
+                                                              : (lerp_color(top_col, bot_col, t) & 0x00FFFFFFu);
+                    for (int col = 0; col < g.w; ++col) {
+                        const uint32_t a = src[row * g.w + col];
+                        if (a == 0u) continue;
+                        if (shadow_pass) {
+                            if (a < 48u) continue;
+                            const uint32_t sa = (a * 225u) >> 8;
+                            put_pixel_blend(buf, w, h, gx0 + col + sh_off, py + sh_off, (sa << 24) | 0x00030608u);
+                        } else {
+                            put_pixel_blend(buf, w, h, gx0 + col, py, (a << 24) | rgb);
+                        }
+                    }
+                }
+                pen_x += g.advance;
+            } else {
+                const CjkHiGlyph* cg = find_cjk_hi_glyph(cp);
+                if (cg) {
+                    rasterize_cjk_hi_glyph(buf, w, h, pen_x, y, cap_h, *cg, cjk_alpha,
+                                           cjk_sc, shadow_pass, sh_off, top_col, bot_col);
+                    pen_x += cjk_scaled_advance(cg->advance, sz, hidpi_2x);
+                } else {
+                    const HiGlyph& g = f.glyphs['?' - 32u];
+                    pen_x += g.advance;
+                }
+            }
+        }
     }
 }
 } // namespace
@@ -556,7 +684,7 @@ void flush_hidpi_overlay(uint32_t* buf_2x, int w2, int h2) {
         if (cmd.kind == HiDpiCmd::Kind::Text) {
             const HiFontAtlasView f = get_hi_font_atlas(cmd.sz, true);
             rasterize_hi_text_direct(buf_2x, w2, h2, cmd.x * 2, cmd.y * 2,
-                                     cmd.text, cmd.top_col, cmd.bot_col, f, 2);
+                                     cmd.text, cmd.top_col, cmd.bot_col, f, cmd.sz, true, 2);
         } else if (cmd.kind == HiDpiCmd::Kind::Bee) {
             const int dst_sz = std::max(32, (cmd.radius * 2 + 8) * 2);
             blit_argb_scaled(buf_2x, w2, h2, cmd.x * 2 - dst_sz / 2, cmd.y * 2 - dst_sz / 2,
@@ -572,23 +700,27 @@ void flush_hidpi_overlay(uint32_t* buf_2x, int w2, int h2) {
 }
 
 int measure_hi_text(const std::string& text, HiFontSize sz) {
-    if (has_non_ascii(text)) {
-        const int bm_scale = (sz == HiFontSize::XLarge || sz == HiFontSize::Large) ? 2 : 1;
-        return measure_text_argb(text, bm_scale);
-    }
     const HiFontAtlasView f = get_hi_font_atlas(sz, false);
     int total = 0;
-    for (unsigned char c : text) {
-        if (c < 32u || c > 126u) c = '?';
-        total += f.glyphs[c - 32u].advance;
+    size_t idx = 0;
+    while (idx < text.size()) {
+        const uint32_t cp = decode_utf8_next(text, idx);
+        if (cp < 0x80u) {
+            const uint32_t c = (cp >= 32u && cp <= 126u) ? cp : static_cast<uint32_t>('?');
+            total += f.glyphs[c - 32u].advance;
+        } else {
+            const CjkHiGlyph* cg = find_cjk_hi_glyph(cp);
+            if (cg) {
+                total += cjk_scaled_advance(cg->advance, sz, false);
+            } else {
+                total += f.glyphs['?' - 32u].advance;
+            }
+        }
     }
     return total;
 }
 
 int measure_ui_text(const std::string& text, int scale) {
-    if (has_non_ascii(text)) {
-        return measure_text_argb(text, scale);
-    }
     return measure_hi_text(text, (scale >= 2) ? HiFontSize::Large : HiFontSize::Small);
 }
 
@@ -613,12 +745,6 @@ void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
                   const std::string& text, uint32_t top_col, uint32_t bot_col,
                   HiFontSize sz) {
     if (!buf || text.empty()) return;
-    if (has_non_ascii(text)) {
-        const int bm_scale = (sz == HiFontSize::XLarge || sz == HiFontSize::Large) ? 2 : 1;
-        draw_text_argb(buf, w, h, x + bm_scale, y + bm_scale, text, 0xFF040808u, 0, bm_scale);
-        draw_text_argb(buf, w, h, x, y, text, top_col, 0, bm_scale);
-        return;
-    }
 
     if (g_hidpi_overlay_active) {
         HiDpiCmd cmd{};
@@ -635,7 +761,7 @@ void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
 
     const HiFontAtlasView f = get_hi_font_atlas(sz, false);
     const int sh_off = (sz == HiFontSize::XLarge) ? 2 : 1;
-    rasterize_hi_text_direct(buf, w, h, x, y, text, top_col, bot_col, f, sh_off);
+    rasterize_hi_text_direct(buf, w, h, x, y, text, top_col, bot_col, f, sz, false, sh_off);
 }
 
 void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int rh,
@@ -740,12 +866,6 @@ void draw_tactical_card(uint32_t* buf, int w, int h, int x, int y, int rw, int r
 void draw_text_shadow(uint32_t* buf, int w, int h, int x, int y,
                       const std::string& text, uint32_t fg, int scale) {
     if (!buf || text.empty()) return;
-    if (has_non_ascii(text)) {
-        const int off = std::max(1, scale);
-        draw_text_argb(buf, w, h, x + off, y + off, text, 0xFF040808u, 0, scale);
-        draw_text_argb(buf, w, h, x, y, text, fg, 0, scale);
-        return;
-    }
     const HiFontSize fsz = (scale >= 2) ? HiFontSize::Large : HiFontSize::Small;
     draw_hi_text(buf, w, h, x, y, text, fg, fg, fsz);
 }

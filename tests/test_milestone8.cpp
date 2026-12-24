@@ -1,6 +1,7 @@
 #include "ddp2/about_ui.h"
 #include "ddp2/arrange_audio.h"
 #include "ddp2/cjk_glyphs.h"
+#include "ddp2/cjk_hi_font.h"
 #include "ddp2/ddp2_gadgets.h"
 #include "ddp2/gadget_ui.h"
 #include "ddp2/i18n.h"
@@ -9,6 +10,7 @@
 #include "ddp2/practice.h"
 #include "ddp2/qol.h"
 #include "ddp2/scoreboard.h"
+#include "ddp2/ui_theme.h"
 
 #include <algorithm>
 #include <array>
@@ -1315,10 +1317,12 @@ void test_v14_arrange_mode_mechanics() {
         arm.arm_write16(0x48001F10u, 0u);
     };
 
-    // 1. Prime run (Permanent MAX Power LV5 raw 4 right from start!)
+    // 1. Prime run (Permanent MAX Power LV5 raw 4 AND FULL 5/5 Bombs right from start!)
     mach.bus_write8(0x800000u + map.power_off, 0u);
     eng.tick(mach, tel, map, cfg);
     EXPECT(mach.bus_read8(0x800000u + map.power_off) == 4u);
+    EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
+    EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
 
     // 2. Auto-Bomb in Bomb Style: imminent lethal bullet at (104, 112) within 11.5px of P1 (100, 110)
     //    100% of cancelled bullets MUST transform DIRECTLY IN-PLACE into real st==5 Golden Honeycombs!
@@ -1329,7 +1333,7 @@ void test_v14_arrange_mode_mechanics() {
     GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
     EXPECT(ev.arrange_autobomb_triggered);
     EXPECT(!ev.arrange_autobomb_used_energy);
-    EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 2u);
+    EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 4u);
     EXPECT(arm.arm_read16(0x18000006u) == 0u); // Zero st==2 bullets left!
     EXPECT(arm.arm_read16(0x18000010u) == 2u); // BOTH became st==5 Golden Honeycombs in-place!
     EXPECT(arm.arm_read16(0x48001F10u) == 2u);
@@ -1726,10 +1730,10 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
             tel.boss_active = true;
             tel.lives = 2;
 
-            // Let 15-frame run-start full-energy lock expire cleanly
+            // Let 60-frame run-start full-energy lock expire cleanly
             arm.arm_write16(0x18002FA4u, static_cast<uint16_t>(p1_x));
             arm.arm_write16(0x18002FA6u, 112u);
-            for (int f = 0; f < 20; ++f) eng.tick(mach, tel, map, cfg);
+            for (int f = 0; f < 65; ++f) eng.tick(mach, tel, map, cfg);
 
             // Reset Energy to 25% and place 2 close-graze enemy bullets (15px away from P1, safely outside 11.5px autobomb!)
             const uint32_t start_e = map.energy_max / 4u;
@@ -1831,7 +1835,112 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
         }
     }
 
-    std::cout << "  [PASS] V1.4 Polish (5-Level Power LV1..LV5, Stage 1 Boss Freeze Guard, Top-Screen Graze Energy, Boss 20/45/70/90% Magnet+Lead)\n";
+    // 5. Arrange Mode FULL 5/5 Bombs on Fresh Start (60f entry lock), Death (120f respawn lock) & Continue:
+    {
+        hw::PgmMachine mach;
+        const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+        Ddp2GameplayRulesEngine eng;
+        eng.reset();
+        GameplayRuleConfig cfg{};
+        cfg.game_mode = GameMode::Arrange;
+        cfg.difficulty = GameDifficulty::Normal;
+
+        Ddp2LiveTelemetry tel{};
+        tel.ram_calibrated = true;
+        tel.in_game = true;
+        tel.is_energy_style = false;
+        tel.boss_active = true;
+        tel.stage = 1;
+        tel.lives = 2;
+
+        // Fresh run starts with 0 bombs in RAM (ship not yet spawned) -> frame 15 ROM sets 3 bombs -> MUST lock to FULL 5/5!
+        mach.bus_write16(0x800000u + map.style_flag_off, 1u); // Bomb Style
+        mach.bus_write8(0x800000u + map.lives_off, 2u);
+        mach.bus_write8(0x800000u + map.bombs_off, 0u);
+        mach.bus_write8(0x800000u + map.bombs_off + 2u, 0u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+
+        for (int f = 0; f < 15; ++f) eng.tick(mach, tel, map, cfg);
+        // Simulate ROM initializing default 3 bombs at frame 15 of Stage 1 ship entry -> topped straight back to 5/5!
+        mach.bus_write8(0x800000u + map.bombs_off, 3u);
+        mach.bus_write8(0x800000u + map.bombs_off + 2u, 3u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+
+        // Simulate player manually using 1 bomb (5 -> 4) -> releases start lock cleanly (stays 4!)
+        mach.bus_write8(0x800000u + map.bombs_off, 4u);
+        mach.bus_write8(0x800000u + map.bombs_off + 2u, 4u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 4u);
+
+        // Player uses all bombs down to 0, then LOSES A LIFE (lives 2 -> 1 in RAM even if TX lags!)
+        mach.bus_write8(0x800000u + map.bombs_off, 0u);
+        mach.bus_write8(0x800000u + map.bombs_off + 2u, 0u);
+        mach.bus_write8(0x800000u + map.lives_off, 1u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+
+        // Simulate ROM resetting bombs back to default 3 at frame 90 of the respawn animation -> 120f lock keeps FULL 5/5!
+        for (int f = 0; f < 90; ++f) eng.tick(mach, tel, map, cfg);
+        mach.bus_write8(0x800000u + map.bombs_off, 3u);
+        mach.bus_write8(0x800000u + map.bombs_off + 2u, 3u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+    }
+
+    // 6. Unified HiDPI Bold Anti-Aliased CJK Font Atlas & 2x Overlay Rendering (JP / KR / TC / SC):
+    {
+        EXPECT(ui::cjk_hi_glyph_count() == kCjkGlyphCount);
+        EXPECT(ui::cjk_hi_glyph_count() >= 1400u);
+
+        // Verify zero empty HiDPI glyphs across all 1,568 codepoints
+        for (size_t i = 0; i < kCjkGlyphCount; ++i) {
+            const ui::CjkHiGlyph* hg = ui::find_cjk_hi_glyph(kCjkGlyphs[i].codepoint);
+            EXPECT(hg != nullptr);
+            if (hg) {
+                EXPECT(hg->w > 0u && hg->h > 0u && hg->advance > 0u);
+            }
+        }
+
+        // Render mixed CJK + ASCII across all 4 non-English scripts into a 2x HiDPI overlay buffer
+        // and verify smooth anti-aliased multi-level shading (intermediate colors, NOT 1-bit monochrome!)
+        constexpr int kW1 = 360, kH1 = 120;
+        std::vector<uint32_t> fb1(kW1 * kH1, 0xFF0A1412u);
+        std::vector<uint32_t> fb2((kW1 * 2) * (kH1 * 2), 0xFF0A1412u);
+
+        const char* samples[4] = {
+            "ゲーム開始 LV5 火力 200%",
+            "게임 시작 LV5 화력 200%",
+            "開始遊戲 LV5 火力 200%",
+            "开始游戏 LV5 火力 200%",
+        };
+        ui::begin_hidpi_overlay();
+        for (int i = 0; i < 4; ++i) {
+            const int tw = ui::measure_hi_text(samples[i], ui::HiFontSize::Small);
+            EXPECT(tw > 80 && tw < kW1);
+            ui::draw_hi_text(fb1.data(), kW1, kH1, 12, 12 + i * 24, samples[i],
+                             0xFFFFE57Cu, 0xFFFF9818u, (i == 0) ? ui::HiFontSize::Large : ui::HiFontSize::Small);
+        }
+        ui::flush_hidpi_overlay(fb2.data(), kW1 * 2, kH1 * 2);
+
+        int bright_px = 0;
+        int aa_mid_px = 0;
+        for (uint32_t px : fb2) {
+            if (px == 0xFF0A1412u) continue;
+            const int r = static_cast<int>((px >> 16) & 0xFFu);
+            if (r >= 220) ++bright_px;
+            else if (r >= 40 && r <= 200) ++aa_mid_px; // Smooth anti-aliased edge pixels!
+        }
+        EXPECT(bright_px > 500);
+        EXPECT(aa_mid_px > 300); // Confirms true anti-aliased TrueType rendering (NOT 1-bit 8-bit bitmap!)
+    }
+
+    std::cout << "  [PASS] V1.4 Polish (LV5 Power, Stage 1 Boss Freeze Guard, Top-Graze Energy, Boss Magnet, Full Bombs, HiDPI CJK)\n";
 }
 
 } // namespace

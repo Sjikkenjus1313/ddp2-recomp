@@ -93,6 +93,7 @@ add_library(ddp2_hw STATIC
     src/shell/soundtrack.cpp
     src/shell/scoreboard.cpp
     src/shell/i18n.cpp
+    src/shell/cjk_hi_font.cpp
     src/shell/ui_theme.cpp
     src/shell/about_ui.cpp
     src/shell/gadget_ui.cpp

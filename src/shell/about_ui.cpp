@@ -124,7 +124,7 @@ void render_about_game_panel(uint32_t* buf, int w, int h,
     draw_text_shadow(buf, w, h, x + 14, y + 11, about_page_title(page_idx, lang), Theme::kAmberBright, 1);
 
     const std::string nav_hint = tr(StrId::AboutNavHint, lang);
-    const int hint_w = measure_text_argb(nav_hint, 1);
+    const int hint_w = measure_ui_text(nav_hint, 1);
     draw_text_shadow(buf, w, h, x + rw - hint_w - 14, y + 11, nav_hint, Theme::kTextMid, 1);
 
     const int cy = y + hdr_h + 12;

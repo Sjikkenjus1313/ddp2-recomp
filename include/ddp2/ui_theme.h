@@ -63,14 +63,13 @@ enum class HiFontSize {
     XLarge, // ~28px bold (HiDPI 480x960 M2 Sidebar main title & live score)
 };
 
-/// Measure pixel width of text in the embedded anti-aliased UI font (falls back cleanly for non-ASCII UTF-8).
+/// Measure pixel width of text in the unified anti-aliased UI font (LiberationSans-Bold + NotoSansCJK-Bold).
 int measure_hi_text(const std::string& text, HiFontSize sz = HiFontSize::Large);
 
-/// Measure pixel width of text rendered via draw_text_shadow (unified TrueType ASCII + 12x12 CJK fallback).
+/// Measure pixel width of text rendered via draw_text_shadow (unified HiDPI TrueType ASCII + CJK).
 int measure_ui_text(const std::string& text, int scale = 1);
 
-/// Draw crisp, contrast-sharpened, vertically shaded metallic TrueType text with tight 1px drop shadow.
-/// Automatically falls back to the embedded CJK/bitmap font if text contains non-ASCII UTF-8 bytes.
+/// Draw crisp, contrast-sharpened, vertically shaded metallic TrueType text (ASCII + CJK) with tight drop shadow.
 void draw_hi_text(uint32_t* buf, int w, int h, int x, int y,
                   const std::string& text, uint32_t top_col, uint32_t bot_col,
                   HiFontSize sz = HiFontSize::Large);
@@ -95,7 +94,7 @@ void blit_argb_scaled(uint32_t* buf, int w, int h,
 /// Draw a machined metallic steel or golden rivet.
 void draw_steel_rivet(uint32_t* buf, int w, int h, int cx, int cy, bool golden = false);
 
-/// Draw crisp drop-shadowed UI text (unified TrueType ASCII + embedded 12x12 CJK font fallback).
+/// Draw crisp drop-shadowed UI text (unified HiDPI TrueType ASCII + CJK).
 void draw_text_shadow(uint32_t* buf, int w, int h, int x, int y,
                       const std::string& text, uint32_t fg, int scale = 1);
 

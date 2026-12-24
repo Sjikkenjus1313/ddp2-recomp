@@ -366,6 +366,7 @@ private:
     uint64_t prev_score_ = 0;
     int      prev_stage_ = 1;
     int      prev_lives_ = 2;
+    int      prev_raw_lives_ = 2;
     int      peak_stage_ = 1;
     int      peak_chain_ = 0;
     int      extends_awarded_ = 0;

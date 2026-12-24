@@ -1358,6 +1358,7 @@ void Ddp2GameplayRulesEngine::reset() {
     prev_score_ = 0;
     prev_stage_ = 1;
     prev_lives_ = 2;
+    prev_raw_lives_ = 2;
     peak_stage_ = 1;
     peak_chain_ = 0;
     extends_awarded_ = 0;
@@ -2921,10 +2922,13 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
 
     auto apply_arrange_max_bombs = [&]() {
         if (!map.weapon_block_verified || map.bombs_off == 0u) return;
-        const bool style_is_energy = (map.style_flag_off != 0u) &&
-                                     (ram_be16(ram, map.style_flag_off) == 0u);
-        if (style_is_energy || tel.is_energy_style) return;
         const uint8_t cur_b = ram_u8(ram, map.bombs_off);
+        // Energy Style ALWAYS stores 0x40 at bombs_off (and 0x02 at score_off - 0x94).
+        // Never overwrite Energy Style's 0x40 sentinel!
+        if (cur_b == 0x40u) return;
+        const bool energy_hud = (map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x02u);
+        const bool style_zero = (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
+        if (energy_hud || (style_zero && tel.is_energy_style)) return;
         if (cur_b < 5u) {
             machine.bus_write8(0x800000u + map.bombs_off, 5u);
         }
@@ -2967,6 +2971,10 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         clear_arrange_runtime();
         return ev;
     }
+
+    const int cur_raw_lives = (map.p1_block_verified && map.lives_off != 0u)
+                                  ? static_cast<int>(ram_u8(ram, map.lives_off))
+                                  : tel.lives;
 
     // Detect active Boss CNPC entities directly (catches Stage 1 Boss Taisabachi across v100/v101/v102
     // even on frames where native boss_active_off == 0x0000!)
@@ -3015,6 +3023,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         peak_stage_ = tel.stage;
         prev_stage_ = tel.stage;
         prev_lives_ = tel.lives;
+        prev_raw_lives_ = cur_raw_lives;
         peak_chain_ = tel.chain_hits;
         extends_awarded_ = 0;
         prev_energy_raw_ = (map.p1_block_verified && map.energy_off) ? ram_be32(ram, map.energy_off) : 0u;
@@ -3043,17 +3052,23 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             const uint8_t target_reserve = static_cast<uint8_t>(std::clamp(cfg.starting_lives - 1, 0, 8));
             machine.bus_write8(0x800000u + map.lives_off, target_reserve);
             prev_lives_ = static_cast<int>(target_reserve);
+            prev_raw_lives_ = static_cast<int>(target_reserve);
         }
 
-        // ARRANGE MODE: Start fresh run at true MAX Shot Power LV5 (raw 4), FULL Energy (100%), & MAX Bombs!
+        // ARRANGE MODE: Start fresh run at true MAX Shot Power LV5 (raw 4), FULL Energy (100%), & FULL MAX Bombs (5/5)!
         if (is_arrange) {
-            arrange_run_start_lock_frames_ = 15; // Ensures Energy starts 100% full right after ship entry
+            arrange_run_start_lock_frames_ = 60; // Full 1.0s covering Stage 1 ship entry (Energy 100% / Bombs 5/5!)
             arrange_combat_grace_frames_ = 120;
             if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 4u) {
                 machine.bus_write8(0x800000u + map.power_off, 4u);
             }
-            if (tel.is_energy_style || (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u)) {
+            const bool start_energy = tel.is_energy_style ||
+                                      (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u) ||
+                                      (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
+            if (start_energy) {
                 apply_arrange_full_energy();
+            } else {
+                apply_arrange_max_bombs();
             }
         }
         // Recomp Overdrive Novice perk: start fresh run at Power LV 2
@@ -3080,7 +3095,8 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             }
         }
     } else {
-        if (tel.score < prev_score_ && tel.stage >= 2) {
+        const bool continued_midrun = (tel.score < prev_score_ && tel.stage >= 2);
+        if (continued_midrun) {
             // Score reset mid-stage (Continue used)
             used_continue_ = true;
         }
@@ -3099,20 +3115,23 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             for (auto& q : native_replay_queue_) q = PendingNativeEnemyReplay{};
             cnpc_snapshot_valid_ = false;
         }
-        if ((tel.lives < prev_lives_) ||
+        const bool lost_life = (tel.lives < prev_lives_) || (cur_raw_lives < prev_raw_lives_);
+        if (lost_life ||
             (boss_fight_now != prev_boss_active_) ||
             (tel.boss_active && prev_boss_parts_alive_ > 0 && tel.boss_parts_alive < prev_boss_parts_alive_)) {
             for (auto& e : echo_queue_) e = PendingEchoBullet{};
         }
 
-        // ARRANGE MODE Death Respawn Lock: ALWAYS keep true MAX Power (LV5 = raw 4), restore MAX Bombs (5) in Bomb Style,
-        // AND restore FULL Energy (100%) in Energy Style across the full 75-frame respawn animation!
-        if (is_arrange && tel.lives < prev_lives_) {
-            arrange_respawn_lock_frames_ = 75;
+        // ARRANGE MODE Death / Continue Respawn Lock: ALWAYS keep true MAX Power (LV5 = raw 4),
+        // restore FULL MAX Bombs (5/5) in Bomb Style, AND restore FULL Energy (100%) in Energy Style
+        // across the ENTIRE 120-frame (2.0s) explosion + ship-entry respawn sequence!
+        if (is_arrange && (lost_life || continued_midrun)) {
+            arrange_respawn_lock_frames_ = 120;
             if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 4u) {
                 machine.bus_write8(0x800000u + map.power_off, 4u);
             }
             const bool style_is_energy = tel.is_energy_style ||
+                                         (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u) ||
                                          (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
             if (style_is_energy) {
                 apply_arrange_full_energy();
@@ -3163,13 +3182,18 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             machine.bus_write8(0x800000u + map.power_off, 4u);
         }
 
-        // Run-Start & Post-Death Respawn Lock: guarantee LV 5 MAX Power + FULL Energy (Energy Style) / MAX Bombs (Bomb Style)
+        // Run-Start (60f) & Post-Death/Continue Respawn Lock (120f): guarantee LV 5 MAX Power + FULL Energy (100%) / FULL Bombs (5/5)
         const bool style_is_energy = tel.is_energy_style ||
+                                     (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u) ||
                                      (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
         if (arrange_run_start_lock_frames_ > 0) {
             --arrange_run_start_lock_frames_;
             if (style_is_energy) {
                 apply_arrange_full_energy();
+            } else if (map.weapon_block_verified && map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 4u) {
+                arrange_run_start_lock_frames_ = 0; // Player fired a bomb manually: release run-start lock
+            } else {
+                apply_arrange_max_bombs();
             }
         }
         if (arrange_respawn_lock_frames_ > 0) {
@@ -3354,6 +3378,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                                                        true, arrange_cancel_pct, 48.0, boss_fight_now);
                     arrange_cancels_total_ += sc;
                     ev.arrange_cancel_burst += sc;
+                    arrange_run_start_lock_frames_ = 0;
                     arrange_shield_frames_ = 72;  // 1.2s protective bubble
                     arrange_autobomb_cd_ = 150;   // 2.5s cooldown
                     ev.arrange_autobomb_triggered = true;
@@ -3399,6 +3424,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
     prev_score_ = tel.score;
     prev_stage_ = tel.stage;
     prev_lives_ = tel.lives;
+    prev_raw_lives_ = cur_raw_lives;
     prev_chain_hits_ = tel.chain_hits;
     prev_boss_parts_alive_ = tel.boss_parts_alive;
     prev_boss_active_ = boss_fight_now;
