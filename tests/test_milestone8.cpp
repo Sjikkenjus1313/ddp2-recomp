@@ -1298,11 +1298,11 @@ void test_v14_arrange_mode_mechanics() {
     cfg.difficulty = GameDifficulty::Normal;
     cfg.unlock_stage7_tlb = false; // Arrange MUST auto-unlock Stage 7 Hibachi!
 
-    // 0. Verify Arrange difficulty-scaled cancel percentages (85 -> 75 -> 65 -> 55%)
-    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Easy) == 85);
-    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Normal) == 75);
-    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Hard) == 65);
-    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::VeryHard) == 55);
+    // 0. Verify minimal Arrange difficulty-scaled cancel percentages (30 -> 22 -> 15 -> 10%)
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Easy) == 30);
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Normal) == 22);
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::Hard) == 15);
+    EXPECT(Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty::VeryHard) == 10);
 
     auto clear_pool = [&]() {
         for (uint32_t s = 0; s < 128u; ++s) {
@@ -1319,60 +1319,42 @@ void test_v14_arrange_mode_mechanics() {
 
     // 1. Prime run (Permanent MAX Power LV5 raw 4 AND FULL 5/5 Bombs right from start!)
     mach.bus_write8(0x800000u + map.power_off, 0u);
+    mach.bus_write8(0x800000u + map.score_off - 0x94u, 0x01u); // Bomb Style HUD
+    mach.bus_write8(0x800000u + map.score_off - 0x92u, 3u);
+    mach.bus_write8(0x800000u + map.score_off - 0x91u, 3u);
     eng.tick(mach, tel, map, cfg);
     EXPECT(mach.bus_read8(0x800000u + map.power_off) == 4u);
     EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
     EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+    EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 5u);
+    EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x91u) == 5u);
 
-    // 2. Auto-Bomb in Bomb Style: imminent lethal bullet at (104, 112) within 11.5px of P1 (100, 110)
-    //    100% of cancelled bullets MUST transform DIRECTLY IN-PLACE into real st==5 Golden Honeycombs!
-    write_bullet(0, 104, 112, -960, 0); // inside 48px guaranteed safety bubble -> ALWAYS cancelled!
-    write_bullet(1, 300, 110, -960, 0); // outer screen -> Normal 75% cancels it too (accum 50+75=125 -> cancel!)
+    // 2. NO Auto-Bomb / Shield Bubble: an imminent bullet at (104, 112) within 11.5px of P1 (100, 110)
+    //    MUST stay lethal st==2 (player can actually die!) and MUST NOT consume bombs or spawn a shield!
+    write_bullet(0, 104, 112, -960, 0);
+    write_bullet(1, 300, 110, -960, 0);
     arm.arm_write16(0x18000002u, 2u);
     arm.arm_write16(0x18000006u, 2u);
     GameplayRuleEvent ev = eng.tick(mach, tel, map, cfg);
-    EXPECT(ev.arrange_autobomb_triggered);
-    EXPECT(!ev.arrange_autobomb_used_energy);
-    EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 4u);
-    EXPECT(arm.arm_read16(0x18000006u) == 0u); // Zero st==2 bullets left!
-    EXPECT(arm.arm_read16(0x18000010u) == 2u); // BOTH became st==5 Golden Honeycombs in-place!
-    EXPECT(arm.arm_read16(0x48001F10u) == 2u);
-    EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 5u);
-    EXPECT(arm.arm_read16(kPoolBase + 1u * kStride) == 5u);
-    EXPECT(arm.arm_read16(0x48001500u + 0u * 16u) == 5u); // 68K mirror updated immediately!
-    EXPECT(eng.arrange_shield_active());
-    EXPECT(eng.honeycombs_spawned() == 2u);
-
-    // While 72-frame protective bubble is active, bullets inside 36px radius are 100% turned into Honeycombs!
-    clear_pool();
-    write_bullet(2, 120, 110, -960, 0);
-    arm.arm_write16(0x18000002u, 1u);
-    arm.arm_write16(0x18000006u, 1u);
-    eng.tick(mach, tel, map, cfg);
-    EXPECT(arm.arm_read16(0x18000006u) == 0u);
-    EXPECT(arm.arm_read16(kPoolBase + 2u * kStride) == 5u);
-
-    // 3. Auto-Shield in Energy Style (after 150-frame cooldown expires): consumes 50% Energy & transforms bullet!
-    clear_pool();
-    tel.boss_active = true; // Pause drone spawns while testing deterministic shield/cancel counts
-    for (int f = 0; f < 155; ++f) eng.tick(mach, tel, map, cfg);
+    EXPECT(!ev.arrange_autobomb_triggered);
     EXPECT(!eng.arrange_shield_active());
+    EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 5u);
+    EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 2u); // Still lethal!
+    EXPECT(arm.arm_read16(kPoolBase + 1u * kStride) == 2u);
+    EXPECT(eng.honeycombs_spawned() == 0u);
+
+    // 3. Death in Energy Style MUST refill Energy to 100% AND keep LV5 MAX Power across the full respawn animation!
+    clear_pool();
+    tel.boss_active = true;
     tel.is_energy_style = true;
     tel.bombs = 0;
     tel.energy_pct = 100;
-    mach.bus_write8(0x800000u + map.bombs_off, 0u);
-    mach.bus_write16(0x800000u + map.style_flag_off, 0u); // Energy Style
-    mach.bus_write32(0x800000u + map.energy_off, map.energy_max); // 100% Energy
-    write_bullet(0, 103, 110, -960, 0);
-    arm.arm_write16(0x18000002u, 1u);
-    arm.arm_write16(0x18000006u, 1u);
-    ev = eng.tick(mach, tel, map, cfg);
-    EXPECT(ev.arrange_autobomb_triggered);
-    EXPECT(ev.arrange_autobomb_used_energy);
-    EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max / 2u); // 50% consumed!
-    EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 5u); // Turned directly into Golden Honeycomb!
+    mach.bus_write8(0x800000u + map.score_off - 0x94u, 0x02u); // Energy Style HUD
+    mach.bus_write8(0x800000u + map.bombs_off, 0x40u);
+    mach.bus_write16(0x800000u + map.style_flag_off, 0u);
+    mach.bus_write32(0x800000u + map.energy_off, map.energy_max);
+    eng.tick(mach, tel, map, cfg);
 
-    // 3b. Death in Energy Style MUST refill Energy to 100% AND keep LV5 MAX Power across the full respawn animation!
     tel.lives = 1;
     mach.bus_write8(0x800000u + map.power_off, 0u);
     mach.bus_write32(0x800000u + map.energy_off, 0u);
@@ -1386,39 +1368,55 @@ void test_v14_arrange_mode_mechanics() {
     eng.tick(mach, tel, map, cfg);
     EXPECT(mach.bus_read8(0x800000u + map.power_off) == 4u);
     EXPECT(mach.bus_read32(0x800000u + map.energy_off) == map.energy_max);
-    for (int f = 0; f < 50; ++f) eng.tick(mach, tel, map, cfg); // let respawn lock finish
+    for (int f = 0; f < 130; ++f) eng.tick(mach, tel, map, cfg); // let 150f respawn lock finish
 
-    // 4. Heavy Enemy Bullet Cancel: Difficulty-scaled % (Normal=75%: 4 of 5 nearby cancelled -> ALL 4 become st==5
-    //    Golden Honeycombs; 1 nearby + 1 far remain active st==2 so player can still graze for Energy!)
+    // 4. Minimal Midboss-Only Bullet Cancel:
+    //    4a. Medium enemy (HP=2000 < 5000) MUST trigger ZERO bullet cancel!
     clear_pool();
     const uint32_t ent0 = map.entity_table_off;
     mach.bus_write16(0x800000u + ent0, 1u);
-    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u); // Heavy (>= 1150)
-    eng.tick(mach, tel, map, cfg); // spawns & scales +40% -> 2800 HP
-    for (uint32_t s = 0; s < 5u; ++s) write_bullet(s, 260, static_cast<int16_t>(70 + s * 18), -960, 0);
-    write_bullet(5, 380, 110, -960, 0); // far bullet outside 145px radius
-    arm.arm_write16(0x18000002u, 6u);
-    arm.arm_write16(0x18000006u, 6u);
+    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u); // Scaled +40% = 2800 < 5000 -> NO cancel!
+    eng.tick(mach, tel, map, cfg);
+    write_bullet(0, 130, 110, -960, 0);
+    arm.arm_write16(0x18000002u, 1u);
+    arm.arm_write16(0x18000006u, 1u);
+    mach.bus_write16(0x800000u + ent0, 0u);
+    ev = eng.tick(mach, tel, map, cfg);
+    EXPECT(ev.arrange_cancel_burst == 0);
+    EXPECT(arm.arm_read16(kPoolBase + 0u * kStride) == 2u);
+
+    //    4b. True Midboss (HP=6000 >= 5000): minimal 72px local cancel at Normal 22% (2 of 10 nearby -> st==5 Honeycombs;
+    //        8 nearby + outer >72px bullet remain lethal st==2!)
+    clear_pool();
+    mach.bus_write16(0x800000u + ent0, 1u);
+    mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 6000u); // Midboss (>= 5000)
+    eng.tick(mach, tel, map, cfg);
+    for (uint32_t s = 0; s < 10u; ++s) {
+        write_bullet(s, static_cast<int16_t>(130 + (s % 5u) * 8), static_cast<int16_t>(95 + (s / 5u) * 30), -960, 0);
+    }
+    write_bullet(10, 340, 110, -960, 0); // far bullet outside 72px radius
+    arm.arm_write16(0x18000002u, 11u);
+    arm.arm_write16(0x18000006u, 11u);
     const int fever_before_kill = eng.arrange_fever_pct();
     const uint32_t score_bcd_before = mach.bus_read32(0x800000u + map.score_off);
     const uint32_t honey_before_kill = eng.honeycombs_spawned();
     mach.bus_write16(0x800000u + ent0, 0u);
     ev = eng.tick(mach, tel, map, cfg);
-    EXPECT(ev.arrange_cancel_burst == 4); // Normal 75% of 5 nearby = 4 cancelled, 1 left for Energy grazing!
+    EXPECT(ev.arrange_cancel_burst == 2); // Minimal Normal 22% of 10 nearby = 2 cancelled, 8 stay lethal!
     int near_st5 = 0, near_st2 = 0;
-    for (uint32_t s = 0; s < 5u; ++s) {
+    for (uint32_t s = 0; s < 10u; ++s) {
         const uint16_t st = arm.arm_read16(kPoolBase + s * kStride);
         if (st == 5u) ++near_st5;
         else if (st == 2u) ++near_st2;
     }
-    EXPECT(near_st5 == 4 && near_st2 == 1);          // 4 in-place Golden Honeycombs + 1 spared for grazing!
-    EXPECT(arm.arm_read16(kPoolBase + 5u * kStride) == 2u); // Far bullet outside 145px stays active!
-    EXPECT(arm.arm_read16(0x18000010u) == 4u);       // 100% of all 4 cancelled bullets became real st==5 Honeycombs!
-    EXPECT(eng.honeycombs_spawned() == honey_before_kill + 4u);
+    EXPECT(near_st5 == 2 && near_st2 == 8);
+    EXPECT(arm.arm_read16(kPoolBase + 10u * kStride) == 2u); // Far bullet outside 72px untouched!
+    EXPECT(arm.arm_read16(0x18000010u) == 2u);               // 100% of cancelled bullets became st==5 Honeycombs!
+    EXPECT(eng.honeycombs_spawned() == honey_before_kill + 2u);
     EXPECT(eng.arrange_fever_pct() > fever_before_kill);
     EXPECT(mach.bus_read32(0x800000u + map.score_off) > score_bcd_before);
 
-    // 4b. Consistent Fever Meter: scoring keeps Fever from cooling off for 2.0s (120 frames) even in bottom half!
+    // 4c. Consistent Fever Meter: scoring keeps Fever from cooling off for 2.0s (120 frames) even in bottom half!
     clear_pool();
     tel.boss_active = false;
     arm.arm_write16(0x18002FA4u, 80u); // Bottom half (NOT point-blank)
@@ -1428,7 +1426,7 @@ void test_v14_arrange_mode_mechanics() {
     for (int f = 0; f < 60; ++f) eng.tick(mach, tel, map, cfg); // 1.0s pause between waves
     EXPECT(eng.arrange_fever_pct() >= fever_locked); // Must NOT cool off during active wave combat grace!
 
-    // 5. Point-Blank (+25% firepower) + Dynamic Fever -> 100% HYPER BREAK (in-place Golden Honeycombs!)
+    // 5. Point-Blank (+25% firepower) + Dynamic Fever -> 100% HYPER BREAK (minimal 64px local Honeycomb ring!)
     tel.boss_active = true;
     arm.arm_write16(0x18002FA4u, 220u); // Close-range upper half (x >= 165)!
     arm.arm_write16(0x18002FA6u, 110u);
@@ -1436,15 +1434,16 @@ void test_v14_arrange_mode_mechanics() {
     EXPECT(eng.arrange_pointblank_active());
 
     bool break_triggered = false;
-    for (int k = 0; k < 10 && !break_triggered; ++k) {
+    for (int k = 0; k < 12 && !break_triggered; ++k) {
         clear_pool();
         mach.bus_write16(0x800000u + ent0, 1u);
-        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 2000u);
+        mach.bus_write32(0x800000u + ent0 + map.entity_hp_field, 6000u);
         eng.tick(mach, tel, map, cfg);
-        write_bullet(0, 260, 100, -960, 0);
-        write_bullet(1, 420,  20, -960, 0);
-        arm.arm_write16(0x18000002u, 2u);
-        arm.arm_write16(0x18000006u, 2u);
+        for (uint32_t s = 0; s < 5u; ++s) {
+            write_bullet(s, static_cast<int16_t>(240 + s * 6), 110, -960, 0); // inside 64px local ring
+        }
+        arm.arm_write16(0x18000002u, 5u);
+        arm.arm_write16(0x18000006u, 5u);
         mach.bus_write16(0x800000u + ent0, 0u);
         ev = eng.tick(mach, tel, map, cfg);
         if (ev.arrange_break_activated) break_triggered = true;
@@ -1768,17 +1767,17 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
         EXPECT(top_px > 16u);              // Energy HUD bar pixel byte synced!
     }
 
-    // 4. Level Boss Battle Magnet & Predictive Aiming: Easy 20%, Normal 45%, Hard 70%, Very Hard 90%!
+    // 4. Universal Level Boss Battle Magnet & Predictive Aiming: Easy 20%, Normal 45%, Hard 70%, Very Hard 100%!
     {
         EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::Easy)     == 20);
         EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::Normal)   == 45);
         EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::Hard)     == 70);
-        EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::VeryHard) == 90);
+        EXPECT(Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty::VeryHard) == 100);
 
         const GameDifficulty diffs[4] = {
             GameDifficulty::Easy, GameDifficulty::Normal, GameDifficulty::Hard, GameDifficulty::VeryHard
         };
-        const int expected_reaimed[4] = { 4, 9, 14, 18 }; // Exact 20%, 45%, 70%, 90% of 20 boss bullets!
+        const int expected_reaimed[4] = { 4, 9, 14, 20 }; // Exact 20%, 45%, 70%, 100% of 20 boss bullets!
 
         for (int d = 0; d < 4; ++d) {
             hw::PgmMachine mach;
@@ -1794,7 +1793,7 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
             Ddp2GameplayRulesEngine eng;
             eng.reset();
             GameplayRuleConfig cfg{};
-            cfg.game_mode = GameMode::Arrange; // Arrange Mode proves Boss Magnet works even outside Black/Death Label!
+            cfg.game_mode = GameMode::Arrange; // Arrange Mode proves Boss Magnet works outside Black/Death Label too!
             cfg.difficulty = diffs[d];
             Ddp2LiveTelemetry tel{};
             tel.ram_calibrated = true;
@@ -1833,9 +1832,78 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
             }
             EXPECT(reaimed_count == expected_reaimed[d]);
         }
+
+        // 4b. Very Hard 100% Universal Boss Magnet Edge Cases:
+        //     st==4 special boss orb, stationary-bloom delayed launch, wing edge turret (y=2), instant slot reuse,
+        //     AND active in-flight homing curve toward P1 on subsequent ticks!
+        {
+            hw::PgmMachine mach;
+            auto& arm = mach.prot();
+            const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+            const uint32_t boss_o = 0x800000u + map.entity_table_off;
+            mach.bus_write16(boss_o + 0x00u, 0x0004u);
+            mach.bus_write16(boss_o + 0xB0u, 0x0000u);
+            mach.bus_write32(boss_o + 0xC6u, 120000u);
+
+            Ddp2GameplayRulesEngine eng;
+            eng.reset();
+            GameplayRuleConfig cfg{};
+            cfg.game_mode = GameMode::Arcade;
+            cfg.difficulty_mode = DifficultyMode::RecompOverdrive; // Also verify Boss Magnet in Recomp Overdrive!
+            cfg.difficulty = GameDifficulty::VeryHard;
+            Ddp2LiveTelemetry tel{};
+            tel.ram_calibrated = true;
+            tel.in_game = true;
+            tel.boss_active = true;
+            tel.lives = 2;
+
+            arm.arm_write16(0x18002FA4u, 80u);
+            arm.arm_write16(0x18002FA6u, 180u); // P1 at (80, 180)
+            eng.tick(mach, tel, map, cfg);      // Prime
+
+            auto put_slot = [&](uint32_t s, uint16_t st, int16_t x, int16_t y, int16_t vx, int16_t vy) {
+                const uint32_t sa = 0x18000090u + s * 0x44u;
+                arm.arm_write16(sa + 0x00u, st);
+                arm.arm_write16(sa + 0x06u, static_cast<uint16_t>(x));
+                arm.arm_write16(sa + 0x08u, static_cast<uint16_t>(y));
+                arm.arm_write16(sa + 0x10u, static_cast<uint16_t>(vx));
+                arm.arm_write16(sa + 0x12u, static_cast<uint16_t>(vy));
+                arm.arm_write16(sa + 0x14u, static_cast<uint16_t>(vx));
+                arm.arm_write16(sa + 0x16u, static_cast<uint16_t>(vy));
+                arm.arm_write16(sa + 0x1Au, 0x0280u);
+            };
+            put_slot(0, 4u, 320, 60, +900, -400); // st==4 special boss orb shooting away (+X, -Y)!
+            put_slot(1, 2u, 320, 2,  +900, -400); // Wing edge turret (y=2 < 6) shooting away!
+            put_slot(2, 2u, 320, 60, 0,    0);    // Stationary bloom frame (vx=0, vy=0)!
+            arm.arm_write16(0x18000002u, 3u);
+            arm.arm_write16(0x18000006u, 2u);
+            arm.arm_write16(0x1800000Au, 1u);
+            eng.tick(mach, tel, map, cfg);
+
+            // Slot 0 (st==4) and Slot 1 (wing edge) MUST immediately snap straight toward P1 (-X, +Y)!
+            EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 0u * 0x44u + 0x10u)) < -200);
+            EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 0u * 0x44u + 0x12u)) > 200);
+            EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 1u * 0x44u + 0x10u)) < -200);
+            EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 1u * 0x44u + 0x12u)) > 200);
+
+            // Frame 2: Slot 2 launches out of bloom (+800, -300) -> MUST be magnet-pointed immediately!
+            // AND Slot 1 instantly reuses/teleports >44px to (380, 30) with outward velocity -> MUST re-aim!
+            put_slot(2, 2u, 320, 60, +800, -300);
+            put_slot(1, 2u, 380, 30, +800, -300);
+            // Also move P1 down to Y=24 so Slot 0 (st==4) actively curves downward in-flight!
+            const int16_t s0_vy_before = static_cast<int16_t>(arm.arm_read16(0x18000090u + 0u * 0x44u + 0x12u));
+            arm.arm_write16(0x18002FA6u, 24u);
+            eng.tick(mach, tel, map, cfg);
+
+            EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 2u * 0x44u + 0x10u)) < -200); // Delayed launch snapped!
+            EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 1u * 0x44u + 0x10u)) < -200); // Instant reuse snapped!
+            const int16_t s0_vy_after = static_cast<int16_t>(arm.arm_read16(0x18000090u + 0u * 0x44u + 0x12u));
+            EXPECT(s0_vy_after < s0_vy_before - 20); // Active in-flight magnet curve toward P1's new Y=24!
+        }
     }
 
-    // 5. Arrange Mode FULL 5/5 Bombs on Fresh Start (60f entry lock), Death (120f respawn lock) & Continue:
+    // 5. Arrange Mode FULL 5/5 LIVE Bombs (score_off - 0x92 / -0x91 + capacity bytes) on Fresh Start,
+    //    After Using Bombs & Dying, and Across Late ROM Respawn Reset!
     {
         hw::PgmMachine mach;
         const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
@@ -1853,44 +1921,59 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
         tel.stage = 1;
         tel.lives = 2;
 
-        // Fresh run starts with 0 bombs in RAM (ship not yet spawned) -> frame 15 ROM sets 3 bombs -> MUST lock to FULL 5/5!
-        mach.bus_write16(0x800000u + map.style_flag_off, 1u); // Bomb Style
+        // Fresh run starts with 0 bombs in RAM + Bomb Style HUD (score_off - 0x94 == 0x01) -> MUST lock ALL 4 bytes to 5/5!
+        mach.bus_write16(0x800000u + map.style_flag_off, 1u);
         mach.bus_write8(0x800000u + map.lives_off, 2u);
         mach.bus_write8(0x800000u + map.bombs_off, 0u);
         mach.bus_write8(0x800000u + map.bombs_off + 2u, 0u);
+        mach.bus_write8(0x800000u + map.score_off - 0x94u, 0x01u); // Bomb Style HUD header
+        mach.bus_write8(0x800000u + map.score_off - 0x92u, 0u);    // Live bomb stock
+        mach.bus_write8(0x800000u + map.score_off - 0x91u, 0u);    // Live HUD bomb display
         eng.tick(mach, tel, map, cfg);
         EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
         EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x91u) == 5u);
 
         for (int f = 0; f < 15; ++f) eng.tick(mach, tel, map, cfg);
-        // Simulate ROM initializing default 3 bombs at frame 15 of Stage 1 ship entry -> topped straight back to 5/5!
-        mach.bus_write8(0x800000u + map.bombs_off, 3u);
-        mach.bus_write8(0x800000u + map.bombs_off + 2u, 3u);
+        // Simulate ROM initializing default 3 live bombs at frame 15 -> topped straight back to 5/5!
+        mach.bus_write8(0x800000u + map.score_off - 0x92u, 3u);
+        mach.bus_write8(0x800000u + map.score_off - 0x91u, 3u);
         eng.tick(mach, tel, map, cfg);
-        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
-        EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x91u) == 5u);
 
-        // Simulate player manually using 1 bomb (5 -> 4) -> releases start lock cleanly (stays 4!)
-        mach.bus_write8(0x800000u + map.bombs_off, 4u);
-        mach.bus_write8(0x800000u + map.bombs_off + 2u, 4u);
+        // Player manually uses 1 bomb (5 -> 4 in LIVE bomb bytes while capacity bombs_off stays 5!) -> releases start lock cleanly!
+        mach.bus_write8(0x800000u + map.score_off - 0x92u, 4u);
+        mach.bus_write8(0x800000u + map.score_off - 0x91u, 4u);
         eng.tick(mach, tel, map, cfg);
-        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 4u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 4u);
 
-        // Player uses all bombs down to 0, then LOSES A LIFE (lives 2 -> 1 in RAM even if TX lags!)
-        mach.bus_write8(0x800000u + map.bombs_off, 0u);
-        mach.bus_write8(0x800000u + map.bombs_off + 2u, 0u);
+        // Player uses 3 more bombs down to 1 (REAL hardware behavior: bombs_off stays 5, score_off - 0x92/0x91 = 1!),
+        // then LOSES A LIFE (lives 2 -> 1) -> LIVE bomb stock & HUD MUST BOTH restore straight to FULL 5/5!
+        mach.bus_write8(0x800000u + map.score_off - 0x92u, 1u);
+        mach.bus_write8(0x800000u + map.score_off - 0x91u, 1u);
         mach.bus_write8(0x800000u + map.lives_off, 1u);
         eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x91u) == 5u);
         EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
         EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
 
-        // Simulate ROM resetting bombs back to default 3 at frame 90 of the respawn animation -> 120f lock keeps FULL 5/5!
-        for (int f = 0; f < 90; ++f) eng.tick(mach, tel, map, cfg);
-        mach.bus_write8(0x800000u + map.bombs_off, 3u);
-        mach.bus_write8(0x800000u + map.bombs_off + 2u, 3u);
+        // Simulate ROM resetting live bombs back to default 3 at frame 85 of the respawn animation -> 150f lock keeps FULL 5/5!
+        for (int f = 0; f < 85; ++f) eng.tick(mach, tel, map, cfg);
+        mach.bus_write8(0x800000u + map.score_off - 0x92u, 3u);
+        mach.bus_write8(0x800000u + map.score_off - 0x91u, 3u);
         eng.tick(mach, tel, map, cfg);
-        EXPECT(mach.bus_read8(0x800000u + map.bombs_off) == 5u);
-        EXPECT(mach.bus_read8(0x800000u + map.bombs_off + 2u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 5u);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x91u) == 5u);
+
+        // After ship entry completes (frame 100), player manually fires a bomb (5 -> 4) -> lock releases so it stays 4!
+        for (int f = 0; f < 15; ++f) eng.tick(mach, tel, map, cfg);
+        mach.bus_write8(0x800000u + map.score_off - 0x92u, 4u);
+        mach.bus_write8(0x800000u + map.score_off - 0x91u, 4u);
+        eng.tick(mach, tel, map, cfg);
+        EXPECT(mach.bus_read8(0x800000u + map.score_off - 0x92u) == 4u);
     }
 
     // 6. Unified HiDPI Bold Anti-Aliased CJK Font Atlas & 2x Overlay Rendering (JP / KR / TC / SC):

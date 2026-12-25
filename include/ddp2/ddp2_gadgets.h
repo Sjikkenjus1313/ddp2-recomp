@@ -288,13 +288,13 @@ public:
     /// Arrange Mode built-in bonus extend ladder when user ExtendMode is Off (20M / 60M / 120M / 200M).
     static uint64_t next_arrange_extend_threshold(int extends_awarded);
 
-    /// Arrange Mode difficulty-scaled bullet cancel percentage (Easy 85% -> Normal 75% -> Hard 65% -> Very Hard 55%).
+    /// Arrange Mode minimal difficulty-scaled bullet cancel percentage (Easy 30% -> Normal 22% -> Hard 15% -> Very Hard 10%).
     static int arrange_cancel_percent(GameDifficulty diff);
 
     /// Arrange Mode difficulty-scaled extra native flying-enemy percentage (Easy +50% / Normal +45% / Hard +40% / Very Hard +35%).
     static int arrange_extra_enemy_percent(GameDifficulty diff);
 
-    /// Level Boss Battle magnet & predictive bullet-aiming rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 90%).
+    /// Level Boss Battle magnet & predictive bullet-aiming rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 100%).
     static int boss_magnet_percent(GameDifficulty diff);
 
     /// Ship-Aware Firepower bonus percentage (+0..+45%) based on FirepowerMode, GameMode,
@@ -380,6 +380,9 @@ private:
     bool                        arm_pool_primed_ = false;
     std::array<uint16_t, 128>   prev_bullet_state_{};
     std::array<bool, 128>       bullet_cloned_{};
+    std::array<bool, 128>       bullet_boss_tagged_{};
+    std::array<int16_t, 128>    prev_bullet_x_{};
+    std::array<int16_t, 128>    prev_bullet_y_{};
     std::array<uint16_t, 128>   bullet_clone_age_{};
     std::array<uint8_t, 128>    bullet_magnet_frames_{};
     std::array<PendingEchoBullet, 128> echo_queue_{};

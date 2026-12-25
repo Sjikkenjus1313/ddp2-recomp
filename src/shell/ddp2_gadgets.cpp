@@ -1005,10 +1005,13 @@ void Ddp2TelemetryTracker::update_from_ram(const std::array<uint8_t, 0x20000>& r
         if (map_.bombs_off) {
             if (is_energy_style) {
                 tel_.bombs = 0;
+            } else if (map_.score_off >= 0x94u && ram_u8(ram, map_.score_off - 0x94u) == 0x01u) {
+                // Hardware-verified across v1.00/v1.01/v1.02: score_off - 0x92 holds exact LIVE bomb stock (0..5)!
+                tel_.bombs = std::clamp(static_cast<int>(ram_u8(ram, map_.score_off - 0x92u)), 0, 5);
             } else {
                 int b1 = std::clamp(static_cast<int>(ram_u8(ram, map_.bombs_off)), 0, 5);
                 // In live CFIGHTER RAM (preceded by 0x012C at bombs_off-7), bombs_off & bombs_off+2
-                // hold (max, cur) or (cur, max) -> taking min() guarantees cur_bombs <= max_bombs!
+                // hold capacity/respawn bomb count; take min() as fallback before HUD header initializes.
                 if (map_.bombs_off >= 7u && map_.bombs_off + 2u < 0x20000u &&
                     ram_be16(ram, map_.bombs_off - 7u) == 0x012Cu) {
                     const uint8_t raw_b2 = ram_u8(ram, map_.bombs_off + 2u);
@@ -1370,6 +1373,9 @@ void Ddp2GameplayRulesEngine::reset() {
     arm_pool_primed_ = false;
     prev_bullet_state_.fill(0);
     bullet_cloned_.fill(false);
+    bullet_boss_tagged_.fill(false);
+    prev_bullet_x_.fill(0);
+    prev_bullet_y_.fill(0);
     bullet_clone_age_.fill(0);
     bullet_magnet_frames_.fill(0);
     for (auto& e : echo_queue_) e = PendingEchoBullet{};
@@ -1447,8 +1453,8 @@ uint64_t Ddp2GameplayRulesEngine::next_arrange_extend_threshold(int extends_awar
 }
 
 int Ddp2GameplayRulesEngine::arrange_cancel_percent(GameDifficulty diff) {
-    // Higher difficulty leaves slightly more bullets active so players can still graze to build Energy!
-    static constexpr int kCancelPct[4] = { 85, 75, 65, 55 };
+    // Minimal Arrange bullet cancellation so patterns stay lethal & exciting (Easy 30% -> Very Hard 10%)!
+    static constexpr int kCancelPct[4] = { 30, 22, 15, 10 };
     return kCancelPct[std::clamp(static_cast<int>(diff), 0, 3)];
 }
 
@@ -1460,8 +1466,8 @@ int Ddp2GameplayRulesEngine::arrange_extra_enemy_percent(GameDifficulty diff) {
 }
 
 int Ddp2GameplayRulesEngine::boss_magnet_percent(GameDifficulty diff) {
-    // Level Boss Battle Magnet & Predictive Bullet-Aiming Rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 90%)
-    static constexpr int kBossMagPct[4] = { 20, 45, 70, 90 };
+    // Level Boss Battle Magnet & Predictive Bullet-Aiming Rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 100%!)
+    static constexpr int kBossMagPct[4] = { 20, 45, 70, 100 };
     return kBossMagPct[std::clamp(static_cast<int>(diff), 0, 3)];
 }
 
@@ -2066,10 +2072,15 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     const bool is_arrange     = (cfg.game_mode == GameMode::Arrange);
     const bool is_black_label = (cfg.game_mode == GameMode::BlackLabel);
     const bool is_death_label = (cfg.game_mode == GameMode::DeathLabel);
-    if (!tel.in_game || (!is_arrange && !is_black_label && !is_death_label)) {
+    const bool is_overdrive   = (cfg.game_mode == GameMode::Arcade &&
+                                 cfg.difficulty_mode != DifficultyMode::ArcadeOperator);
+    if (!tel.in_game || (!is_arrange && !is_black_label && !is_death_label && !is_overdrive)) {
         arm_pool_primed_ = false;
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
+        bullet_boss_tagged_.fill(false);
+        prev_bullet_x_.fill(0);
+        prev_bullet_y_.fill(0);
         bullet_clone_age_.fill(0);
         bullet_magnet_frames_.fill(0);
         return;
@@ -2185,14 +2196,19 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         out_vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvy)), -1600, 1600));
     };
 
-    // Per-frame gentle in-flight magnet curve rate (rad/frame) for tagged magnet bullets
+    // Per-frame in-flight magnet curve rate (rad/frame) for tagged magnet bullets:
+    // Boss Battles use aggressive homing curves (up to ~4.3 deg/frame on Very Hard!) so boss shots visibly track P1!
     static constexpr double kBlMagnetTurn[4]   = { 0.007, 0.010, 0.013, 0.017 };
     static constexpr double kDlMagnetTurn[4]   = { 0.010, 0.014, 0.0185, 0.0235 };
-    static constexpr double kBossMagnetTurn[4] = { 0.010, 0.015, 0.020, 0.026 };
-    const double base_mag_turn = is_arrange ? 0.0 : (is_death_label ? kDlMagnetTurn[d_idx] : kBlMagnetTurn[d_idx]);
-    const double magnet_turn_rad = boss_hint ? std::max(base_mag_turn, kBossMagnetTurn[d_idx]) : base_mag_turn;
+    static constexpr double kBossMagnetTurn[4] = { 0.022, 0.036, 0.052, 0.075 };
+    const double base_mag_turn = (is_arrange || is_overdrive)
+                                     ? 0.0
+                                     : (is_death_label ? kDlMagnetTurn[d_idx] : kBlMagnetTurn[d_idx]);
+    const double magnet_turn_rad = (boss_hint || prev_boss_active_)
+                                       ? std::max(base_mag_turn, kBossMagnetTurn[d_idx])
+                                       : base_mag_turn;
 
-    // 1. Scan the live 128-slot pool: apply gentle magnet curving to tagged st==2 bullets + enforce st==2 TTL/bounds cleanup.
+    // 1. Scan the live 128-slot pool: apply magnet curving to tagged st==2/st==4 bullets + enforce st==2 TTL/bounds cleanup.
     //    CRITICAL: NEVER despawn or touch st!=2 slots during normal play (only emergency >= 104 guard below may trim
     //    bottom-most st==5 Honeycombs/Bees if Stage 1 Boss bee-flood threatens 128/128 lockup!).
     std::array<uint16_t, kSlotCount> cur_state{};
@@ -2202,64 +2218,85 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     uint32_t actual_st3 = 0;
     uint32_t actual_st4 = 0;
     uint32_t actual_st5 = 0;
+    const bool boss_homing_active = boss_hint || prev_boss_active_;
     for (uint32_t i = 0; i < kSlotCount; ++i) {
         const uint32_t slot_addr = kPoolBase + i * kSlotStride;
         uint16_t st = arm.arm_read16(slot_addr);
-        if (st != 2u) {
+        if (st != 2u && st != 4u) {
             bullet_cloned_[i] = false;
+            bullet_boss_tagged_[i] = false;
             bullet_clone_age_[i] = 0u;
             bullet_magnet_frames_[i] = 0u;
-        } else if (bullet_cloned_[i]) {
-            ++bullet_clone_age_[i];
+        } else {
             const int16_t bx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x06u));
             const int16_t by = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x08u));
-            if (bullet_clone_age_[i] > kMaxCloneAge || bx < -48 || bx > 496 || by < -48 || by > 272) {
-                arm.arm_write16(slot_addr, 0u);
-                arm.arm_write16(kSharePool + i * 16u, 0u);
-                st = 0u;
+            // Catch instant ARM7 slot reuses (without passing through st==0) by state change or >44px teleport!
+            if (prev_bullet_state_[i] != st ||
+                std::abs(static_cast<int>(bx) - static_cast<int>(prev_bullet_x_[i])) > 44 ||
+                std::abs(static_cast<int>(by) - static_cast<int>(prev_bullet_y_[i])) > 44) {
+                bullet_boss_tagged_[i] = false;
+                if (prev_bullet_state_[i] != st) {
+                    bullet_magnet_frames_[i] = 0u;
+                }
+            }
+            prev_bullet_x_[i] = bx;
+            prev_bullet_y_[i] = by;
+
+            if (st != 2u) {
                 bullet_cloned_[i] = false;
                 bullet_clone_age_[i] = 0u;
-                bullet_magnet_frames_[i] = 0u;
+            } else if (bullet_cloned_[i]) {
+                ++bullet_clone_age_[i];
+                if (bullet_clone_age_[i] > kMaxCloneAge || bx < -48 || bx > 496 || by < -48 || by > 272) {
+                    arm.arm_write16(slot_addr, 0u);
+                    arm.arm_write16(kSharePool + i * 16u, 0u);
+                    st = 0u;
+                    bullet_cloned_[i] = false;
+                    bullet_boss_tagged_[i] = false;
+                    bullet_clone_age_[i] = 0u;
+                    bullet_magnet_frames_[i] = 0u;
+                }
             }
-        }
-        if (st == 2u && bullet_magnet_frames_[i] > 0u && magnet_turn_rad > 0.0 && p1_pos_valid) {
-            --bullet_magnet_frames_[i];
-            const int16_t bx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x06u));
-            const int16_t by = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x08u));
-            const double raw_dx = static_cast<double>(p1_x - bx);
-            const double raw_dy = static_cast<double>(p1_y - by);
-            const double vdist = std::hypot(raw_dx / kPgmAspectX, raw_dy);
-            // Fairness cutoff: once within 64px or past the ship, lock dead-straight so dodging stays crisp & fair!
-            if (vdist < 64.0 || bx < p1_x - 10) {
-                bullet_magnet_frames_[i] = 0u;
-            } else {
-                const int16_t vx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x10u));
-                const int16_t vy = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x12u));
-                const double ux = static_cast<double>(vx) / kPgmAspectX;
-                const double uy = static_cast<double>(vy);
-                const double vmag = std::hypot(ux, uy);
-                if (vmag >= 32.0) {
-                    double tdx = raw_dx, tdy = raw_dy, tvdist = vdist;
-                    if (boss_hint) {
-                        compute_aim_vec(bx, by, vmag, true, tdx, tdy, tvdist);
-                    }
-                    const double cur_rad = std::atan2(uy, ux);
-                    const double tgt_rad = std::atan2(tdy, tdx / kPgmAspectX);
-                    double d_rad = tgt_rad - cur_rad;
-                    if (d_rad >  kPi) d_rad -= kTwoPi;
-                    if (d_rad < -kPi) d_rad += kTwoPi;
-                    if (std::isfinite(d_rad)) {
-                        const double step_rad = std::clamp(d_rad, -magnet_turn_rad, magnet_turn_rad);
-                        const double new_rad = cur_rad + step_rad;
-                        const int16_t nvx = static_cast<int16_t>(std::clamp(
-                            static_cast<int>(std::lround(std::cos(new_rad) * vmag * kPgmAspectX)), -2400, 2400));
-                        const int16_t nvy = static_cast<int16_t>(std::clamp(
-                            static_cast<int>(std::lround(std::sin(new_rad) * vmag)), -1600, 1600));
-                        arm.arm_write16(slot_addr + 0x10u, static_cast<uint16_t>(nvx));
-                        arm.arm_write16(slot_addr + 0x12u, static_cast<uint16_t>(nvy));
-                        arm.arm_write16(slot_addr + 0x14u, static_cast<uint16_t>(nvx));
-                        arm.arm_write16(slot_addr + 0x16u, static_cast<uint16_t>(nvy));
-                        arm.arm_write16(slot_addr + 0x18u, vec_to_arm_angle(std::cos(new_rad), std::sin(new_rad)));
+
+            if ((st == 2u || st == 4u) && bullet_magnet_frames_[i] > 0u && magnet_turn_rad > 0.0 && p1_pos_valid) {
+                --bullet_magnet_frames_[i];
+                const double raw_dx = static_cast<double>(p1_x - bx);
+                const double raw_dy = static_cast<double>(p1_y - by);
+                const double vdist = std::hypot(raw_dx / kPgmAspectX, raw_dy);
+                const double cutoff_dist = boss_homing_active ? 36.0 : 64.0;
+                const bool passed_stage_ship = (!boss_homing_active && bx < p1_x - 10);
+                // Fairness cutoff: lock dead-straight inside the final 36px (boss) / 64px (stage) dodge window!
+                if (vdist < cutoff_dist || passed_stage_ship) {
+                    bullet_magnet_frames_[i] = 0u;
+                } else {
+                    const int16_t vx = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x10u));
+                    const int16_t vy = static_cast<int16_t>(arm.arm_read16(slot_addr + 0x12u));
+                    const double ux = static_cast<double>(vx) / kPgmAspectX;
+                    const double uy = static_cast<double>(vy);
+                    const double vmag = std::hypot(ux, uy);
+                    if (vmag >= 32.0) {
+                        double tdx = raw_dx, tdy = raw_dy, tvdist = vdist;
+                        if (boss_homing_active || is_death_label) {
+                            compute_aim_vec(bx, by, vmag, true, tdx, tdy, tvdist);
+                        }
+                        const double cur_rad = std::atan2(uy, ux);
+                        const double tgt_rad = std::atan2(tdy, tdx / kPgmAspectX);
+                        double d_rad = tgt_rad - cur_rad;
+                        if (d_rad >  kPi) d_rad -= kTwoPi;
+                        if (d_rad < -kPi) d_rad += kTwoPi;
+                        if (std::isfinite(d_rad)) {
+                            const double step_rad = std::clamp(d_rad, -magnet_turn_rad, magnet_turn_rad);
+                            const double new_rad = cur_rad + step_rad;
+                            const int16_t nvx = static_cast<int16_t>(std::clamp(
+                                static_cast<int>(std::lround(std::cos(new_rad) * vmag * kPgmAspectX)), -2400, 2400));
+                            const int16_t nvy = static_cast<int16_t>(std::clamp(
+                                static_cast<int>(std::lround(std::sin(new_rad) * vmag)), -1600, 1600));
+                            arm.arm_write16(slot_addr + 0x10u, static_cast<uint16_t>(nvx));
+                            arm.arm_write16(slot_addr + 0x12u, static_cast<uint16_t>(nvy));
+                            arm.arm_write16(slot_addr + 0x14u, static_cast<uint16_t>(nvx));
+                            arm.arm_write16(slot_addr + 0x16u, static_cast<uint16_t>(nvy));
+                            arm.arm_write16(slot_addr + 0x18u, vec_to_arm_angle(std::cos(new_rad), std::sin(new_rad)));
+                        }
                     }
                 }
             }
@@ -2444,6 +2481,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
         bullet_magnet_frames_.fill(0);
+        bullet_boss_tagged_.fill(false);
         for (auto& e : echo_queue_) e = PendingEchoBullet{};
         arm_pool_primed_ = true;
         return;
@@ -2488,7 +2526,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     // 3. Drain High-Cadence Multi-Wave Echo Queue (Black Label 200-300% / Death Label 300-400% fire rate!)
     //    Fires crisp staggered follow-up shots from the enemy's firing origin 6..24 frames after each native
     //    volley (keeping bullet speed & count per shot unchanged while multiplying enemy firing cadence!).
-    if (!is_arrange) {
+    if (!is_arrange && !is_overdrive) {
         const uint32_t max_echoes_frame = boss_or_special ? 4u : 12u;
         uint32_t echoes_fired = 0u;
         for (auto& e : echo_queue_) {
@@ -2541,7 +2579,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         }
     }
 
-    for (uint32_t i = 0; i < kSlotCount; ++i) {
+    for (uint32_t i = 0; !is_overdrive && i < kSlotCount; ++i) {
         // Trigger ONLY on freshly spawned native standard enemy bullets (0 -> 2, never our own clones!)
         if (prev_bullet_state_[i] != 0u || cur_state[i] != 2u || bullet_cloned_[i]) continue;
 
@@ -2674,34 +2712,10 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         // Death Label alternates ~50% direct aimed snipers + ~50% predictive lead-intercept snipers (pincer trap!)
         const bool use_predictive_lead = is_death_label && ((serial & 1u) == 1u);
 
-        // Level Boss Battle Magnet & Predictive Aiming Boost (ZERO extra ARM7 slots!):
-        // Exact difficulty-scaled probability on ALL fresh boss bullets (Arrange, Black Label & Death Label):
-        // Easy 20% (4/20) / Normal 45% (9/20) / Hard 70% (14/20) / Very Hard 90% (18/20)!
-        static constexpr uint8_t kBossMagTtl[4] = { 26u, 36u, 46u, 56u };
-        const uint32_t boss_mag_k = static_cast<uint32_t>(boss_magnet_percent(cfg.difficulty) / 5);
-        const bool boss_wants_mag = boss_or_special && p1_pos_valid && (raw_vdist >= 56.0) && (x > p1_x + 16) &&
-                                    (((serial * boss_mag_k) % 20u) < boss_mag_k);
-        if (boss_wants_mag) {
-            const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02)
-                                                  : (is_black_label ? (1.03 + d_idx * 0.015) : (1.02 + d_idx * 0.01));
-            const double vmag = std::hypot(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
-            double adx = 0.0, ady = 0.0, avdist = 0.0;
-            compute_aim_vec(x, y, vmag * aim_mul, true, adx, ady, avdist);
-            if (avdist >= 24.0) {
-                const double k_scale = (vmag * aim_mul) / avdist;
-                const int16_t bvx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(adx * k_scale)), -2400, 2400));
-                const int16_t bvy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(ady * k_scale)), -1600, 1600));
-                // Subtle +/- 3.5 deg deterministic micro-fan keeps dense boss bursts readable instead of stacking on 1 pixel
-                const double micro_fan = static_cast<double>(static_cast<int>(serial % 5u) - 2) * 2.5;
-                rotate_scale_vec(bvx, bvy, micro_fan, 1.0, mvx, mvy);
-                mang = vec_to_arm_angle(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
-                bullet_magnet_frames_[i] = std::max(magnet_ttl, kBossMagTtl[d_idx]);
-            }
-        }
         // Zero-Slot Dense-Pool Magnet Conversion: when non-boss pool is already dense (>= safe_cap),
         // re-aim selected native bullets directly (or predictively in Death Label!) at P1 in-place.
-        else if (!is_arrange && (actual_all + pending_cmds) >= safe_cap && can_aim_p1 &&
-                 (is_death_label ? ((serial % 4u) != 3u) : ((serial & 1u) == 0u))) {
+        if (!boss_or_special && !is_arrange && (actual_all + pending_cmds) >= safe_cap && can_aim_p1 &&
+            (is_death_label ? ((serial % 4u) != 3u) : ((serial & 1u) == 0u))) {
             const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02) : (1.03 + d_idx * 0.015);
             const double vmag = std::hypot(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
             double adx = 0.0, ady = 0.0, avdist = 0.0;
@@ -2807,12 +2821,71 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
 
             cur_state[static_cast<size_t>(dst)] = 2u;
             bullet_cloned_[static_cast<size_t>(dst)] = true;
+            bullet_boss_tagged_[static_cast<size_t>(dst)] = false;
             bullet_clone_age_[static_cast<size_t>(dst)] = 1u;
             bullet_magnet_frames_[static_cast<size_t>(dst)] = clone_mag;
             ++actual_all;
             ++actual_std;
             ++spawned_this_frame;
             ++extra_bullets_spawned_;
+        }
+    }
+
+    // 4. Universal Level Boss Battle Magnet & Predictive Aiming Pass (ZERO extra ARM7 slots!):
+    //    Catches 100% of ALL active boss projectiles (both st==2 standard AND st==4 special boss orbs,
+    //    including delayed-launch bloom bullets, edge/wing turrets, instant slot reuses, and boss clones!).
+    //    Exact difficulty-scaled rate: Easy 20% / Normal 45% / Hard 70% / Very Hard 100%!
+    if (boss_or_special && p1_pos_valid) {
+        static constexpr uint8_t kBossMagTtl[4] = { 45u, 65u, 90u, 140u };
+        const uint32_t boss_mag_k = static_cast<uint32_t>(boss_magnet_percent(cfg.difficulty) / 5);
+        for (uint32_t i = 0; i < kSlotCount; ++i) {
+            const uint16_t st = cur_state[i];
+            if ((st != 2u && st != 4u) || bullet_boss_tagged_[i]) continue;
+
+            const uint32_t sa = kPoolBase + i * kSlotStride;
+            const int16_t bx = static_cast<int16_t>(arm.arm_read16(sa + 0x06u));
+            const int16_t by = static_cast<int16_t>(arm.arm_read16(sa + 0x08u));
+            const int16_t bvx_in = static_cast<int16_t>(arm.arm_read16(sa + 0x10u));
+            const int16_t bvy_in = static_cast<int16_t>(arm.arm_read16(sa + 0x12u));
+
+            // If a boss bullet spawns stationary (bloom/charge frame), wait until it launches!
+            if (std::abs(static_cast<int>(bvx_in)) + std::abs(static_cast<int>(bvy_in)) < 32) continue;
+
+            const double raw_vdist = std::hypot(static_cast<double>(p1_x - bx) / kPgmAspectX,
+                                                static_cast<double>(p1_y - by));
+            bullet_boss_tagged_[i] = true;
+            if (raw_vdist < 36.0) continue;
+
+            const uint32_t roll = bullet_spawn_serial_++;
+            const bool wants_mag = (boss_mag_k >= 20u) || (((roll * boss_mag_k) % 20u) < boss_mag_k);
+            if (!wants_mag) continue;
+
+            const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02)
+                                                  : (is_black_label ? (1.03 + d_idx * 0.015) : (1.02 + d_idx * 0.01));
+            const double vmag = std::hypot(static_cast<double>(bvx_in) / kPgmAspectX, static_cast<double>(bvy_in));
+            if (vmag < 24.0) continue;
+
+            double adx = 0.0, ady = 0.0, avdist = 0.0;
+            compute_aim_vec(bx, by, vmag * aim_mul, true, adx, ady, avdist);
+            if (avdist < 16.0) continue;
+
+            const double k_scale = (vmag * aim_mul) / avdist;
+            const int16_t tvx = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(adx * k_scale)), -2400, 2400));
+            const int16_t tvy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(ady * k_scale)), -1600, 1600));
+            int16_t fvx = tvx, fvy = tvy;
+            if (st == 2u) {
+                // Tight +/- 2.0 deg micro-fan keeps dense 100%-magnet boss bursts legible instead of 1-pixel stacking
+                const double micro_fan = static_cast<double>(static_cast<int>(roll % 5u) - 2) * 1.4;
+                rotate_scale_vec(tvx, tvy, micro_fan, 1.0, fvx, fvy);
+            }
+            const uint16_t fang = vec_to_arm_angle(static_cast<double>(fvx) / kPgmAspectX, static_cast<double>(fvy));
+
+            arm.arm_write16(sa + 0x10u, static_cast<uint16_t>(fvx));
+            arm.arm_write16(sa + 0x12u, static_cast<uint16_t>(fvy));
+            arm.arm_write16(sa + 0x14u, static_cast<uint16_t>(fvx));
+            arm.arm_write16(sa + 0x16u, static_cast<uint16_t>(fvy));
+            arm.arm_write16(sa + 0x18u, fang);
+            bullet_magnet_frames_[i] = std::max<uint8_t>(bullet_magnet_frames_[i], kBossMagTtl[d_idx]);
         }
     }
 
@@ -2920,20 +2993,52 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         prev_energy_raw_ = map.energy_max;
     };
 
-    auto apply_arrange_max_bombs = [&]() {
-        if (!map.weapon_block_verified || map.bombs_off == 0u) return;
-        const uint8_t cur_b = ram_u8(ram, map.bombs_off);
-        // Energy Style ALWAYS stores 0x40 at bombs_off (and 0x02 at score_off - 0x94).
-        // Never overwrite Energy Style's 0x40 sentinel!
-        if (cur_b == 0x40u) return;
-        const bool energy_hud = (map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x02u);
-        const bool style_zero = (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
-        if (energy_hud || (style_zero && tel.is_energy_style)) return;
-        if (cur_b < 5u) {
-            machine.bus_write8(0x800000u + map.bombs_off, 5u);
+    auto detect_energy_style = [&]() -> bool {
+        if (map.p1_block_verified && map.score_off >= 0x94u) {
+            const uint8_t hud_style = ram_u8(ram, map.score_off - 0x94u);
+            if (hud_style == 0x02u) return true;
+            if (hud_style == 0x01u) return false;
         }
-        if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) < 5u) {
-            machine.bus_write8(0x800000u + map.bombs_off + 2u, 5u);
+        return tel.is_energy_style ||
+               (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u);
+    };
+
+    auto read_live_bombs = [&]() -> uint8_t {
+        if (map.p1_block_verified && map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x01u) {
+            return ram_u8(ram, map.score_off - 0x92u);
+        }
+        return (map.weapon_block_verified && map.bombs_off != 0u) ? ram_u8(ram, map.bombs_off) : 0u;
+    };
+
+    auto apply_arrange_max_bombs = [&]() {
+        const bool has_bomb_hud = (map.p1_block_verified && map.score_off >= 0x94u &&
+                                   ram_u8(ram, map.score_off - 0x94u) == 0x01u);
+        const bool has_energy_hud = (map.p1_block_verified && map.score_off >= 0x94u &&
+                                     ram_u8(ram, map.score_off - 0x94u) == 0x02u);
+        if (has_energy_hud) return;
+
+        // Refill CFIGHTER capacity / respawn default bytes (0x81260F/11 on v1.02, 0x81260D/0F on v1.01/v1.00)
+        if (map.weapon_block_verified && map.bombs_off != 0u) {
+            const uint8_t cur_b = ram_u8(ram, map.bombs_off);
+            // Energy Style ALWAYS stores 0x40 at bombs_off: never overwrite Energy Style's sentinel!
+            if (!has_bomb_hud && cur_b == 0x40u) return;
+            const bool style_zero = (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
+            if (!has_bomb_hud && style_zero && tel.is_energy_style) return;
+            if (cur_b < 5u) {
+                machine.bus_write8(0x800000u + map.bombs_off, 5u);
+            }
+            if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) < 5u) {
+                machine.bus_write8(0x800000u + map.bombs_off + 2u, 5u);
+            }
+        }
+        // Hardware-verified LIVE current bomb stock & HUD bomb display (0x8159A6/A7 on v1.02, 0x8158A8/A9 on v1.01/v1.00)!
+        if (has_bomb_hud) {
+            if (ram_u8(ram, map.score_off - 0x92u) < 5u) {
+                machine.bus_write8(0x800000u + map.score_off - 0x92u, 5u);
+            }
+            if (ram_u8(ram, map.score_off - 0x91u) < 5u) {
+                machine.bus_write8(0x800000u + map.score_off - 0x91u, 5u);
+            }
         }
     };
 
@@ -2953,6 +3058,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
         bullet_magnet_frames_.fill(0);
+        bullet_boss_tagged_.fill(false);
         for (auto& e : echo_queue_) e = PendingEchoBullet{};
         p1_vel_valid_ = false;
         clear_arrange_runtime();
@@ -2966,6 +3072,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
         bullet_magnet_frames_.fill(0);
+        bullet_boss_tagged_.fill(false);
         for (auto& e : echo_queue_) e = PendingEchoBullet{};
         p1_vel_valid_ = false;
         clear_arrange_runtime();
@@ -3036,6 +3143,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         bullet_cloned_.fill(false);
         bullet_clone_age_.fill(0);
         bullet_magnet_frames_.fill(0);
+        bullet_boss_tagged_.fill(false);
         for (auto& e : echo_queue_) e = PendingEchoBullet{};
         p1_vel_valid_ = false;
         extra_bullets_spawned_ = 0;
@@ -3062,10 +3170,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 4u) {
                 machine.bus_write8(0x800000u + map.power_off, 4u);
             }
-            const bool start_energy = tel.is_energy_style ||
-                                      (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u) ||
-                                      (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
-            if (start_energy) {
+            if (detect_energy_style()) {
                 apply_arrange_full_energy();
             } else {
                 apply_arrange_max_bombs();
@@ -3084,13 +3189,17 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         // Death Label Easy/Normal & Overdrive Very Hard start with 2 stock bombs.
         // Strictly requires weapon_block_verified (never writes to uncalibrated v1.01/v1.00 RAM!).
         if ((is_death_label || (use_recomp_rules && cfg.difficulty == GameDifficulty::VeryHard)) &&
-            map.weapon_block_verified && map.bombs_off != 0u && !tel.is_energy_style && tel.score < 50000ull) {
-            const uint8_t cur_b = ram_u8(ram, map.bombs_off);
+            map.weapon_block_verified && map.bombs_off != 0u && !detect_energy_style() && tel.score < 50000ull) {
+            const uint8_t cur_b = read_live_bombs();
             if (cur_b >= 3u && cur_b <= 5u) {
                 const uint8_t target_bombs = (is_death_label && cfg.difficulty >= GameDifficulty::Hard) ? 1u : 2u;
                 machine.bus_write8(0x800000u + map.bombs_off, target_bombs);
-                if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) == cur_b) {
+                if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) >= target_bombs) {
                     machine.bus_write8(0x800000u + map.bombs_off + 2u, target_bombs);
+                }
+                if (map.p1_block_verified && map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x01u) {
+                    machine.bus_write8(0x800000u + map.score_off - 0x92u, target_bombs);
+                    machine.bus_write8(0x800000u + map.score_off - 0x91u, target_bombs);
                 }
             }
         }
@@ -3123,17 +3232,14 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
 
         // ARRANGE MODE Death / Continue Respawn Lock: ALWAYS keep true MAX Power (LV5 = raw 4),
-        // restore FULL MAX Bombs (5/5) in Bomb Style, AND restore FULL Energy (100%) in Energy Style
-        // across the ENTIRE 120-frame (2.0s) explosion + ship-entry respawn sequence!
+        // restore FULL MAX Bombs (5/5, including LIVE score_off - 0x92 / -0x91!) in Bomb Style,
+        // AND restore FULL Energy (100%) in Energy Style across the ENTIRE 150-frame (2.5s) respawn sequence!
         if (is_arrange && (lost_life || continued_midrun)) {
-            arrange_respawn_lock_frames_ = 120;
+            arrange_respawn_lock_frames_ = 150;
             if (map.weapon_block_verified && map.power_off != 0u && ram_u8(ram, map.power_off) < 4u) {
                 machine.bus_write8(0x800000u + map.power_off, 4u);
             }
-            const bool style_is_energy = tel.is_energy_style ||
-                                         (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u) ||
-                                         (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
-            if (style_is_energy) {
+            if (detect_energy_style()) {
                 apply_arrange_full_energy();
             } else {
                 apply_arrange_max_bombs();
@@ -3143,19 +3249,23 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
 
         // ARRANGE MODE Stage-Clear Bomb Refill (+2 Bombs up to 5 on stage advance in Bomb Style)
-        if (is_arrange && map.weapon_block_verified && map.bombs_off != 0u && tel.stage > prev_stage_) {
-            const bool is_energy_style = (map.style_flag_off != 0u) &&
-                                         (ram_be16(ram, map.style_flag_off) == 0u);
-            if (!is_energy_style) {
-                const uint8_t cur_b = ram_u8(ram, map.bombs_off);
-                if (cur_b < 5u) {
-                    const uint8_t next_b = static_cast<uint8_t>(std::min<int>(5, static_cast<int>(cur_b) + 2));
-                    machine.bus_write8(0x800000u + map.bombs_off, next_b);
+        if (is_arrange && tel.stage > prev_stage_ && !detect_energy_style()) {
+            const uint8_t cur_b = read_live_bombs();
+            if (cur_b < 5u) {
+                const uint8_t next_b = static_cast<uint8_t>(std::min<int>(5, static_cast<int>(cur_b) + 2));
+                if (map.weapon_block_verified && map.bombs_off != 0u) {
+                    if (ram_u8(ram, map.bombs_off) < next_b) {
+                        machine.bus_write8(0x800000u + map.bombs_off, next_b);
+                    }
                     if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) < next_b) {
                         machine.bus_write8(0x800000u + map.bombs_off + 2u, next_b);
                     }
-                    ev.arrange_bomb_refilled = true;
                 }
+                if (map.p1_block_verified && map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x01u) {
+                    machine.bus_write8(0x800000u + map.score_off - 0x92u, next_b);
+                    machine.bus_write8(0x800000u + map.score_off - 0x91u, next_b);
+                }
+                ev.arrange_bomb_refilled = true;
             }
         }
     }
@@ -3170,7 +3280,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         p1_arm_valid = (p1_arm_x >= 8 && p1_arm_x <= 440 && p1_arm_y >= 8 && p1_arm_y <= 216);
     }
 
-    // ---- ARRANGE MODE: Permanent LV5 MAX Power, Top-Screen Graze Energy, Respawn Max Bombs/Energy, Fever, Shield & Waves ----
+    // ---- ARRANGE MODE: Permanent LV5 MAX Power, Top-Screen Graze Energy, Respawn Max Bombs/Energy, Fever & Waves ----
     int arrange_extra_firepower = 0;
     const int arrange_cancel_pct = arrange_cancel_percent(cfg.difficulty);
     if (is_arrange) {
@@ -3182,15 +3292,13 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             machine.bus_write8(0x800000u + map.power_off, 4u);
         }
 
-        // Run-Start (60f) & Post-Death/Continue Respawn Lock (120f): guarantee LV 5 MAX Power + FULL Energy (100%) / FULL Bombs (5/5)
-        const bool style_is_energy = tel.is_energy_style ||
-                                     (map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 0x40u) ||
-                                     (map.style_flag_off != 0u && ram_be16(ram, map.style_flag_off) == 0u);
+        // Run-Start (60f) & Post-Death/Continue Respawn Lock (150f): guarantee LV 5 MAX Power + FULL Energy (100%) / FULL Bombs (5/5)
+        const bool style_is_energy = detect_energy_style();
         if (arrange_run_start_lock_frames_ > 0) {
             --arrange_run_start_lock_frames_;
             if (style_is_energy) {
                 apply_arrange_full_energy();
-            } else if (map.weapon_block_verified && map.bombs_off != 0u && ram_u8(ram, map.bombs_off) == 4u) {
+            } else if (read_live_bombs() == 4u) {
                 arrange_run_start_lock_frames_ = 0; // Player fired a bomb manually: release run-start lock
             } else {
                 apply_arrange_max_bombs();
@@ -3203,6 +3311,8 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             }
             if (style_is_energy) {
                 apply_arrange_full_energy();
+            } else if (arrange_respawn_lock_frames_ < 60 && read_live_bombs() == 4u) {
+                arrange_respawn_lock_frames_ = 0; // Player manually bombed after ship entry: allow consumption!
             } else {
                 apply_arrange_max_bombs();
             }
@@ -3290,9 +3400,11 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 arrange_fever_ = 100.0;
                 arrange_break_frames_ = 300; // 5.0 seconds of HYPER BREAK!
                 ev.arrange_break_activated = true;
-                // Difficulty-scaled screen cancel (85/75/65/55%): boss-safe Honeycomb cap prevents Stage 1 Boss freeze!
-                const int bc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
-                                                   true, arrange_cancel_pct, 48.0, boss_fight_now);
+                // Minimal local 64px Honeycomb cancel (30/22/15/10%): keeps bullets lethal & dodging tense!
+                const int bc = p1_arm_valid
+                                   ? cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 64.0,
+                                                         true, arrange_cancel_pct, 0.0, boss_fight_now)
+                                   : 0;
                 if (bc > 0) {
                     arrange_cancels_total_ += bc;
                     ev.arrange_cancel_burst += bc;
@@ -3312,88 +3424,21 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
         arrange_extra_firepower = std::min(65, arrange_extra_firepower);
 
-        // 1. Auto-Bomb / Emergency Energy Shield (100% cancel in 48px safety bubble + difficulty % outer wave -> Honeycombs!)
-        if (arrange_shield_frames_ > 0) {
-            --arrange_shield_frames_;
-            if (p1_arm_valid) {
-                const int sc = cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 36.0,
-                                                   true, 100, 36.0, boss_fight_now);
-                if (sc > 0) {
-                    arrange_cancels_total_ += sc;
-                    ev.arrange_cancel_burst += sc;
-                }
-            }
-        } else if (arrange_autobomb_cd_ == 0 && p1_arm_valid) {
-            auto& arm = machine.prot();
-            bool imminent_hit = false;
-            for (uint32_t i = 0; i < 128u; ++i) {
-                const uint32_t sa = 0x18000090u + i * 0x44u;
-                const uint16_t st = arm.arm_read16(sa);
-                if (st != 2u && st != 4u) continue;
-                const int16_t bx = static_cast<int16_t>(arm.arm_read16(sa + 0x06u));
-                const int16_t by = static_cast<int16_t>(arm.arm_read16(sa + 0x08u));
-                const double vd = std::hypot(static_cast<double>(bx - p1_arm_x) / 1.5,
-                                             static_cast<double>(by - p1_arm_y));
-                if (vd <= 11.5) {
-                    imminent_hit = true;
-                    break;
-                }
-            }
-            if (imminent_hit) {
-                bool saved = false;
-                bool used_energy = false;
-                if (!tel.is_energy_style && map.weapon_block_verified && map.bombs_off != 0u && tel.bombs >= 1) {
-                    const uint8_t cur_b = ram_u8(ram, map.bombs_off);
-                    if (cur_b >= 1u && cur_b <= 5u) {
-                        const uint8_t next_b = static_cast<uint8_t>(cur_b - 1u);
-                        machine.bus_write8(0x800000u + map.bombs_off, next_b);
-                        if (map.bombs_off + 2u < 0x20000u && ram_u8(ram, map.bombs_off + 2u) >= cur_b) {
-                            machine.bus_write8(0x800000u + map.bombs_off + 2u, next_b);
-                        }
-                        saved = true;
-                    }
-                } else if (tel.is_energy_style && map.p1_block_verified && map.energy_off != 0u && tel.energy_pct >= 50) {
-                    const uint32_t cur_e = map.energy_32bit ? ram_be32(ram, map.energy_off)
-                                                            : static_cast<uint32_t>(ram_be16(ram, map.energy_off));
-                    const uint32_t cost = map.energy_max / 2u;
-                    const uint32_t next_e = (cur_e > cost) ? (cur_e - cost) : 0u;
-                    if (map.energy_32bit) {
-                        machine.bus_write32(0x800000u + map.energy_off, next_e);
-                    } else {
-                        machine.bus_write16(0x800000u + map.energy_off, static_cast<uint16_t>(next_e));
-                    }
-                    // Also sync HUD bar pixel byte at score_off - 0x91 if Energy Style HUD is active
-                    if (map.score_off >= 0x94u && ram_u8(ram, map.score_off - 0x94u) == 0x02u) {
-                        const uint8_t cur_px = ram_u8(ram, map.score_off - 0x91u);
-                        machine.bus_write8(0x800000u + map.score_off - 0x91u,
-                                           static_cast<uint8_t>(cur_px > 32u ? (cur_px - 32u) : 0u));
-                    }
-                    prev_energy_raw_ = next_e;
-                    saved = true;
-                    used_energy = true;
-                }
-                if (saved) {
-                    // 100% guaranteed cancel within 48px of P1 + difficulty % outer screen -> boss-safe Golden Honeycombs!
-                    const int sc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
-                                                       true, arrange_cancel_pct, 48.0, boss_fight_now);
-                    arrange_cancels_total_ += sc;
-                    ev.arrange_cancel_burst += sc;
-                    arrange_run_start_lock_frames_ = 0;
-                    arrange_shield_frames_ = 72;  // 1.2s protective bubble
-                    arrange_autobomb_cd_ = 150;   // 2.5s cooldown
-                    ev.arrange_autobomb_triggered = true;
-                    ev.arrange_autobomb_used_energy = used_energy;
-                }
-            }
-        }
+        // No automatic Auto-Bomb / Shield Bubble: keep dodging genuinely lethal so bullets kill on hit!
+        arrange_shield_frames_ = 0;
 
-        // 2a. Boss Sub-Part / Boss Destruction Bullet Cancel -> boss-safe Golden Honeycombs!
+        // 2a. Boss Sub-Part / Boss Destruction Minimal Bullet Cancel -> boss-safe Golden Honeycombs!
         const bool part_broken = (tel.boss_active && prev_boss_parts_alive_ > 0 &&
                                   tel.boss_parts_alive < prev_boss_parts_alive_);
         const bool boss_defeated = (prev_boss_active_ && !boss_fight_now && tel.score > prev_score_);
         if (part_broken || boss_defeated) {
-            const int bc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
-                                               true, boss_defeated ? 100 : arrange_cancel_pct, 48.0, boss_fight_now);
+            const int bc = boss_defeated
+                               ? cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
+                                                     true, 40, 0.0, boss_fight_now)
+                               : (p1_arm_valid
+                                      ? cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 72.0,
+                                                            true, arrange_cancel_pct, 0.0, boss_fight_now)
+                                      : 0);
             if (bc > 0) {
                 arrange_cancels_total_ += bc;
                 ev.arrange_cancel_burst += bc;
@@ -3467,8 +3512,8 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             const uint16_t flags = ram_be16(ram, ent_off);
             const int32_t hp = ram_s32(ram, ent_off + map.entity_hp_field);
             if (flags == 0u || hp <= 0 || hp > 10000000) {
-                // 2b. Arrange Mode Heavy Enemy / Midboss kill (HP >= 1150 -> ~15-20% fewer minor cancels!)
-                if (is_arrange && ent_scaled_[slot_idx] && ent_spawn_hp_[slot_idx] >= 1150 && last_ent_hp_[slot_idx] > 0) {
+                // 2b. Arrange Mode Midboss kill ONLY (HP >= 5000 -> minimal bullet cancelling!)
+                if (is_arrange && ent_scaled_[slot_idx] && ent_spawn_hp_[slot_idx] >= 5000 && last_ent_hp_[slot_idx] > 0) {
                     heavy_kill_cancel = true;
                 }
                 ent_scaled_[slot_idx] = false;
@@ -3546,7 +3591,7 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
             for (uint32_t i = 0; i < 12u; ++i) {
                 const uint32_t ptr = ram_be32(ram, map.boss_ptr_table_off + i * 4u);
                 if (ptr < 0x804000u || ptr > 0x816000u || (ptr & 1u) != 0u) {
-                    if (is_arrange && ent_scaled_[i] && ent_spawn_hp_[i] >= 1150 && last_ent_hp_[i] > 0) {
+                    if (is_arrange && ent_scaled_[i] && ent_spawn_hp_[i] >= 5000 && last_ent_hp_[i] > 0) {
                         heavy_kill_cancel = true;
                     }
                     ent_scaled_[i] = false;
@@ -3560,9 +3605,11 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
         }
 
         if (heavy_kill_cancel && is_arrange) {
-            // Difficulty-scaled 145px tactical cancel (85/75/65/55%): boss-safe Golden Honeycombs!
-            const int bc = cancel_arm7_bullets(machine, !p1_arm_valid, p1_arm_x, p1_arm_y, 145.0,
-                                               true, arrange_cancel_pct, 0.0, boss_fight_now);
+            // Minimal local 72px Midboss cancel (30/22/15/10%): boss-safe Golden Honeycombs!
+            const int bc = p1_arm_valid
+                               ? cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 72.0,
+                                                     true, arrange_cancel_pct, 0.0, boss_fight_now)
+                               : 0;
             if (bc > 0) {
                 arrange_cancels_total_ += bc;
                 ev.arrange_cancel_burst += bc;
@@ -3574,8 +3621,10 @@ GameplayRuleEvent Ddp2GameplayRulesEngine::tick(hw::PgmMachine& machine,
                 if (arrange_fever_ >= 100.0) {
                     arrange_break_frames_ = 300;
                     ev.arrange_break_activated = true;
-                    const int fc = cancel_arm7_bullets(machine, true, p1_arm_x, p1_arm_y, 0.0,
-                                                       true, arrange_cancel_pct, 48.0, boss_fight_now);
+                    const int fc = p1_arm_valid
+                                       ? cancel_arm7_bullets(machine, false, p1_arm_x, p1_arm_y, 64.0,
+                                                             true, arrange_cancel_pct, 0.0, boss_fight_now)
+                                       : 0;
                     if (fc > 0) {
                         arrange_cancels_total_ += fc;
                         ev.arrange_cancel_burst += fc;

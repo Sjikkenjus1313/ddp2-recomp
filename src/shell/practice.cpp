@@ -117,10 +117,22 @@ void practice_apply_max_power(hw::PgmMachine& machine) {
 }
 
 void practice_refill_bombs_and_energy(hw::PgmMachine& machine) {
-    if (machine.main_ram()[kAddrBombStock - 0x800000u] <= 5u) {
-        machine.bus_write8(kAddrBombStock, 5u);
+    const auto& ram = machine.main_ram();
+    const bool is_v101 = (read_ram_be16(ram, 0x12606u) == 0x012Cu);
+    const uint32_t cap_off = is_v101 ? 0x1260Du : 0x1260Fu;
+    const uint32_t hdr_off = is_v101 ? 0x158A6u : 0x159A4u; // score_off - 0x94 (0x01=Bomb, 0x02=Energy)
+    const uint32_t eng_off = is_v101 ? 0x15922u : 0x15A20u;
+    if (ram[cap_off] <= 5u) {
+        machine.bus_write8(0x800000u + cap_off, 5u);
+        machine.bus_write8(0x800000u + cap_off + 2u, 5u);
     }
-    machine.bus_write32(kAddrEnergyGauge, 0x00010000u);
+    if (ram[hdr_off] == 0x01u) {
+        machine.bus_write8(0x800000u + hdr_off + 2u, 5u); // Live bomb stock
+        machine.bus_write8(0x800000u + hdr_off + 3u, 5u); // HUD bomb display
+    } else if (ram[hdr_off] == 0x02u) {
+        machine.bus_write8(0x800000u + hdr_off + 3u, 64u); // Energy HUD bar 100%
+    }
+    machine.bus_write32(0x800000u + eng_off, 0x00010000u);
 }
 
 void practice_apply_full_lives(hw::PgmMachine& machine) {
