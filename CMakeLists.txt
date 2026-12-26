@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ddp2_recomp
-    VERSION 1.3.0
+    VERSION 1.4.0
     DESCRIPTION "DoDonPachi II: Bee Storm native PC static recompilation project"
     LANGUAGES C CXX
 )

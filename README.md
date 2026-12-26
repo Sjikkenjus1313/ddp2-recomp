@@ -1,14 +1,14 @@
-# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.3.0)
+# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.4.0)
 
 ![DoDonPachi II: Bee Storm Tactical Banner](docs/images/bee_storm_banner.jpg)
 
-A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001) — built to honor the game and its developers — featuring **Arrange Mode**, **Black Label**, and **Death Label** modes with an **Audio-Decoupled CAVE Dynamic Slowdown Engine**, a **4K High-DPI Armored Steel + CRT Radar Tactical UI** in **5 Languages** (English / 日本語 / 한국어 / 繁體中文 / 简体中文), **M2 ShotTriggers–inspired** widescreen gadgets verified across **all 18 sets (V1.00 / V1.01 / V1.02 × 6 regions)**, **Full Dual-Direction TATE (`270° CCW` / `90° CW`)**, **Instant Stage 7 Hibachi TLB Unlock**, **In-Menu Difficulty / Starting Lives / Score Extends**, **Stage/Boss Practice Lab**, **Deterministic Replays (`.ddp2rep`)**, and an **illustrated 10-page 5-language "About This Game" encyclopedia**.
+A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001) — built to honor the game and its developers — featuring **Overhauled Arrange Mode**, **Black Label (200–300% Cadence)**, and **Death Label (300–400% Cadence + Predictive Lead Aim)** powered by a **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine**, **Universal 20%–100% Boss Magnet & Homing**, **Ship-Aware Firepower Balance**, an **Audio-Decoupled CAVE Dynamic Slowdown Engine**, a **4K High-DPI Armored Steel + CRT Radar Tactical UI** with **2× HiDPI Bold Noto Sans CJK** fonts in **5 Languages** (English / 日本語 / 한국어 / 繁體中文 / 简体中文), **3D Metallic M2 ShotTriggers–inspired** widescreen gadgets verified across **all 18 sets (V1.00 / V1.01 / V1.02 × 6 regions)**, **Full Dual-Direction TATE**, **XInput LT/RT & DirectInput Arcade Stick Support**, **Instant Stage 7 Hibachi TLB Unlock**, **Stage/Boss Practice Lab**, **Deterministic Replays (`.ddp2rep`)**, and an **illustrated 11-page 5-language "About This Game" encyclopedia** (including a creator tribute letter).
 
 > ### 🧪 Community Testing & Feedback Welcome!
-> **v1.3.0** is a major milestone release and we would love for shmup fans to test it! There may still be minor edge-case bugs (for example, occasional Energy bar variance on the side gadget), so **all bug reports, compatibility notes, and feature suggestions are warmly welcome** on [GitHub Issues](https://github.com/Sjikkenjus1313/ddp2-recomp/issues).
+> **v1.4.0** delivers a huge gameplay, visual, and controller upgrade based on community feedback (fixing GitHub Issues **#1** and **#2**!). As always, **all bug reports, compatibility notes, and feature suggestions are warmly welcome** on [GitHub Issues](https://github.com/Sjikkenjus1313/ddp2-recomp/issues).
 
 > ### 📖 [Read "About This Game" (History, Ships, Mechanics, ROM Versions, Secrets & Official OST)](docs/ABOUT_THE_GAME.md)
-> *(Also available directly inside the Launcher and Pause Menu under **ABOUT THIS GAME** — 10 illustrated pages in 5 languages!)*
+> *(Also available directly inside the Launcher and Pause Menu under **ABOUT THIS GAME** — 11 illustrated pages in 5 languages!)*
 
 > ### Legal Notice — Own Legal ROMs Required
 > **This repository and its GitHub Releases contain ZERO copyrighted ROM files, BIOS files, graphics, audio, or pre-recompiled game code.**
@@ -16,32 +16,37 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ---
 
-## Highlights (v1.3.0 — Arrange / Black Label / Death Label Edition)
+## Highlights (v1.4.0 — Dynamic Bullet Hell, Boss Magnet, Overhauled Arrange & HiDPI CJK Edition)
 
-- **4 Complete Game Modes (`Arcade`, `Arrange`, `Black Label`, `Death Label`) — Across All 18 ROM Versions & 6 Regions**:
-  - **`ARCADE`**: Authentic 2001 arcade gameplay with selectable **Arcade Operator** (`0x803807` SRAM), **Recomp Overdrive**, or **Combined** difficulty rules (`Easy` / `Normal` / `Hard` / `Very Hard`).
-  - **`ARRANGE MODE`**: Start every run at **MAX Shot Power (LV 4)**, respawn at **LV 3**, **2.0× Hyper Energy charge**, **+2 Bombs per stage clear**, **+40% Boss HP**, built-in **20M / 60M / 120M / 200M extends**, and optional drop-in custom **WAV Arrange Soundtrack** (`<rom_dir>/music/arrange/track_01.wav .. 20`, auto-resampled to 44.1 kHz stereo while keeping authentic arcade SFX/voices!).
-  - **`BLACK LABEL`**: CAVE-inspired maniac remix with boosted native rank, **+2% to +12% audio-decoupled pace**, **+20% to +70% enemy/boss HP**, **1.25× Energy graze charge**, **Stage 7 Hibachi TLB unlocked**, and **dense CAVE dynamic slowdown**.
-  - **`DEATH LABEL`**: Ultra-hell challenge locking native **ROM Hardest (3)**, **+8% to +20% audio-decoupled turbo**, **+50% to +130% enemy/boss HP**, **1-Bomb start on Hard/Very Hard**, **0.85× Energy charge**, **Stage 7 Hibachi TLB unlocked**, and **extreme bullet-curtain CAVE slowdown**.
-- **Audio-Decoupled CAVE Dynamic Slowdown & Wall-Clock Audio Sync**:
-  - Emulates classic CAVE sprite-density slowdown (`Auto` / `Light` / `Heavy` / `Off`) while **wall-clock measuring Z80 (8.4672 MHz) and ICS2115 (44.1 kHz)** every frame — keeping music and SFX 100% pitch-perfect and stutter-free across Death Label turbo, heavy slowdown, and stage transitions.
-- **4K High-DPI Armored Steel + CRT Radar Tactical UI & Fullscreen Launcher**:
-  - Launches cleanly in **Fullscreen Desktop** with crisp HiDPI TrueType rendering across **1080p and 4K displays**, custom 3D Bee & Fighter emblems, and full Keyboard / GameController / USB Arcade Stick navigation across every menu.
-  - Full **5-Language Localization** (**English**, **日本語**, **한국어**, **繁體中文**, **简体中文**, plus **Auto** region match) including the complete **10-page illustrated "About This Game" encyclopedia**.
-- **Hardware-Verified V1.00 / V1.01 / V1.02 Support & Exact Game-Screen M2 Gadgets**:
-  - Built-in hardware-verified 68000 RAM maps for **all 3 arcade revisions** (`v1.02`, `v1.01`, `v1.00`) plus **direct IGS023 TX HUD VRAM synchronization** so **Reserve Lives**, **Bombs**, and **Style (Bomb vs. Energy)** match the game screen **1-to-1** on every version and region.
-  - **Left Sidebar**: Total Score, Hi-Score, **Per-Mode & Per-Difficulty Stage Personal Bests (`S1–S7`)**, exact **Lives (`xN` / `LAST SHIP`)**, **4-Level Shot Power Meter**, exact **Bombs / Energy Gauge**, Active Savestate Slot (`0–9`), and QoL status.
-  - **Right Sidebar**: **Boss & Midboss Vitality Meter** (separate Core HP + Destructible Sub-Parts HP bar + multi-phase tracking), **7-Stage Progress Ladder**, Live 8-Way Arcade Stick & Button Monitor, and **Live "NOW PLAYING" Official 20-Track OST Ticker** (*BEE STORM / DODONPACHI SOUND TRAX — SCDC-00126*).
-- **Dual-Direction TATE (`270° CCW` / `90° CW`), Zoom (`75%–150%`), Multithreaded HD Filters & Practice Lab**:
-  - Aspect-locked Cave Xbox 360–style Zoom, **Sharp Bilinear**, multithreaded **Scale2x / xBR-Lite HD / CRT Phosphor**, **10 Named Stage & Boss Practice Presets** (`R` / `LB` instant retry), **Invincible Drill**, **Slow-Mo (50%/25%)**, **CRC32-verified Replays (`.ddp2rep`)**, **Top-10 Local Scoreboard (`RECORDS`)**, and **In-Menu Controls Remapper**.
-- **MC68000 & Optional ARM7TDMI → C++20 Static Recompiler (`ddp2_recomp`)**:
-  - Statically lifts your legally owned 68000 program ROMs (`v102.u8` / `v101_16m.u8` / `v100_u8.u8`) + PGM BIOS into native C++20 (`100.000%` Musashi parity), plus optional `--arm7` static lifting for the **IGS027A ARM7TDMI** MCU!
+- **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine & Universal Boss Magnet**:
+  - Directly enhances the IGS027A ARM7 bullet pool while keeping hardware timing locked at a smooth **59.1856 Hz** (zero music pitch shift or audio stutter!):
+  - **`BLACK LABEL`**: Dynamic pattern drift, **+1 to +2 spread splits**, **40–60% curving player-aimed magnet snipers**, **200% / 225% / 250% / 300% enemy firing cadence**, **Ship-Aware Firepower (+15–30%)**, and **Stage 7 Hibachi TLB unlocked**.
+  - **`DEATH LABEL`**: Ultra-hell challenge locking native **ROM Hardest (3)**, **3-way splits**, **300% / 325% / 350% / 400% firing cadence** (up to 4× shot frequency!), **60–80% predictive lead-intercept snipers** that anticipate your ship's movement vector, **1-Bomb start on Hard/Very Hard**, and **Stage 7 Hibachi TLB unlocked**.
+  - **Universal Level Boss Magnet & Predictive Homing (`20% / 45% / 70% / 100%`)**: Across Arrange, Black Label, Death Label, and Recomp Overdrive/Combined, end-level boss projectiles (standard shots, special orbs, wing turrets, and delayed blooms) lock onto and curve aggressively toward your ship — reaching **100% full magnet tracking on Very Hard**!
+- **Overhauled `ARRANGE MODE` (Authentic Waves + Lethal Risk-Reward)**:
+  - **Permanent True MAX Shot Power (`LV 5 MAX`)**: Hardware-verified 5-level shot power system (`LV 1..5 MAX`) stays locked at full **LV 5 MAX** from start through every death/respawn.
+  - **Full 5/5 Bombs & Full 100% Energy on Start & Every Death**: Bomb Style starts with **5/5 live bombs** and restores **full 5/5** on every death; Energy Style starts at **100% Energy** and refills on every death.
+  - **Authentic Stage-Script Flying-Enemy Multiplier (`+50% / +45% / +40% / +35%`)**: Replays the original creators' exact 22-byte stage script records for flying formations (zero synthetic enemies, zero overlapping ground turrets!) + **+20% to +100% denser enemy fire**.
+  - **Top-Screen Bullet Graze Risk-Reward**: In Energy Style, flying higher toward the top of the playfield multiplies bullet-graze Energy recovery up to **3×** (`TOP GRAZE!`).
+  - **Fever / Hyper Break & Minimal Honeycomb Cancels**: Point-Blank combat (+25% firepower) builds **FEVER** to trigger **HYPER BREAK (+50% firepower)**. Cancelled bullets transform 100% into real collectible **Golden Honeycombs**, kept to a minimal **30% → 10%** local ring (Midbosses, Boss Sub-Parts, Hyper Break — no auto-bomb shield!) so dodging remains genuinely tense and lethal.
+  - **Optional Custom WAV Arrange Soundtrack**: Drop `track_01.wav .. 20` into `<rom_dir>/music/arrange/` (auto-resampled to 44.1 kHz stereo while preserving authentic arcade SFX/voices).
+- **Ship-Aware Firepower Balance (`Auto / Arcade / Enhanced / Overdrive`)**:
+  - Dynamically balances Type-A (wide), Type-B (narrow beam), and Type-C (balanced) damage against armored targets and dense Black/Death Label curtains without breaking native 68000 kill-blow logic.
+- **Community Fixes (GitHub Issues #1 & #2) & Stability**:
+  - **Fixed TATE vs. Landscape Semantics (#2)**: `Landscape` now properly means standard horizontal widescreen monitor with upright playfield + M2 side gadgets; `TATE` rotates for vertical monitors (`270° CCW` / `90° CW`), with seamless automatic config migration from v1.3!
+  - **Fixed XInput LT/RT Triggers & DirectInput Arcade Sticks (#1)**: Full remapping support for XInput analog triggers (`PAD LT` / `PAD RT`) and raw DirectInput joystick axes/hats (`AX0+..`, `HAT-U/D/L/R`) on modern Xbox, PlayStation, and Mayflash/Fightstick controllers.
+  - **Fixed Stage 1 Boss Freeze & Stuck Bonus Bees**: Proactive ARM7 free-slot reservation + boss-safe Honeycomb capping completely eliminates Stage 1 Boss freezes and stuck bees across all 18 versions and playstyles.
+- **4K High-DPI 2× Bold CJK Fonts & 3D Metallic M2 Gadgets**:
+  - Upgraded all non-English menus (**日本語**, **한국어**, **繁體中文**, **简体中文**) from 1-bit pixel glyphs to **2× HiDPI 4-bit anti-aliased Noto Sans CJK Bold** matching the crisp English typography on 1080p and 4K displays.
+  - Upgraded the M2 sidebars with **3D metallic starfighter lives, bombs, and boss emblems**, exact **5-level Shot Power (`LV 1–5 MAX`)**, exact **TX HUD + RAM live synchronization** across all 18 sets (`v1.00 / v1.01 / v1.02`), and a **11-page 5-language "About This Game" encyclopedia** (featuring a heartfelt Thank-You Letter to the original IGS/CAVE creators).
+- **Audio-Decoupled CAVE Dynamic Slowdown, Practice Lab & MC68000/ARM7 Static Recompiler**:
+  - Wall-clock synced **Z80 (8.4672 MHz) + ICS2115 (44.1 kHz)** audio, **Zoom (`75%–150%`)**, multithreaded **Scale2x / xBR-Lite HD / CRT Phosphor**, **10 Named Stage & Boss Practice Presets**, **Deterministic Replays (`.ddp2rep`)**, **Top-10 Local Scoreboard**, and **`ddp2_recomp`** (`100.000%` Musashi parity + optional `--arm7` lifting).
 
 ---
 
 ## Option 1 — Quick Start Using the Prebuilt GitHub Release (Windows x64 / Linux x64)
 
-1. Download **`ddp2-recomp-v1.3.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
+1. Download **`ddp2-recomp-v1.4.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
 2. Copy your own **legally obtained** ROM ZIP files into the extracted folder (or into its `roms/` subfolder):
    - **`pgm.zip`** (IGS PGM System BIOS — required)
    - **`ddp2.zip`** (DoDonPachi II: Bee Storm World ver. 102 — parent set, required)

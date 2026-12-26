@@ -670,7 +670,7 @@ LauncherSelection LauncherApp::run_once() {
                           catalog.ready_native_count + catalog.ready_shell_count);
         }
         ui::draw_beestorm_header(canvas.data(), kCanvasW, kCanvasH,
-                                 "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.3",
+                                 "NATIVE PC STATIC RECOMPILER & IGS PGM RUNTIME   v1.4",
                                  rbuf, module_count_ > 0, false);
 
         // Top 4-Tab Localized Armored Navigation Bar

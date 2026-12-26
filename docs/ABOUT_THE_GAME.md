@@ -133,17 +133,17 @@ Because `ddp2-recomp` does not ship copyrighted savestates, the 10 **Stage & Bos
 2. **Warp & Pin (`SAVED` → `PINNED`)**: Select any **`SAVED`** bookmark and press **`Enter`** / **`A`** — you immediately warp to that exact moment and pin it as your active drill!
 3. **1-Button Instant Retry (`[R]` / `[LB]`)**: Press **`R`** (keyboard) or **`LB`** (controller) **anytime during gameplay** to restart your **`PINNED`** drill in 1 frame without even opening a menu!
 
-The right side of the **`PRACTICE`** tab also gives you 1-click **Training Tools** (**MAX Shot Power LV 4**, **Refill 5 Bombs & Full Energy**, **5 Lives**, **Invincible Drill Mode**, **Slow-Mo 50%/25%**) and **Deterministic Replay Recording & Playback (`.ddp2rep`)**.
+The right side of the **`PRACTICE`** tab also gives you 1-click **Training Tools** (**MAX Shot Power LV 5**, **Refill 5 Bombs & Full Energy**, **5 Lives**, **Invincible Drill Mode**, **Slow-Mo 50%/25%**) and **Deterministic Replay Recording & Playback (`.ddp2rep`)**.
 
 ---
 
 ## 7. Hidden Secrets, Unlockables & Official Soundtrack (*SCDC-00126*)
 
 ### Hidden Arcade Secrets
-- **Stage 4 Hidden 1UP (The Only Extend in the Arcade ROM)**: *Bee Storm* does not award score-based 1UP extends by default in the arcade ROM! In **Stage 4**, destroy **every fence post** in the first series of fences (only the posts are required—destroying the connecting walls is optional), then destroy the hidden spider enemy tucked behind the wall to make the game's sole **1UP** icon appear! *(In `ddp2-recomp` v1.2, you can also optionally enable Score-Based Bonus Extends — `10M`, `20M`, `50M`, `100M`, or `Every 50M` — directly in Settings or Pause → Gameplay!)*
+- **Stage 4 Hidden 1UP (The Only Extend in the Arcade ROM)**: *Bee Storm* does not award score-based 1UP extends by default in the arcade ROM! In **Stage 4**, destroy **every fence post** in the first series of fences (only the posts are required—destroying the connecting walls is optional), then destroy the hidden spider enemy tucked behind the wall to make the game's sole **1UP** icon appear! *(In `ddp2-recomp`, you can also optionally enable Score-Based Bonus Extends — `10M`, `20M`, `50M`, `100M`, or `Every 50M` — directly in Settings or Pause → Gameplay!)*
 - **Hidden Golden Bee Medals**: Sweep your focused **Laser** over hidden destructible ground structures across every stage to uncover Golden Bees for bonus points and end-of-stage rewards.
 - **Japan vs. World/Korea Region Secret (Stages 4 & 5)**: On Japanese ROMs (`ddp2j`), the hexagonal turrets in Stages 4 and 5 spawn **Orange** (dropping no power items, making them ideal for prolonged Energy grazing); on World/Korea/Asia revisions they turn **Green**.
-- **Stage 7 — *The Truth* (Hibachi TLB)**: Normally requires **400,000,000 points** by the end of Stage 6. In `ddp2-recomp` v1.2, you can also toggle **Stage 7 Hibachi TLB Unlock** directly in **Settings / Pause → Gameplay** to practice or fight Hibachi anytime!
+- **Stage 7 — *The Truth* (Hibachi TLB)**: Normally requires **400,000,000 points** by the end of Stage 6. In `ddp2-recomp`, you can also toggle **Stage 7 Hibachi TLB Unlock** directly in **Settings / Pause → Gameplay** to practice or fight Hibachi anytime!
 
 ### Official 20-Track Soundtrack — *BEE STORM / DODONPACHI SOUND TRAX (SCDC-00126)*
 Displayed live in the Right M2 Sidebar (**NOW PLAYING**) and browsable inside **Pause → `GAMEPLAY` → Soundtrack Jukebox**:
@@ -173,27 +173,14 @@ Displayed live in the Right M2 Sidebar (**NOW PLAYING**) and browsable inside **
 
 ---
 
-## 8. Difficulty Modes: Arcade Operator vs. Recomp Overdrive
+## 8. Difficulty Modes, Arrange, Black Label & Death Label (v1.4)
 
-All difficulty settings in `ddp2-recomp` keep the IGS PGM clock **strictly locked at `59.1856 Hz`** so gameplay timing and music remain 100% authentic and stutter-free. In **Settings** or **Pause → `GAMEPLAY`**, you choose both a **Difficulty Level** (`Easy` / `Normal` / `Hard` / `Very Hard`) and a **Difficulty Mode**:
+All modes in `ddp2-recomp` keep the IGS PGM clock **strictly locked at `59.1856 Hz`** so gameplay timing and music remain 100% pitch-perfect and stutter-free.
 
-### 1. `ARCADE (IGS Operator ROM)` *(Default — Genuine 2001 Arcade Behavior)*
-Directly writes the verified IGS PGM hardware Operator Menu SRAM byte (**`0x803807`**) without altering enemy HP or player perks:
-- **EASY (`0x00`)**: Original IGS Easy — gentler bullet speeds, lower firing rates, and softer rank progression.
-- **NORMAL (`0x01`)**: Official arcade default — 100% pure untouched arcade cabinet behavior.
-- **HARD (`0x02`)**: Original IGS Hard — faster enemy bullets, denser patterns, and steeper rank.
-- **VERY HARD (`0x03`, Arcade "Hardest")**: Maximum native IGS bullet speed, firing frequency, and rank.
+- **`ARCADE (IGS Operator ROM)`**: Authentic 2001 arcade cabinet behavior controlled by hardware SRAM byte `0x803807` (`Easy` / `Normal` / `Hard` / `Very Hard`).
+- **`RECOMP OVERDRIVE` / `COMBINED`**: Custom enemy HP, Energy charge, and bomb tuning plus **Universal Level Boss Magnet (`20% / 45% / 70% / 100%`)**.
+- **`ARRANGE MODE`**: Permanent **LV 5 MAX** shot power, **Full 5/5 Bombs / 100% Energy** on start & every death, **+35% to +50% authentic native flying-enemy waves**, **+20% to +100% denser fire**, **Top-Screen Bullet Graze Energy Recovery (up to 3×)**, **Point-Blank +25% & Hyper Break +50% firepower**, minimal **30%→10% Golden Honeycomb cancels**, and optional drop-in custom WAV soundtrack.
+- **`BLACK LABEL`**: Dynamic bullet splits (+1–2), **40–60% curving magnet snipers**, **200%–300% enemy firing cadence**, **Ship-Aware Firepower**, **20%–100% Boss Magnet**, and Stage 7 Hibachi TLB unlocked.
+- **`DEATH LABEL`**: Native **Hardest ROM**, 3-way splits, **300%–400% firing cadence**, **60–80% predictive lead-intercept snipers**, **20%–100% Boss Magnet**, 1-Bomb pressure on Hard/Very Hard, and Stage 7 Hibachi TLB unlocked.
 
-### 2. `RECOMP (Overdrive Rules)` *(Custom `ddp2-recomp` Balance Mode)*
-Keeps the ROM's base patterns on **Normal (`0x01`)** and applies clean, balanced combat modifiers:
-- **EASY *(Novice)***: Enemy & Boss HP **`-25%`**, fresh runs start at **Shot Power LV 2**, and the Energy gauge charges **`+25%` faster** when grazing.
-- **NORMAL *(Arcade Pure)***: Zero modifications — identical to pure Arcade Normal.
-- **HARD *(Veteran)***: Enemy & Boss HP **`+25%`**, Energy gauge charges **`-15%` slower**.
-- **VERY HARD *(Maniac)***: Enemy & Boss HP **`+50%`**, Energy gauge charges **`-30%` slower**, and Bomb Style runs start with **2 stock bombs** instead of 3.
-
-### 3. `COMBINED (Operator + Recomp)`
-Stacks **both** engines together — genuine IGS Operator bullet patterns/rank (`0x803807`) **plus** Recomp Overdrive HP, Energy, and Bomb rules!
-
-*(Note: **Starting Lives (`1–5`)**, **Score-Based Bonus Extends (`10M`–`Every 50M`)**, and **Stage 7 Hibachi TLB Unlock** work cleanly across all three Difficulty Modes.)*
-
-> **Tip:** You can also browse an interactive **8-page illustrated version** of this guide directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!
+> **Tip:** You can browse the complete **11-page illustrated version** of this guide (including a thank-you tribute to the original IGS/CAVE creators) in **5 languages** directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!
