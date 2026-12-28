@@ -1833,7 +1833,7 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
             EXPECT(reaimed_count == expected_reaimed[d]);
         }
 
-        // 4b. Very Hard 100% Universal Boss Magnet Edge Cases:
+        // 4b. Arrange Mode Very Hard 100% Boss Magnet Tracking Edge Cases:
         //     st==4 special boss orb, stationary-bloom delayed launch, wing edge turret (y=2), instant slot reuse,
         //     AND active in-flight homing curve toward P1 on subsequent ticks!
         {
@@ -1848,8 +1848,7 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
             Ddp2GameplayRulesEngine eng;
             eng.reset();
             GameplayRuleConfig cfg{};
-            cfg.game_mode = GameMode::Arcade;
-            cfg.difficulty_mode = DifficultyMode::RecompOverdrive; // Also verify Boss Magnet in Recomp Overdrive!
+            cfg.game_mode = GameMode::Arrange; // Boss Magnet Tracking is Arrange-ONLY!
             cfg.difficulty = GameDifficulty::VeryHard;
             Ddp2LiveTelemetry tel{};
             tel.ram_calibrated = true;
@@ -1899,6 +1898,59 @@ void test_v14_boss_freeze_topgraze_bossmagnet_lv5() {
             EXPECT(static_cast<int16_t>(arm.arm_read16(0x18000090u + 1u * 0x44u + 0x10u)) < -200); // Instant reuse snapped!
             const int16_t s0_vy_after = static_cast<int16_t>(arm.arm_read16(0x18000090u + 0u * 0x44u + 0x12u));
             EXPECT(s0_vy_after < s0_vy_before - 20); // Active in-flight magnet curve toward P1's new Y=24!
+        }
+
+        // 4c. Non-Arrange modes (Arcade, Recomp Overdrive, Black Label, Death Label) MUST NOT run Boss Magnet Tracking!
+        {
+            struct ModeCase { GameMode gm; DifficultyMode dm; };
+            const ModeCase non_arrange[4] = {
+                { GameMode::Arcade,     DifficultyMode::ArcadeOperator },
+                { GameMode::Arcade,     DifficultyMode::RecompOverdrive },
+                { GameMode::BlackLabel, DifficultyMode::ArcadeOperator },
+                { GameMode::DeathLabel, DifficultyMode::ArcadeOperator },
+            };
+            for (const auto& mc : non_arrange) {
+                hw::PgmMachine mach;
+                auto& arm = mach.prot();
+                const Ddp2RamMap map = default_ddp2_ram_map(GameVersion::V102);
+                const uint32_t boss_o = 0x800000u + map.entity_table_off;
+                mach.bus_write16(boss_o + 0x00u, 0x0004u);
+                mach.bus_write16(boss_o + 0xB0u, 0x0000u);
+                mach.bus_write32(boss_o + 0xC6u, 120000u);
+
+                Ddp2GameplayRulesEngine eng;
+                eng.reset();
+                GameplayRuleConfig cfg{};
+                cfg.game_mode = mc.gm;
+                cfg.difficulty_mode = mc.dm;
+                cfg.difficulty = GameDifficulty::VeryHard;
+                Ddp2LiveTelemetry tel{};
+                tel.ram_calibrated = true;
+                tel.in_game = true;
+                tel.boss_active = true;
+                tel.lives = 2;
+
+                arm.arm_write16(0x18002FA4u, 80u);
+                arm.arm_write16(0x18002FA6u, 180u);
+                eng.tick(mach, tel, map, cfg); // Prime
+
+                // Boss st==4 orb & wing edge turret shooting away (+900, -400) MUST NOT be boss-magnet-snapped!
+                const uint32_t s0 = 0x18000090u;
+                const uint32_t s1 = 0x18000090u + 0x44u;
+                arm.arm_write16(s0 + 0x00u, 4u); arm.arm_write16(s0 + 0x06u, 320u); arm.arm_write16(s0 + 0x08u, 60u);
+                arm.arm_write16(s0 + 0x10u, 900u); arm.arm_write16(s0 + 0x12u, static_cast<uint16_t>(-400)); arm.arm_write16(s0 + 0x1Au, 0x0280u);
+                arm.arm_write16(s1 + 0x00u, 2u); arm.arm_write16(s1 + 0x06u, 320u); arm.arm_write16(s1 + 0x08u, 2u);
+                arm.arm_write16(s1 + 0x10u, 900u); arm.arm_write16(s1 + 0x12u, static_cast<uint16_t>(-400)); arm.arm_write16(s1 + 0x1Au, 0x0280u);
+                arm.arm_write16(0x18000002u, 2u);
+                arm.arm_write16(0x18000006u, 1u);
+                arm.arm_write16(0x1800000Au, 1u);
+                eng.tick(mach, tel, map, cfg);
+
+                EXPECT(static_cast<int16_t>(arm.arm_read16(s0 + 0x10u)) == 900);
+                EXPECT(static_cast<int16_t>(arm.arm_read16(s0 + 0x12u)) == -400);
+                EXPECT(static_cast<int16_t>(arm.arm_read16(s1 + 0x10u)) == 900);
+                EXPECT(static_cast<int16_t>(arm.arm_read16(s1 + 0x12u)) == -400);
+            }
         }
     }
 

@@ -294,7 +294,7 @@ public:
     /// Arrange Mode difficulty-scaled extra native flying-enemy percentage (Easy +50% / Normal +45% / Hard +40% / Very Hard +35%).
     static int arrange_extra_enemy_percent(GameDifficulty diff);
 
-    /// Level Boss Battle magnet & predictive bullet-aiming rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 100%).
+    /// Arrange Mode Level Boss magnet tracking & predictive aiming rate (Easy 20% / Normal 45% / Hard 70% / Very Hard 100%).
     static int boss_magnet_percent(GameDifficulty diff);
 
     /// Ship-Aware Firepower bonus percentage (+0..+45%) based on FirepowerMode, GameMode,

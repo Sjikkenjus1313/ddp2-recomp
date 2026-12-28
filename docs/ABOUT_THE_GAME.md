@@ -178,9 +178,9 @@ Displayed live in the Right M2 Sidebar (**NOW PLAYING**) and browsable inside **
 All modes in `ddp2-recomp` keep the IGS PGM clock **strictly locked at `59.1856 Hz`** so gameplay timing and music remain 100% pitch-perfect and stutter-free.
 
 - **`ARCADE (IGS Operator ROM)`**: Authentic 2001 arcade cabinet behavior controlled by hardware SRAM byte `0x803807` (`Easy` / `Normal` / `Hard` / `Very Hard`).
-- **`RECOMP OVERDRIVE` / `COMBINED`**: Custom enemy HP, Energy charge, and bomb tuning plus **Universal Level Boss Magnet (`20% / 45% / 70% / 100%`)**.
-- **`ARRANGE MODE`**: Permanent **LV 5 MAX** shot power, **Full 5/5 Bombs / 100% Energy** on start & every death, **+35% to +50% authentic native flying-enemy waves**, **+20% to +100% denser fire**, **Top-Screen Bullet Graze Energy Recovery (up to 3×)**, **Point-Blank +25% & Hyper Break +50% firepower**, minimal **30%→10% Golden Honeycomb cancels**, and optional drop-in custom WAV soundtrack.
-- **`BLACK LABEL`**: Dynamic bullet splits (+1–2), **40–60% curving magnet snipers**, **200%–300% enemy firing cadence**, **Ship-Aware Firepower**, **20%–100% Boss Magnet**, and Stage 7 Hibachi TLB unlocked.
-- **`DEATH LABEL`**: Native **Hardest ROM**, 3-way splits, **300%–400% firing cadence**, **60–80% predictive lead-intercept snipers**, **20%–100% Boss Magnet**, 1-Bomb pressure on Hard/Very Hard, and Stage 7 Hibachi TLB unlocked.
+- **`RECOMP OVERDRIVE` / `COMBINED`**: Custom enemy HP, Energy charge, and bomb tuning (no boss magnet tracking).
+- **`ARRANGE MODE`**: Permanent **LV 5 MAX** shot power, **Full 5/5 Bombs / 100% Energy** on start & every death, **+35% to +50% authentic native flying-enemy waves**, **+20% to +100% denser fire**, **Arrange-Exclusive Boss Magnet Tracking (`20% / 45% / 70% / 100%`)**, **Top-Screen Bullet Graze Energy Recovery (up to 3×)**, **Point-Blank +25% & Hyper Break +50% firepower**, minimal **30%→10% Golden Honeycomb cancels**, and optional drop-in custom WAV soundtrack.
+- **`BLACK LABEL`**: Dynamic bullet splits (+1–2), **40–60% curving aimed snipers**, **200%–300% enemy firing cadence**, **Ship-Aware Firepower**, and Stage 7 Hibachi TLB unlocked.
+- **`DEATH LABEL`**: Native **Hardest ROM**, 3-way splits, **300%–400% firing cadence**, **60–80% predictive lead-intercept snipers**, 1-Bomb pressure on Hard/Very Hard, and Stage 7 Hibachi TLB unlocked.
 
 > **Tip:** You can browse the complete **11-page illustrated version** of this guide (including a thank-you tribute to the original IGS/CAVE creators) in **5 languages** directly inside the Launcher and Pause Menu under **ABOUT THIS GAME**!

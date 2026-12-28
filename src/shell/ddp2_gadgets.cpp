@@ -2072,9 +2072,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     const bool is_arrange     = (cfg.game_mode == GameMode::Arrange);
     const bool is_black_label = (cfg.game_mode == GameMode::BlackLabel);
     const bool is_death_label = (cfg.game_mode == GameMode::DeathLabel);
-    const bool is_overdrive   = (cfg.game_mode == GameMode::Arcade &&
-                                 cfg.difficulty_mode != DifficultyMode::ArcadeOperator);
-    if (!tel.in_game || (!is_arrange && !is_black_label && !is_death_label && !is_overdrive)) {
+    if (!tel.in_game || (!is_arrange && !is_black_label && !is_death_label)) {
         arm_pool_primed_ = false;
         prev_bullet_state_.fill(0);
         bullet_cloned_.fill(false);
@@ -2152,12 +2150,12 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         p1_vy_smooth_ = 0.0;
     }
 
-    // Predictive Lead-Intercept Aiming: active in Death Label AND boosted during ALL Level Boss Battles!
+    // Predictive Lead-Intercept Aiming: active in Death Label AND Arrange Mode Level Boss Battles!
     // Projects P1's smoothed trajectory forward by flight time * difficulty lead weight, clamped to 28 frames.
     static constexpr double kDlLeadWeight[4]   = { 0.35, 0.50, 0.65, 0.80 };
     static constexpr double kBossLeadWeight[4] = { 0.35, 0.55, 0.75, 0.90 };
-    const double eff_lead_w = boss_hint
-                                  ? std::max(kBossLeadWeight[d_idx], is_death_label ? kDlLeadWeight[d_idx] : 0.0)
+    const double eff_lead_w = (is_arrange && boss_hint)
+                                  ? kBossLeadWeight[d_idx]
                                   : (is_death_label ? kDlLeadWeight[d_idx] : 0.0);
 
     auto compute_aim_vec = [&](int16_t bx, int16_t by, double vmag_8_8, bool use_lead,
@@ -2196,17 +2194,17 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         out_vy = static_cast<int16_t>(std::clamp(static_cast<int>(std::lround(nvy)), -1600, 1600));
     };
 
-    // Per-frame in-flight magnet curve rate (rad/frame) for tagged magnet bullets:
-    // Boss Battles use aggressive homing curves (up to ~4.3 deg/frame on Very Hard!) so boss shots visibly track P1!
+    // Per-frame in-flight magnet curve rate (rad/frame):
+    // Arrange Mode Boss Battles use aggressive magnet tracking (up to ~4.3 deg/frame on Very Hard!);
+    // Black Label & Death Label keep their original gentle stage sniper curve ONLY (no boss magnet tracking!).
     static constexpr double kBlMagnetTurn[4]   = { 0.007, 0.010, 0.013, 0.017 };
     static constexpr double kDlMagnetTurn[4]   = { 0.010, 0.014, 0.0185, 0.0235 };
     static constexpr double kBossMagnetTurn[4] = { 0.022, 0.036, 0.052, 0.075 };
-    const double base_mag_turn = (is_arrange || is_overdrive)
+    const bool boss_homing_active = is_arrange && (boss_hint || prev_boss_active_);
+    const double base_mag_turn = is_arrange
                                      ? 0.0
                                      : (is_death_label ? kDlMagnetTurn[d_idx] : kBlMagnetTurn[d_idx]);
-    const double magnet_turn_rad = (boss_hint || prev_boss_active_)
-                                       ? std::max(base_mag_turn, kBossMagnetTurn[d_idx])
-                                       : base_mag_turn;
+    const double magnet_turn_rad = boss_homing_active ? kBossMagnetTurn[d_idx] : base_mag_turn;
 
     // 1. Scan the live 128-slot pool: apply magnet curving to tagged st==2/st==4 bullets + enforce st==2 TTL/bounds cleanup.
     //    CRITICAL: NEVER despawn or touch st!=2 slots during normal play (only emergency >= 104 guard below may trim
@@ -2218,7 +2216,6 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     uint32_t actual_st3 = 0;
     uint32_t actual_st4 = 0;
     uint32_t actual_st5 = 0;
-    const bool boss_homing_active = boss_hint || prev_boss_active_;
     for (uint32_t i = 0; i < kSlotCount; ++i) {
         const uint32_t slot_addr = kPoolBase + i * kSlotStride;
         uint16_t st = arm.arm_read16(slot_addr);
@@ -2526,7 +2523,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
     // 3. Drain High-Cadence Multi-Wave Echo Queue (Black Label 200-300% / Death Label 300-400% fire rate!)
     //    Fires crisp staggered follow-up shots from the enemy's firing origin 6..24 frames after each native
     //    volley (keeping bullet speed & count per shot unchanged while multiplying enemy firing cadence!).
-    if (!is_arrange && !is_overdrive) {
+    if (!is_arrange) {
         const uint32_t max_echoes_frame = boss_or_special ? 4u : 12u;
         uint32_t echoes_fired = 0u;
         for (auto& e : echo_queue_) {
@@ -2579,7 +2576,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         }
     }
 
-    for (uint32_t i = 0; !is_overdrive && i < kSlotCount; ++i) {
+    for (uint32_t i = 0; i < kSlotCount; ++i) {
         // Trigger ONLY on freshly spawned native standard enemy bullets (0 -> 2, never our own clones!)
         if (prev_bullet_state_[i] != 0u || cur_state[i] != 2u || bullet_cloned_[i]) continue;
 
@@ -2712,9 +2709,9 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         // Death Label alternates ~50% direct aimed snipers + ~50% predictive lead-intercept snipers (pincer trap!)
         const bool use_predictive_lead = is_death_label && ((serial & 1u) == 1u);
 
-        // Zero-Slot Dense-Pool Magnet Conversion: when non-boss pool is already dense (>= safe_cap),
+        // Zero-Slot Dense-Pool Aimed Conversion: when Black/Death Label pool is dense (>= safe_cap),
         // re-aim selected native bullets directly (or predictively in Death Label!) at P1 in-place.
-        if (!boss_or_special && !is_arrange && (actual_all + pending_cmds) >= safe_cap && can_aim_p1 &&
+        if (!is_arrange && (actual_all + pending_cmds) >= safe_cap && can_aim_p1 &&
             (is_death_label ? ((serial % 4u) != 3u) : ((serial & 1u) == 0u))) {
             const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02) : (1.03 + d_idx * 0.015);
             const double vmag = std::hypot(static_cast<double>(mvx) / kPgmAspectX, static_cast<double>(mvy));
@@ -2831,11 +2828,12 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
         }
     }
 
-    // 4. Universal Level Boss Battle Magnet & Predictive Aiming Pass (ZERO extra ARM7 slots!):
+    // 4. Arrange Mode Level Boss Magnet Tracking & Predictive Aiming Pass (ZERO extra ARM7 slots!):
+    //    Applies ONLY in Arrange Mode (all other modes keep their pre-magnet boss behavior!).
     //    Catches 100% of ALL active boss projectiles (both st==2 standard AND st==4 special boss orbs,
     //    including delayed-launch bloom bullets, edge/wing turrets, instant slot reuses, and boss clones!).
     //    Exact difficulty-scaled rate: Easy 20% / Normal 45% / Hard 70% / Very Hard 100%!
-    if (boss_or_special && p1_pos_valid) {
+    if (is_arrange && boss_or_special && p1_pos_valid) {
         static constexpr uint8_t kBossMagTtl[4] = { 45u, 65u, 90u, 140u };
         const uint32_t boss_mag_k = static_cast<uint32_t>(boss_magnet_percent(cfg.difficulty) / 5);
         for (uint32_t i = 0; i < kSlotCount; ++i) {
@@ -2860,8 +2858,7 @@ void Ddp2GameplayRulesEngine::tick_arm7_bullet_engine(hw::PgmMachine& machine,
             const bool wants_mag = (boss_mag_k >= 20u) || (((roll * boss_mag_k) % 20u) < boss_mag_k);
             if (!wants_mag) continue;
 
-            const double aim_mul = is_death_label ? (1.06 + d_idx * 0.02)
-                                                  : (is_black_label ? (1.03 + d_idx * 0.015) : (1.02 + d_idx * 0.01));
+            const double aim_mul = 1.02 + d_idx * 0.01;
             const double vmag = std::hypot(static_cast<double>(bvx_in) / kPgmAspectX, static_cast<double>(bvy_in));
             if (vmag < 24.0) continue;
 

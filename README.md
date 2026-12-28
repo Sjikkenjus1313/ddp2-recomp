@@ -2,7 +2,7 @@
 
 ![DoDonPachi II: Bee Storm Tactical Banner](docs/images/bee_storm_banner.jpg)
 
-A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001) — built to honor the game and its developers — featuring **Overhauled Arrange Mode**, **Black Label (200–300% Cadence)**, and **Death Label (300–400% Cadence + Predictive Lead Aim)** powered by a **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine**, **Universal 20%–100% Boss Magnet & Homing**, **Ship-Aware Firepower Balance**, an **Audio-Decoupled CAVE Dynamic Slowdown Engine**, a **4K High-DPI Armored Steel + CRT Radar Tactical UI** with **2× HiDPI Bold Noto Sans CJK** fonts in **5 Languages** (English / 日本語 / 한국어 / 繁體中文 / 简体中文), **3D Metallic M2 ShotTriggers–inspired** widescreen gadgets verified across **all 18 sets (V1.00 / V1.01 / V1.02 × 6 regions)**, **Full Dual-Direction TATE**, **XInput LT/RT & DirectInput Arcade Stick Support**, **Instant Stage 7 Hibachi TLB Unlock**, **Stage/Boss Practice Lab**, **Deterministic Replays (`.ddp2rep`)**, and an **illustrated 11-page 5-language "About This Game" encyclopedia** (including a creator tribute letter).
+A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001) — built to honor the game and its developers — featuring **Overhauled Arrange Mode (with 20%–100% Boss Magnet Tracking)**, **Black Label (200–300% Cadence)**, and **Death Label (300–400% Cadence + Predictive Lead Aim)** powered by a **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine**, **Ship-Aware Firepower Balance**, an **Audio-Decoupled CAVE Dynamic Slowdown Engine**, a **4K High-DPI Armored Steel + CRT Radar Tactical UI** with **2× HiDPI Bold Noto Sans CJK** fonts in **5 Languages** (English / 日本語 / 한국어 / 繁體中文 / 简体中文), **3D Metallic M2 ShotTriggers–inspired** widescreen gadgets verified across **all 18 sets (V1.00 / V1.01 / V1.02 × 6 regions)**, **Full Dual-Direction TATE**, **XInput LT/RT & DirectInput Arcade Stick Support**, **Instant Stage 7 Hibachi TLB Unlock**, **Stage/Boss Practice Lab**, **Deterministic Replays (`.ddp2rep`)**, and an **illustrated 11-page 5-language "About This Game" encyclopedia** (including a creator tribute letter).
 
 > ### 🧪 Community Testing & Feedback Welcome!
 > **v1.4.0** delivers a huge gameplay, visual, and controller upgrade based on community feedback (fixing GitHub Issues **#1** and **#2**!). As always, **all bug reports, compatibility notes, and feature suggestions are warmly welcome** on [GitHub Issues](https://github.com/Sjikkenjus1313/ddp2-recomp/issues).
@@ -16,14 +16,14 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ---
 
-## Highlights (v1.4.0 — Dynamic Bullet Hell, Boss Magnet, Overhauled Arrange & HiDPI CJK Edition)
+## Highlights (v1.4.0 — Dynamic Bullet Hell, Arrange Boss Magnet & HiDPI CJK Edition)
 
-- **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine & Universal Boss Magnet**:
+- **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine**:
   - Directly enhances the IGS027A ARM7 bullet pool while keeping hardware timing locked at a smooth **59.1856 Hz** (zero music pitch shift or audio stutter!):
-  - **`BLACK LABEL`**: Dynamic pattern drift, **+1 to +2 spread splits**, **40–60% curving player-aimed magnet snipers**, **200% / 225% / 250% / 300% enemy firing cadence**, **Ship-Aware Firepower (+15–30%)**, and **Stage 7 Hibachi TLB unlocked**.
+  - **`BLACK LABEL`**: Dynamic pattern drift, **+1 to +2 spread splits**, **40–60% curving player-aimed snipers**, **200% / 225% / 250% / 300% enemy firing cadence**, **Ship-Aware Firepower (+15–30%)**, and **Stage 7 Hibachi TLB unlocked**.
   - **`DEATH LABEL`**: Ultra-hell challenge locking native **ROM Hardest (3)**, **3-way splits**, **300% / 325% / 350% / 400% firing cadence** (up to 4× shot frequency!), **60–80% predictive lead-intercept snipers** that anticipate your ship's movement vector, **1-Bomb start on Hard/Very Hard**, and **Stage 7 Hibachi TLB unlocked**.
-  - **Universal Level Boss Magnet & Predictive Homing (`20% / 45% / 70% / 100%`)**: Across Arrange, Black Label, Death Label, and Recomp Overdrive/Combined, end-level boss projectiles (standard shots, special orbs, wing turrets, and delayed blooms) lock onto and curve aggressively toward your ship — reaching **100% full magnet tracking on Very Hard**!
-- **Overhauled `ARRANGE MODE` (Authentic Waves + Lethal Risk-Reward)**:
+- **Overhauled `ARRANGE MODE` (Boss Magnet Tracking + Authentic Waves + Lethal Risk-Reward)**:
+  - **Arrange-Exclusive Boss Magnet Tracking (`20% / 45% / 70% / 100%`)**: End-level boss projectiles (standard shots, special orbs, wing turrets, and delayed blooms) lock onto and curve aggressively toward your ship — reaching **100% full magnet tracking on Very Hard**! *(All other modes — Arcade, Recomp Overdrive, Black Label, and Death Label — play without boss magnet tracking.)*
   - **Permanent True MAX Shot Power (`LV 5 MAX`)**: Hardware-verified 5-level shot power system (`LV 1..5 MAX`) stays locked at full **LV 5 MAX** from start through every death/respawn.
   - **Full 5/5 Bombs & Full 100% Energy on Start & Every Death**: Bomb Style starts with **5/5 live bombs** and restores **full 5/5** on every death; Energy Style starts at **100% Energy** and refills on every death.
   - **Authentic Stage-Script Flying-Enemy Multiplier (`+50% / +45% / +40% / +35%`)**: Replays the original creators' exact 22-byte stage script records for flying formations (zero synthetic enemies, zero overlapping ground turrets!) + **+20% to +100% denser enemy fire**.
