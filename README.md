@@ -1,11 +1,11 @@
-# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.4.0)
+# ddp2-recomp — DoDonPachi II: Bee Storm Native PC Static Recompilation (v1.4.1)
 
 ![DoDonPachi II: Bee Storm Tactical Banner](docs/images/bee_storm_banner.jpg)
 
 A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi II: Bee Storm** (IGS PGM arcade hardware, 2001) — built to honor the game and its developers — featuring **Overhauled Arrange Mode (with 20%–100% Boss Magnet Tracking)**, **Black Label (200–300% Cadence)**, and **Death Label (300–400% Cadence + Predictive Lead Aim)** powered by a **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine**, **Ship-Aware Firepower Balance**, an **Audio-Decoupled CAVE Dynamic Slowdown Engine**, a **4K High-DPI Armored Steel + CRT Radar Tactical UI** with **2× HiDPI Bold Noto Sans CJK** fonts in **5 Languages** (English / 日本語 / 한국어 / 繁體中文 / 简体中文), **3D Metallic M2 ShotTriggers–inspired** widescreen gadgets verified across **all 18 sets (V1.00 / V1.01 / V1.02 × 6 regions)**, **Full Dual-Direction TATE**, **XInput LT/RT & DirectInput Arcade Stick Support**, **Instant Stage 7 Hibachi TLB Unlock**, **Stage/Boss Practice Lab**, **Deterministic Replays (`.ddp2rep`)**, and an **illustrated 11-page 5-language "About This Game" encyclopedia** (including a creator tribute letter).
 
 > ### 🧪 Community Testing & Feedback Welcome!
-> **v1.4.0** delivers a huge gameplay, visual, and controller upgrade based on community feedback (fixing GitHub Issues **#1** and **#2**!). As always, **all bug reports, compatibility notes, and feature suggestions are warmly welcome** on [GitHub Issues](https://github.com/Sjikkenjus1313/ddp2-recomp/issues).
+> **v1.4.1** delivers a huge gameplay, visual, and controller upgrade based on community feedback (fixing GitHub Issues **#1** and **#2**!). As always, **all bug reports, compatibility notes, and feature suggestions are warmly welcome** on [GitHub Issues](https://github.com/Sjikkenjus1313/ddp2-recomp/issues).
 
 > ### 📖 [Read "About This Game" (History, Ships, Mechanics, ROM Versions, Secrets & Official OST)](docs/ABOUT_THE_GAME.md)
 > *(Also available directly inside the Launcher and Pause Menu under **ABOUT THIS GAME** — 11 illustrated pages in 5 languages!)*
@@ -16,7 +16,7 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ---
 
-## Highlights (v1.4.0 — Dynamic Bullet Hell, Arrange Boss Magnet & HiDPI CJK Edition)
+## Highlights (v1.4.1 — Dynamic Bullet Hell, Arrange Boss Magnet & HiDPI CJK Edition)
 
 - **Zero-FPS-Change IGS027A ARM7 Dynamic Bullet Engine**:
   - Directly enhances the IGS027A ARM7 bullet pool while keeping hardware timing locked at a smooth **59.1856 Hz** (zero music pitch shift or audio stutter!):
@@ -46,7 +46,7 @@ A clean-room **Native PC Static Recompiler & IGS PGM Runtime** for **DoDonPachi 
 
 ## Option 1 — Quick Start Using the Prebuilt GitHub Release (Windows x64 / Linux x64)
 
-1. Download **`ddp2-recomp-v1.4.0-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
+1. Download **`ddp2-recomp-v1.4.1-windows-x64.zip`** (or `linux-x64.tar.gz`) from the [Releases](https://github.com/Sjikkenjus1313/ddp2-recomp/releases) page and extract it anywhere (e.g. `C:\Games\ddp2-recomp\`).
 2. Copy your own **legally obtained** ROM ZIP files into the extracted folder (or into its `roms/` subfolder):
    - **`pgm.zip`** (IGS PGM System BIOS — required)
    - **`ddp2.zip`** (DoDonPachi II: Bee Storm World ver. 102 — parent set, required)
