@@ -1,0 +1,120 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Bee Storm: DoDonPachi II",
+  "wikidata": "Q5285906",
+  "system": "Arcade",
+  "type": "recomp",
+  "project": "ddp2-recomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux"
+  ],
+  "toolchain": "Custom 68000-to-C++20 static recompiler",
+  "approach": "Clean-room Motorola 68000 static recompiler and IGS PGM arcade runtime (SDL2, 59.1856 Hz lock, M2-inspired widescreen gadgets, Arrange/Black/Death Label modes, 5-language HiDPI UI)",
+  "original": [
+    {
+      "region": "World",
+      "revision": "ver. 102 (ddp2)",
+      "serial": "ddp2",
+      "sha1": "51eaec46c368f7cfc5245e64896092f52b1193e0",
+      "crc32": "5a9ea040",
+      "size": 2097152,
+      "files": [
+        {
+          "name": "ddp2_igs027a_world.bin",
+          "sha1": "e00ef1d51efe66354e3eaf4750d9d819c74ddfbf",
+          "crc32": "3654e20b",
+          "size": 16384
+        },
+        {
+          "name": "v100_210.u23",
+          "sha1": "20c9479f158467fc2037dcf162b6c6be18c91d46",
+          "crc32": "06c3dd29",
+          "size": 131072
+        },
+        {
+          "name": "pgm_t1300.u21",
+          "sha1": "5843bee3a17c33648ce904af2b98c6a90aff7393",
+          "crc32": "e748f0cb",
+          "size": 8388608
+        },
+        {
+          "name": "pgm_a1300.u1",
+          "sha1": "115c21ecc56997652e527c92654076870bc9fa51",
+          "crc32": "fc87a405",
+          "size": 8388608
+        },
+        {
+          "name": "pgm_a1301.u2",
+          "sha1": "390317857ae5baa94a4cc042874b00a811f06a63",
+          "crc32": "0c8520da",
+          "size": 8388608
+        },
+        {
+          "name": "pgm_b1300.u7",
+          "sha1": "d737ff513792962f18df88c2caa9dd71de449079",
+          "crc32": "ef646604",
+          "size": 8388608
+        },
+        {
+          "name": "pgm_m1300.u5",
+          "sha1": "d4cdc1aec1c97cf23ff7a20ccaad822962e66ffa",
+          "crc32": "82d4015d",
+          "size": 4194304
+        },
+        {
+          "name": "pgm_p02s.u20",
+          "sha1": "885a6558e022602cc6f482ac9667ba9f61e75092",
+          "crc32": "78c15fa2",
+          "size": 131072
+        }
+      ]
+    },
+    {
+      "region": "World",
+      "revision": "ver. 101 (ddp2101)",
+      "serial": "ddp2101",
+      "sha1": "c6fc2956b5dc6a97c0d7d808a8c58aa21fa023b9",
+      "crc32": "5e5786fd",
+      "size": 2097152
+    },
+    {
+      "region": "World",
+      "revision": "ver. 100 (ddp2100)",
+      "serial": "ddp2100",
+      "sha1": "57e33224622607a1df8daabf26ba063cf8a6d3fc",
+      "crc32": "0c8aa8ea",
+      "size": 2097152
+    }
+  ],
+  "maintainers": [
+    {
+      "name": "Sjikkenjus1313",
+      "link": "https://github.com/Sjikkenjus1313"
+    }
+  ],
+  "help": [
+    "Community playtesting and bug reports",
+    "Arcade stick and controller compatibility testing",
+    "Balance feedback for Arrange, Black Label, and Death Label modes"
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/Sjikkenjus1313/ddp2-recomp/releases"
+    },
+    {
+      "label": "Issues & Feedback",
+      "url": "https://github.com/Sjikkenjus1313/ddp2-recomp/issues"
+    }
+  ],
+  "tags": [
+    "shmup",
+    "arcade",
+    "igs-pgm",
+    "tate",
+    "clean-room"
+  ],
+  "notes": "Clean-room Windows x64 and Linux x64 releases available (zero ROMs or pre-recompiled game code distributed). Supports all 18 MAME sets (V1.00 / V1.01 / V1.02 across World, Japan, Hong Kong, Korea, Taiwan, and China) plus pgm.zip BIOS. Features Arrange Mode, Black Label, Death Label, M2 ShotTriggers-inspired widescreen gadgets, Dual-Direction TATE, XInput/DirectInput arcade stick support, Stage/Boss Practice Lab, deterministic replays, and 5-language HiDPI UI."
+}
